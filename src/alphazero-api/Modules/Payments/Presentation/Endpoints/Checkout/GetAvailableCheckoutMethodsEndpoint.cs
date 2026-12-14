@@ -59,6 +59,6 @@ public sealed class GetAvailableCheckoutMethodsEndpoint(PaymentsModule module, I
                 method.PresentmentMode))
             .ToArray();
 
-        await Send.OkAsync(new AvailableCheckoutMethodsResponse(methods, result.Value.HasActiveEnrollment), ct);
+        await Send.OkAsync(new AvailableCheckoutMethodsResponse(methods, result.Value.HasActiveEntitlement), ct);
     }
 }

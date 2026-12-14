@@ -38,14 +38,14 @@ public sealed class ShamCashCheckoutProvider(
         {
             logger.LogWarning("ShamCash NoteHmacSecretName is not configured for ProviderAccount {ProviderAccountId}.",
                 request.ProviderAccountId);
-            return Error.Conflict("ShamCash.NoteHmacSecretMissing",
+            return Error.Conflict(ShamCashErrorCodes.NoteHmacSecretMissing,
                 "ShamCash payment note HMAC secret is not configured.");
         }
 
         if (string.Equals(noteSecretName, request.CredentialSecretName, StringComparison.Ordinal))
         {
             logger.LogWarning("ShamCash NoteHmacSecretName must be isolated from CredentialSecretName.");
-            return Error.Conflict("ShamCash.NoteHmacSecretNotIsolated",
+            return Error.Conflict(ShamCashErrorCodes.NoteHmacSecretNotIsolated,
                 "ShamCash payment note HMAC secret must be isolated from API credentials.");
         }
 
@@ -64,7 +64,7 @@ public sealed class ShamCashCheckoutProvider(
                 request.ExistingExternalCheckoutId,
                 cancellationToken);
 
-            if (invoiceResult.IsError && invoiceResult.FirstError.Code == "ShamCash.InvoiceNotFound")
+            if (invoiceResult.IsError && invoiceResult.FirstError.Code == ShamCashErrorCodes.InvoiceNotFound)
             {
                 return new HostedCheckoutResult(
                     request.ExistingExternalCheckoutId,

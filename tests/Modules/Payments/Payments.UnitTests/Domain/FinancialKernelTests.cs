@@ -87,6 +87,43 @@ public sealed class FinancialKernelTests
     }
 
     [Fact]
+    public void Payable_item_policy_maps_course_plan_to_single_ownership_and_fails_closed_on_unknown()
+    {
+        PayableItemPolicy.ResolveOwnershipMode("CoursePlan").Value.Should().Be(PayableOwnershipMode.SingleOwnership);
+        var unknown = PayableItemPolicy.ResolveOwnershipMode("UnknownItem");
+        unknown.IsError.Should().BeTrue();
+        unknown.FirstError.Code.Should().Be("Checkout.UnsupportedItemType");
+    }
+
+    [Fact]
+    public void Eligibility_excludes_test_routes_when_allow_test_providers_is_false()
+    {
+        var now = DateTime.UtcNow;
+        var product = Product.Create(Guid.NewGuid(), Guid.NewGuid(), "CoursePlan", Guid.NewGuid(), Guid.NewGuid(),
+            "az:courseplan:tenant/course/plan", "Plan", SourceAvailability.Available, 1, now).Value;
+        var price = Price.Create(Guid.NewGuid(), product.TenantId, product.Id, Money.Create(20m, "USD").Value, Guid.NewGuid(), now).Value;
+        var settings = AcademyPaymentSettings.CreatePolicy(Guid.NewGuid(), product.TenantId, true, .25m, null, Guid.NewGuid(), now).Value;
+        var testAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active, "vault/payments", "vault/hook", now).Value;
+        testAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Adaptive, true,
+            14, .1m, 120, false, true, now).Value.Should().NotBeNull();
+        var liveAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Live, "acct_live", ProviderAccountStatus.Active, "vault/payments-live", "vault/hook-live", now).Value;
+        var liveRoute = liveAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Adaptive, true,
+            14, .1m, 120, false, true, now).Value;
+
+        var testOnlyBlocked = CheckoutEligibilityPolicy.Decide(
+            product, price, settings, [testAccount], false, allowTestProviders: false);
+        testOnlyBlocked.IsError.Should().BeTrue();
+        testOnlyBlocked.FirstError.Code.Should().Be("Checkout.NoCompatibleRoute");
+
+        var liveOnly = CheckoutEligibilityPolicy.Decide(
+            product, price, settings, [testAccount, liveAccount], false, allowTestProviders: false);
+        liveOnly.IsError.Should().BeFalse();
+        liveOnly.Value.Should().ContainSingle().Which.ProviderCurrencyRouteId.Should().Be(liveRoute.Id);
+    }
+
+    [Fact]
     public void Expired_checkout_can_complete_only_from_valid_exact_late_movement()
     {
         var now = DateTime.UtcNow;
@@ -136,10 +173,10 @@ public sealed class FinancialKernelTests
     [Fact]
     public void Ledger_posting_rejects_mixed_currency_unbalanced_and_wrong_reference_shapes()
     {
-        var debit = new LedgerLine(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.ProviderAsset,
-            LedgerDirection.Debit, Money.Create(1m, "USD").Value);
-        var credit = new LedgerLine(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.PlatformRevenue,
-            LedgerDirection.Credit, Money.Create(1m, "EUR").Value);
+        var debit =  LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.ProviderAsset,
+            LedgerDirection.Debit, Money.Create(1m, "USD").Value).Value;
+        var credit = LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.PlatformRevenue,
+            LedgerDirection.Credit, Money.Create(1m, "EUR").Value).Value;
         LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.Capture, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             Guid.NewGuid(), null, null, null, null, null, null, [debit, credit]).IsError.Should().BeTrue();
 
@@ -277,10 +314,10 @@ public sealed class FinancialKernelTests
     {
         var caseId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
-        var debit = new LedgerLine(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.ProviderFees,
-            LedgerDirection.Debit, Money.Create(5m, "USD").Value);
-        var credit = new LedgerLine(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.PlatformRevenue,
-            LedgerDirection.Credit, Money.Create(5m, "USD").Value);
+        var debit = LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.ProviderFees,
+            LedgerDirection.Debit, Money.Create(5m, "USD").Value).Value;
+        var credit = LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.PlatformRevenue,
+            LedgerDirection.Credit, Money.Create(5m, "USD").Value).Value;
 
         LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.ManualAdjustment, null, null, null,
             null, null, null, null, caseId, null, null, [debit, credit], "Fee correction").IsError.Should().BeTrue();

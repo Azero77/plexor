@@ -6,13 +6,30 @@ public enum LedgerEntryType { Capture, RefundReversal, Settlement, ProviderPayou
 public enum LedgerDirection { Debit, Credit }
 public enum LedgerAccountRole { ProviderAsset, PlatformRevenue, ProviderFees, AcademyPayable, Bank, Cash, UnappliedFunds }
 
-public sealed record LedgerLine(Guid Id, Guid AccountId, LedgerAccountRole AccountRole, LedgerDirection Direction, Money Amount, Guid? TenantId = null)
+public sealed record LedgerLine
 {
+    internal LedgerLine(Guid Id, Guid AccountId, LedgerAccountRole AccountRole, LedgerDirection Direction, Money Amount, Guid? TenantId = null)
+    {
+        this.Id = Id;
+        this.AccountId = AccountId;
+        this.AccountRole = AccountRole;
+        this.Direction = Direction;
+        this.Amount = Amount;
+        this.TenantId = TenantId;
+    }
+
     public static ErrorOr<LedgerLine> Create(Guid id, Guid accountId, LedgerAccountRole role,
         LedgerDirection direction, Money amount, Guid? tenantId = null) =>
         id == Guid.Empty || accountId == Guid.Empty
             ? Error.Validation("LedgerLine.Identity", "Ledger Line and Account ids are required.")
             : new LedgerLine(id, accountId, role, direction, amount, tenantId);
+
+    public Guid Id { get; init; }
+    public Guid AccountId { get; init; }
+    public LedgerAccountRole AccountRole { get; init; }
+    public LedgerDirection Direction { get; init; }
+    public Money Amount { get; init; }
+    public Guid? TenantId { get; init; }
 }
 
 public sealed class LedgerPosting

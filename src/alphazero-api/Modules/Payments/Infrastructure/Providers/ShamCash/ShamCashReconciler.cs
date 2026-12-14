@@ -234,7 +234,7 @@ public sealed class ShamCashReconciler(
         if (txResult.IsError)
         {
             var err = txResult.FirstError;
-            var isRateLimited = err.Code == "ShamCash.RateLimited";
+            var isRateLimited = err.Code == ShamCashErrorCodes.RateLimited;
             if (isRateLimited)
             {
                 logger.LogInformation(
@@ -273,7 +273,7 @@ public sealed class ShamCashReconciler(
             if (normalized.IsError)
             {
                 var normErr = normalized.FirstError;
-                if (normErr.Code == "ShamCash.RateLimited")
+                if (normErr.Code == ShamCashErrorCodes.RateLimited)
                 {
                     rateLimited = true;
                     upstreamFailed = true;
@@ -281,7 +281,8 @@ public sealed class ShamCashReconciler(
                     break;
                 }
 
-                var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(normErr.Code, normErr.Description);
+                var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(
+                    ShamCashErrorCodes.ToUpstreamSignal(normErr.Code), normErr.Description);
                 if (healthFinding is not null)
                 {
                     upstreamFailed = true;
@@ -345,7 +346,7 @@ public sealed class ShamCashReconciler(
             if (invoiceResult.IsError)
             {
                 var err = invoiceResult.FirstError;
-                if (err.Code == "ShamCash.RateLimited")
+                if (err.Code == ShamCashErrorCodes.RateLimited)
                 {
                     rateLimited = true;
                     upstreamFailed = true;
@@ -353,7 +354,8 @@ public sealed class ShamCashReconciler(
                     break;
                 }
 
-                var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(err.Code, err.Description);
+                var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(
+                    ShamCashErrorCodes.ToUpstreamSignal(err.Code), err.Description);
                 if (healthFinding is not null)
                 {
                     upstreamFailed = true;
@@ -423,7 +425,7 @@ public sealed class ShamCashReconciler(
         {
             var err = accountResult.FirstError;
             upstreamFailed = true;
-            if (err.Code == "ShamCash.RateLimited")
+            if (err.Code == ShamCashErrorCodes.RateLimited)
             {
                 rateLimited = true;
                 findings.Add(MapUpstreamErrorFinding(account.ProviderAccountId, "ProviderAccountRateLimited", err));
@@ -464,7 +466,7 @@ public sealed class ShamCashReconciler(
             {
                 var err = balancesResult.FirstError;
                 upstreamFailed = true;
-                if (err.Code == "ShamCash.RateLimited")
+                if (err.Code == ShamCashErrorCodes.RateLimited)
                 {
                     rateLimited = true;
                     findings.Add(MapUpstreamErrorFinding(account.ProviderAccountId, "BalanceProbeRateLimited", err));
@@ -509,24 +511,25 @@ public sealed class ShamCashReconciler(
         string fallbackKind,
         Error error)
     {
-        var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(error.Code, error.Description);
+        var healthFinding = ShamCashHealthEvaluator.EvaluateUpstreamError(
+            ShamCashErrorCodes.ToUpstreamSignal(error.Code), error.Description);
         return healthFinding is not null
             ? new NewReconciliationFinding(healthFinding.Severity, healthFinding.Kind, providerAccountId, healthFinding.Detail)
             : new NewReconciliationFinding(ReconciliationFindingSeverity.Warning, fallbackKind, providerAccountId, error.Description);
     }
 
     private static bool IsTransientOrContractUpstreamError(string code) =>
-        code is "ShamCash.RateLimited"
-            or "ShamCash.TransientUnavailable"
-            or "ShamCash.Timeout"
-            or "ShamCash.CircuitOpen"
-            or "ShamCash.AuthenticationFailed"
-            or "ShamCash.SHAMCASH_SESSION_EXPIRED"
-            or "ShamCash.SUBSCRIPTION_UNAVAILABLE"
-            or "ShamCash.PAID_SUBSCRIPTION_REQUIRED"
-            or "ShamCash.RECEIVER_ADDRESS_UNAVAILABLE"
-            or "ShamCash.InvalidResponse"
-            or "ShamCash.ProviderError";
+        code is ShamCashErrorCodes.RateLimited
+            or ShamCashErrorCodes.TransientUnavailable
+            or ShamCashErrorCodes.Timeout
+            or ShamCashErrorCodes.CircuitOpen
+            or ShamCashErrorCodes.AuthenticationFailed
+            or ShamCashErrorCodes.SessionExpired
+            or ShamCashErrorCodes.SubscriptionUnavailable
+            or ShamCashErrorCodes.PaidSubscriptionRequired
+            or ShamCashErrorCodes.ReceiverAddressUnavailable
+            or ShamCashErrorCodes.InvalidResponse
+            or ShamCashErrorCodes.ProviderError;
 
     private static ProviderAccountHealthAction ResolveHealthAction(
         ProviderAccountStatus currentStatus,

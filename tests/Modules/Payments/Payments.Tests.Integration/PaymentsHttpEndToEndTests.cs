@@ -446,6 +446,106 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
         protected override bool RegisterFakeShamCashCheckout => false;
     }
 
+    private sealed class DisallowTestProvidersFactory : PaymentsApiFactory
+    {
+        protected override bool OwnsDatabase => false;
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Payments:Checkout:AllowTestProviders", "false");
+        }
+    }
+
+    [Fact]
+    public async Task Checkout_methods_reject_test_provider_routes_when_allow_test_providers_is_false()
+    {
+        var now = TruncateToMicroseconds(DateTime.UtcNow);
+        var tenantId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+
+        await SeedProductAsync(productId, tenantId, courseId, planId, "Prod Guard Course Plan", now);
+
+        var connStr = factory.DbConnectionString;
+        var prevConn1 = Environment.GetEnvironmentVariable("ConnectionStrings__alphazerodb");
+        var prevConn2 = Environment.GetEnvironmentVariable("DatabaseSettings__ConnectionString");
+        try
+        {
+            Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", connStr);
+            Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", connStr);
+
+            using var guardedFactory = new DisallowTestProvidersFactory();
+            using var adminClient = guardedFactory.CreateClient();
+            adminClient.DefaultRequestHeaders.Add("X-Test-User-Id", adminId.ToString());
+            adminClient.DefaultRequestHeaders.Add("X-TenantId", tenantId.ToString());
+            adminClient.DefaultRequestHeaders.Add("X-Test-Auth-Method", "Principal");
+
+            using var studentClient = guardedFactory.CreateClient();
+            studentClient.DefaultRequestHeaders.Add("X-Test-User-Id", studentId.ToString());
+            studentClient.DefaultRequestHeaders.Add("X-TenantId", tenantId.ToString());
+            studentClient.DefaultRequestHeaders.Add("X-Test-Auth-Method", "TenantUser");
+
+            var accountId = Guid.NewGuid();
+            var accountRes = await adminClient.PostAsJsonAsync("/payments/provider-accounts", new
+            {
+                id = accountId,
+                providerName = "sham-cash",
+                environment = "Test",
+                externalAccountId = $"sc-guard-{accountId:N}",
+                status = "Active",
+                credentialSecretName = PaymentsApiFactory.ConfiguredShamCashSecretName,
+                webhookSecretName = "shamcash/test/webhook-key"
+            });
+            accountRes.StatusCode.Should().Be(HttpStatusCode.Created);
+
+            var routeRes = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+            {
+                routeId = Guid.NewGuid(),
+                integrationCurrency = "SYP",
+                settlementCurrency = "SYP",
+                presentmentMode = "Exact",
+                enabled = true,
+                shortHoldDays = 0,
+                reserveRate = 0m,
+                disputeHoldDays = 0,
+                requiresDailyReconciliation = true
+            });
+            routeRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var settingsRes = await adminClient.PutAsJsonAsync($"/payments/settings/{tenantId}", new
+            {
+                onlineSellingEnabled = true,
+                commissionShare = 0.25m,
+                refundWindowDays = (short)14
+            });
+            settingsRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var priceRes = await adminClient.PostAsJsonAsync("/payments/prices", new
+            {
+                productId,
+                amount = 75000m,
+                currency = "SYP"
+            });
+            priceRes.StatusCode.Should().Be(HttpStatusCode.Created);
+            var price = await priceRes.Content.ReadFromJsonAsync<PriceDto>();
+
+            var methodsRes = await studentClient.GetAsync(
+                $"/payments/checkout/methods?productId={productId}&priceId={price!.PriceId}");
+            methodsRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            var body = await methodsRes.Content.ReadAsStringAsync();
+            body.Should().Contain("Checkout.NoCompatibleRoute");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", prevConn1);
+            Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", prevConn2);
+        }
+    }
+
     private HttpClient CreateClient(Guid userId, Guid tenantId, string authMethod = "TenantUser")
     {
         var client = factory.CreateClient();

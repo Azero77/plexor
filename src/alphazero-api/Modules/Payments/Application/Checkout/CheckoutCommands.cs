@@ -22,10 +22,16 @@ public interface ICheckoutRepository
     Task UpdateSessionAsync(CheckoutSession session, CancellationToken cancellationToken);
 }
 
-public interface ICourseAccessReader
+public interface IPayableEligibilityChecker
 {
-    Task<ErrorOr<bool>> HasActiveEnrollmentAsync(Guid tenantId, Guid userId, string targetResourceArn,
-        CancellationToken cancellationToken);
+    Task<ErrorOr<bool>> HasActiveEntitlementAsync(Guid tenantId, Guid userId, string itemType,
+        string targetResourceArn, CancellationToken cancellationToken);
+}
+
+public sealed class CheckoutEnvironmentOptions
+{
+    public const string SectionName = "Payments:Checkout";
+    public bool AllowTestProviders { get; set; } = true;
 }
 
 public sealed record HostedCheckoutRequest(
@@ -90,12 +96,15 @@ public sealed record CreateCheckoutSessionResult(CheckoutSessionDto Session, Hos
 public sealed record CreateCheckoutSession(Guid TenantId, Guid UserId, Guid ProductId, Guid PriceId,
     Guid ProviderCurrencyRouteId) : ICommand<CreateCheckoutSessionResult>;
 
-public sealed record CheckoutEligibilityResult(IReadOnlyList<PaymentMethodDto> Methods, bool HasActiveEnrollment);
+public sealed record CheckoutEligibilityResult(IReadOnlyList<PaymentMethodDto> Methods, bool HasActiveEntitlement);
 
 public sealed record GetAvailableCheckoutMethods(Guid TenantId, Guid UserId, Guid ProductId, Guid PriceId)
     : IQuery<CheckoutEligibilityResult>;
 
-public sealed class GetAvailableCheckoutMethodsHandler(ICheckoutRepository repository, ICourseAccessReader courseAccess)
+public sealed class GetAvailableCheckoutMethodsHandler(
+    ICheckoutRepository repository,
+    IPayableEligibilityChecker eligibilityChecker,
+    CheckoutEnvironmentOptions? environmentOptions = null)
     : IRequestHandler<GetAvailableCheckoutMethods, ErrorOr<CheckoutEligibilityResult>>
 {
     public async Task<ErrorOr<CheckoutEligibilityResult>> Handle(GetAvailableCheckoutMethods request,
@@ -107,13 +116,24 @@ public sealed class GetAvailableCheckoutMethodsHandler(ICheckoutRepository repos
             cancellationToken);
         if (price is null)
             return Error.Conflict("Checkout.PriceUnavailable", "An active compatible Price is required.");
-        var enrollment = await courseAccess.HasActiveEnrollmentAsync(request.TenantId, request.UserId,
-            product.TargetResourceArn, cancellationToken);
-        if (enrollment.IsError) return enrollment.Errors;
 
+        var ownershipMode = PayableItemPolicy.ResolveOwnershipMode(product.ItemType);
+        if (ownershipMode.IsError) return ownershipMode.Errors;
+
+        var hasActiveEntitlement = false;
+        if (ownershipMode.Value == PayableOwnershipMode.SingleOwnership)
+        {
+            var entitlement = await eligibilityChecker.HasActiveEntitlementAsync(
+                request.TenantId, request.UserId, product.ItemType, product.TargetResourceArn, cancellationToken);
+            if (entitlement.IsError) return entitlement.Errors;
+            hasActiveEntitlement = entitlement.Value;
+        }
+
+        var allowTestProviders = environmentOptions?.AllowTestProviders ?? true;
         var methods = CheckoutEligibilityPolicy.Decide(product, price,
             await repository.GetSettingsAsync(request.TenantId, cancellationToken),
-            await repository.GetProviderConfigurationsAsync(cancellationToken), enrollment.Value);
+            await repository.GetProviderConfigurationsAsync(cancellationToken), hasActiveEntitlement,
+            allowTestProviders);
         if (methods.IsError) return methods.Errors;
 
         var methodDtos = methods.Value
@@ -124,7 +144,7 @@ public sealed class GetAvailableCheckoutMethodsHandler(ICheckoutRepository repos
                 m.SettlementCurrency,
                 m.PresentmentMode.ToString()))
             .ToArray();
-        return new CheckoutEligibilityResult(methodDtos, enrollment.Value);
+        return new CheckoutEligibilityResult(methodDtos, hasActiveEntitlement);
     }
 }
 
@@ -169,8 +189,8 @@ public sealed class CreateCheckoutSessionHandler(ISender sender, IProviderCapabi
             return external.Errors; // Ambiguous outcomes retain the committed Pending intent.
         }
 
-        var activeIntent = intent.Value;
-        var activeHosted = external.Value;
+        CheckoutIntent activeIntent = intent.Value;
+        HostedCheckoutResult activeHosted = external.Value;
         if (activeHosted.IsExpiredAtProvider)
         {
             var expired = await sender.Send(new ExpireCheckoutSession(activeIntent.Session.Id), cancellationToken);

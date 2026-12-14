@@ -738,7 +738,7 @@ public sealed class ShamCashCheckoutAndResilienceTests
             services.AddSingleton<IClock>(clock);
             services.AddSingleton<ICheckoutRepository>(_repo);
             services.AddSingleton<ICheckoutSessionLifecycleRepository>(_repo);
-            services.AddSingleton<ICourseAccessReader>(new StubCourseAccessReader());
+            services.AddSingleton<IPayableEligibilityChecker>(new StubPayableEligibilityChecker());
             services.AddSingleton<IPaymentSecretResolver>(secrets);
             services.AddSingleton(options);
             services.AddSingleton<ShamCashRateLimitCoordinator>();
@@ -757,9 +757,10 @@ public sealed class ShamCashCheckoutAndResilienceTests
                 new CreateCheckoutSession(_product.TenantId, Guid.NewGuid(), _product.Id, _price.Id, _routeId));
         }
 
-        private sealed class StubCourseAccessReader : ICourseAccessReader
+        private sealed class StubPayableEligibilityChecker : IPayableEligibilityChecker
         {
-            public Task<ErrorOr<bool>> HasActiveEnrollmentAsync(Guid tenantId, Guid userId, string targetResourceArn, CancellationToken cancellationToken) =>
+            public Task<ErrorOr<bool>> HasActiveEntitlementAsync(Guid tenantId, Guid userId, string itemType,
+                string targetResourceArn, CancellationToken cancellationToken) =>
                 Task.FromResult<ErrorOr<bool>>(false);
         }
 

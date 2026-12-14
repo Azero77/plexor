@@ -252,7 +252,7 @@ public sealed class FinanceReviewApplicationTests
             services.AddSingleton<IClock>(Clock);
             services.AddSingleton<IFinanceReviewStore>(Store);
             services.AddSingleton<IAftercareStore>(new StubAftercareStore());
-            services.AddSingleton<ICourseAccessReader>(new StubCourseAccessReader(hasActiveEnrollment));
+            services.AddSingleton<IPayableEligibilityChecker>(new StubPayableEligibilityChecker(hasActiveEnrollment));
             services.AddSingleton<ILedgerWriter>(new StubLedgerWriter());
             services.AddSingleton<IPublishEndpoint>(new StubPublishEndpoint());
             services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(typeof(OpenPaymentReview).Assembly));
@@ -265,11 +265,11 @@ public sealed class FinanceReviewApplicationTests
         public DateTime Now => now;
     }
 
-    private sealed class StubCourseAccessReader(bool hasActiveEnrollment) : ICourseAccessReader
+    private sealed class StubPayableEligibilityChecker(bool hasActiveEntitlement) : IPayableEligibilityChecker
     {
-        public Task<ErrorOr<bool>> HasActiveEnrollmentAsync(Guid tenantId, Guid userId, string targetResourceArn,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<ErrorOr<bool>>(hasActiveEnrollment);
+        public Task<ErrorOr<bool>> HasActiveEntitlementAsync(Guid tenantId, Guid userId, string itemType,
+            string targetResourceArn, CancellationToken cancellationToken) =>
+            Task.FromResult<ErrorOr<bool>>(hasActiveEntitlement);
     }
 
     private sealed class StubLedgerWriter : ILedgerWriter

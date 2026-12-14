@@ -26,6 +26,23 @@ public enum ReconciliationFindingSeverity
     Critical
 }
 
+public enum ProviderUpstreamSignal
+{
+    Unknown,
+    AuthenticationFailed,
+    SessionExpired,
+    SubscriptionUnavailable,
+    PaidSubscriptionRequired,
+    ReceiverAddressUnavailable,
+    RateLimited,
+    TransientUnavailable,
+    Timeout,
+    CircuitOpen,
+    ContractRejected,
+    InvalidResponse,
+    NotFound
+}
+
 public sealed record HealthEvaluationFinding(
     ReconciliationFindingSeverity Severity,
     string Kind,
@@ -33,24 +50,31 @@ public sealed record HealthEvaluationFinding(
 
 public static class ShamCashHealthEvaluator
 {
-    public static HealthEvaluationFinding? EvaluateUpstreamError(string errorCode, string? detail)
+    public static HealthEvaluationFinding? EvaluateUpstreamError(ProviderUpstreamSignal signal, string? detail)
     {
-        var normalized = errorCode.Trim();
-        var message = string.IsNullOrWhiteSpace(detail) ? normalized : detail;
+        var message = string.IsNullOrWhiteSpace(detail) ? signal.ToString() : detail;
 
-        return normalized switch
+        return signal switch
         {
-            "ShamCash.AuthenticationFailed" or "ShamCash.AUTH_INVALID" or "AUTH_INVALID" =>
+            ProviderUpstreamSignal.AuthenticationFailed =>
                 new HealthEvaluationFinding(ReconciliationFindingSeverity.Critical, "AuthInvalid", message),
-            "ShamCash.SHAMCASH_SESSION_EXPIRED" or "SHAMCASH_SESSION_EXPIRED" =>
+            ProviderUpstreamSignal.SessionExpired =>
                 new HealthEvaluationFinding(ReconciliationFindingSeverity.Critical, "ShamCashSessionExpired", message),
-            "ShamCash.SUBSCRIPTION_UNAVAILABLE" or "SUBSCRIPTION_UNAVAILABLE" =>
+            ProviderUpstreamSignal.SubscriptionUnavailable =>
                 new HealthEvaluationFinding(ReconciliationFindingSeverity.Critical, "SubscriptionUnavailable", message),
-            "ShamCash.PAID_SUBSCRIPTION_REQUIRED" or "PAID_SUBSCRIPTION_REQUIRED" =>
+            ProviderUpstreamSignal.PaidSubscriptionRequired =>
                 new HealthEvaluationFinding(ReconciliationFindingSeverity.Critical, "PaidSubscriptionRequired", message),
-            "ShamCash.RECEIVER_ADDRESS_UNAVAILABLE" or "RECEIVER_ADDRESS_UNAVAILABLE" =>
+            ProviderUpstreamSignal.ReceiverAddressUnavailable =>
                 new HealthEvaluationFinding(ReconciliationFindingSeverity.Critical, "ReceiverAddressUnavailable", message),
-            _ => null
+            ProviderUpstreamSignal.Unknown
+                or ProviderUpstreamSignal.RateLimited
+                or ProviderUpstreamSignal.TransientUnavailable
+                or ProviderUpstreamSignal.Timeout
+                or ProviderUpstreamSignal.CircuitOpen
+                or ProviderUpstreamSignal.ContractRejected
+                or ProviderUpstreamSignal.InvalidResponse
+                or ProviderUpstreamSignal.NotFound => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(signal), signal, "Unhandled upstream signal.")
         };
     }
 

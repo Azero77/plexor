@@ -1,20 +1,28 @@
 using AlphaZero.Modules.Courses.IntegrationEvents;
 using AlphaZero.Modules.Payments.Application.Checkout;
+using AlphaZero.Modules.Payments.Domain.Catalog;
 using ErrorOr;
 using MassTransit;
 using Microsoft.Extensions.Logging;
 
 namespace AlphaZero.Modules.Payments.Infrastructure.CrossModule;
 
-/// <summary>Courses owns enrollment truth; Payments only consumes its narrow request-response contract.</summary>
-public sealed class BusCourseAccessReader(IBus moduleBus, ILogger<BusCourseAccessReader> logger)
-    : ICourseAccessReader
+/// <summary>Routes single-ownership entitlement checks to the owning module; Payments never queries external tables.</summary>
+public sealed class PayableEligibilityChecker(IBus moduleBus, ILogger<PayableEligibilityChecker> logger)
+    : IPayableEligibilityChecker
 {
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
-    public async Task<ErrorOr<bool>> HasActiveEnrollmentAsync(Guid tenantId, Guid userId,
+    public async Task<ErrorOr<bool>> HasActiveEntitlementAsync(Guid tenantId, Guid userId, string itemType,
         string targetResourceArn, CancellationToken cancellationToken)
     {
+        if (!string.Equals(itemType, PayableItemPolicy.CoursePlanItemType, StringComparison.Ordinal))
+        {
+            return Error.Conflict(
+                "Checkout.UnsupportedItemType",
+                $"Payable item type '{itemType}' has no registered entitlement checker.");
+        }
+
         try
         {
             var client = moduleBus.CreateRequestClient<CheckActiveCourseEnrollmentRequest>(RequestTimeout);

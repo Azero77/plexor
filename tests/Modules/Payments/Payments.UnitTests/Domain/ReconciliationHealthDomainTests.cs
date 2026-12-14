@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Domain.Reconciliation;
+using AlphaZero.Modules.Payments.Infrastructure.Providers.ShamCash;
 using FluentAssertions;
 using Xunit;
 
@@ -53,21 +54,57 @@ public sealed class ReconciliationHealthDomainTests
     }
 
     [Theory]
-    [InlineData("ShamCash.AuthenticationFailed", "AuthInvalid")]
-    [InlineData("ShamCash.AUTH_INVALID", "AuthInvalid")]
-    [InlineData("ShamCash.SHAMCASH_SESSION_EXPIRED", "ShamCashSessionExpired")]
-    [InlineData("ShamCash.SUBSCRIPTION_UNAVAILABLE", "SubscriptionUnavailable")]
-    [InlineData("ShamCash.PAID_SUBSCRIPTION_REQUIRED", "PaidSubscriptionRequired")]
-    [InlineData("ShamCash.RECEIVER_ADDRESS_UNAVAILABLE", "ReceiverAddressUnavailable")]
-    public void EvaluateUpstreamError_maps_known_shamcash_health_codes_to_critical_finding_kinds(
-        string errorCode,
+    [InlineData(ProviderUpstreamSignal.AuthenticationFailed, "AuthInvalid")]
+    [InlineData(ProviderUpstreamSignal.SessionExpired, "ShamCashSessionExpired")]
+    [InlineData(ProviderUpstreamSignal.SubscriptionUnavailable, "SubscriptionUnavailable")]
+    [InlineData(ProviderUpstreamSignal.PaidSubscriptionRequired, "PaidSubscriptionRequired")]
+    [InlineData(ProviderUpstreamSignal.ReceiverAddressUnavailable, "ReceiverAddressUnavailable")]
+    public void EvaluateUpstreamError_maps_known_signals_to_critical_finding_kinds(
+        ProviderUpstreamSignal signal,
         string expectedFindingKind)
     {
-        var finding = ShamCashHealthEvaluator.EvaluateUpstreamError(errorCode, "upstream error");
+        var finding = ShamCashHealthEvaluator.EvaluateUpstreamError(signal, "upstream error");
 
         finding.Should().NotBeNull();
         finding!.Severity.Should().Be(ReconciliationFindingSeverity.Critical);
         finding.Kind.Should().Be(expectedFindingKind);
+    }
+
+    [Theory]
+    [InlineData(ProviderUpstreamSignal.Unknown)]
+    [InlineData(ProviderUpstreamSignal.RateLimited)]
+    [InlineData(ProviderUpstreamSignal.TransientUnavailable)]
+    [InlineData(ProviderUpstreamSignal.Timeout)]
+    [InlineData(ProviderUpstreamSignal.CircuitOpen)]
+    [InlineData(ProviderUpstreamSignal.ContractRejected)]
+    [InlineData(ProviderUpstreamSignal.InvalidResponse)]
+    [InlineData(ProviderUpstreamSignal.NotFound)]
+    public void EvaluateUpstreamError_returns_null_for_non_critical_signals(ProviderUpstreamSignal signal)
+    {
+        ShamCashHealthEvaluator.EvaluateUpstreamError(signal, "detail").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(ShamCashErrorCodes.AuthenticationFailed, ProviderUpstreamSignal.AuthenticationFailed)]
+    [InlineData("ShamCash.AUTH_INVALID", ProviderUpstreamSignal.AuthenticationFailed)]
+    [InlineData(ShamCashErrorCodes.WireAuthMissing, ProviderUpstreamSignal.AuthenticationFailed)]
+    [InlineData(ShamCashErrorCodes.SessionExpired, ProviderUpstreamSignal.SessionExpired)]
+    [InlineData(ShamCashErrorCodes.SubscriptionUnavailable, ProviderUpstreamSignal.SubscriptionUnavailable)]
+    [InlineData(ShamCashErrorCodes.PaidSubscriptionRequired, ProviderUpstreamSignal.PaidSubscriptionRequired)]
+    [InlineData(ShamCashErrorCodes.ReceiverAddressUnavailable, ProviderUpstreamSignal.ReceiverAddressUnavailable)]
+    [InlineData(ShamCashErrorCodes.RateLimited, ProviderUpstreamSignal.RateLimited)]
+    [InlineData(ShamCashErrorCodes.TransientUnavailable, ProviderUpstreamSignal.TransientUnavailable)]
+    [InlineData(ShamCashErrorCodes.Timeout, ProviderUpstreamSignal.Timeout)]
+    [InlineData(ShamCashErrorCodes.CircuitOpen, ProviderUpstreamSignal.CircuitOpen)]
+    [InlineData(ShamCashErrorCodes.InvalidResponse, ProviderUpstreamSignal.InvalidResponse)]
+    [InlineData(ShamCashErrorCodes.InvoiceNotFound, ProviderUpstreamSignal.NotFound)]
+    [InlineData(ShamCashErrorCodes.ContractValidationError, ProviderUpstreamSignal.ContractRejected)]
+    [InlineData("ShamCash.UNKNOWN_NEW_CODE", ProviderUpstreamSignal.Unknown)]
+    public void ShamCashErrorCodes_ToUpstreamSignal_maps_all_known_codes(
+        string errorCode,
+        ProviderUpstreamSignal expectedSignal)
+    {
+        ShamCashErrorCodes.ToUpstreamSignal(errorCode).Should().Be(expectedSignal);
     }
 
     [Fact]

@@ -19,9 +19,10 @@ public sealed class ShamCashOptions
     public int CircuitBreakerSamplingDurationSeconds { get; set; } = 30;
     public int CircuitBreakerBreakDurationSeconds { get; set; } = 15;
     public bool EnableBackgroundSync { get; set; } = true;
-    public TimeSpan TransactionsSyncInterval { get; set; } = TimeSpan.FromSeconds(30);
-    public TimeSpan StaleInvoiceCheckInterval { get; set; } = TimeSpan.FromSeconds(60);
-    public TimeSpan HealthProbeInterval { get; set; } = TimeSpan.FromMinutes(5);
+    public TimeSpan WorkerTickInterval { get; set; } = TimeSpan.FromMinutes(1);
+    public TimeSpan TransactionsSyncInterval { get; set; } = TimeSpan.FromMinutes(15);
+    public TimeSpan StaleInvoiceCheckInterval { get; set; } = TimeSpan.FromMinutes(5);
+    public TimeSpan HealthProbeInterval { get; set; } = TimeSpan.FromMinutes(15);
     public TimeSpan DailyReconciliationInterval { get; set; } = TimeSpan.FromHours(24);
     public TimeSpan TransactionsOverlapWindow { get; set; } = TimeSpan.FromMinutes(5);
     public TimeSpan InitialTransactionsLookback { get; set; } = TimeSpan.FromHours(24);

@@ -16,6 +16,7 @@ public sealed class ShamCashSyncWorker(
     ILogger<ShamCashSyncWorker> logger) : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, DateTime> _watermarks = new();
+    private readonly ConcurrentDictionary<Guid, DateTime> _lastTransactionsSyncUtc = new();
     private readonly ConcurrentDictionary<Guid, DateTime> _lastStaleCheckUtc = new();
     private readonly ConcurrentDictionary<Guid, DateTime> _lastHealthProbeUtc = new();
     private readonly ConcurrentDictionary<Guid, DateTime> _lastDailyRunUtc = new();
@@ -25,9 +26,9 @@ public sealed class ShamCashSyncWorker(
         if (!options.EnableBackgroundSync)
             return;
 
-        var tickInterval = options.TransactionsSyncInterval > TimeSpan.Zero
-            ? options.TransactionsSyncInterval
-            : TimeSpan.FromSeconds(30);
+        var tickInterval = options.WorkerTickInterval > TimeSpan.Zero
+            ? options.WorkerTickInterval
+            : TimeSpan.FromMinutes(1);
 
         using var timer = new PeriodicTimer(tickInterval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -68,6 +69,9 @@ public sealed class ShamCashSyncWorker(
             if (cancellationToken.IsCancellationRequested)
                 return;
 
+            var dueTransactions = !_lastTransactionsSyncUtc.TryGetValue(accountId, out var lastTxSync)
+                                  || utcNow - lastTxSync >= options.TransactionsSyncInterval;
+
             var dueStale = !_lastStaleCheckUtc.TryGetValue(accountId, out var lastStale)
                            || utcNow - lastStale >= options.StaleInvoiceCheckInterval;
 
@@ -85,6 +89,7 @@ public sealed class ShamCashSyncWorker(
                 if (!ledgerRun.IsError && ledgerRun.Value.All(r => r.Status == nameof(ReconciliationRunStatus.Completed)))
                 {
                     _lastDailyRunUtc[accountId] = utcNow;
+                    _lastTransactionsSyncUtc[accountId] = utcNow;
                     _lastStaleCheckUtc[accountId] = utcNow;
                     _lastHealthProbeUtc[accountId] = utcNow;
                 }
@@ -95,17 +100,22 @@ public sealed class ShamCashSyncWorker(
                 continue;
             }
 
+            if (!dueTransactions && !dueStale && !dueHealth)
+                continue;
+
             _watermarks.TryGetValue(accountId, out var currentWatermark);
             var tickResult = await paymentsModule.Send(new ExecuteShamCashSyncTick(
                 accountId,
                 currentWatermark == default ? null : currentWatermark,
-                SyncTransactions: true,
+                SyncTransactions: dueTransactions,
                 CheckStaleInvoices: dueStale,
                 ProbeHealthAndBalances: dueHealth), cancellationToken);
 
             if (!tickResult.IsError && tickResult.Value is { } nextWatermark)
                 _watermarks[accountId] = nextWatermark;
 
+            if (dueTransactions)
+                _lastTransactionsSyncUtc[accountId] = utcNow;
             if (dueStale)
                 _lastStaleCheckUtc[accountId] = utcNow;
             if (dueHealth)

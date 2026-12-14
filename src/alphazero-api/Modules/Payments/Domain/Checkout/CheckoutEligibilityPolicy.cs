@@ -11,7 +11,8 @@ public sealed record PaymentMethod(Guid ProviderCurrencyRouteId, string Provider
 public static class CheckoutEligibilityPolicy
 {
     public static ErrorOr<IReadOnlyList<PaymentMethod>> Decide(Product product, Price price,
-        AcademyPaymentSettings? settings, IEnumerable<ProviderConfiguration> configurations, bool hasActiveEnrollment)
+        AcademyPaymentSettings? settings, IEnumerable<ProviderConfiguration> configurations, bool hasActiveEnrollment,
+        bool allowTestProviders = true)
     {
         if (product.SourceAvailability != SourceAvailability.Available)
             return Error.Conflict("Checkout.ProductUnavailable", "The source item is unavailable.");
@@ -23,7 +24,8 @@ public static class CheckoutEligibilityPolicy
             return Error.Conflict("Checkout.AlreadyEnrolled", "Student already has active access to this Product.");
 
         var methods = configurations
-            .Where(account => account.Status == ProviderAccountStatus.Active)
+            .Where(account => account.Status == ProviderAccountStatus.Active
+                              && (allowTestProviders || account.Environment != ProviderEnvironment.Test))
             .SelectMany(account => account.Routes
                 .Where(route => route.IsEnabled && route.IntegrationCurrency == price.Amount.Currency)
                 .Select(route => new PaymentMethod(route.Id, account.Provider.Value, route.IntegrationCurrency,

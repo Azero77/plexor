@@ -24,6 +24,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace AlphaZero.Modules.Payments.Infrastructure;
 
@@ -51,6 +52,18 @@ public static class DependencyInjection
         var shamCashOptions = new ShamCashOptions();
         configuration.GetSection(ShamCashOptions.SectionName).Bind(shamCashOptions);
         services.TryAddSingleton(shamCashOptions);
+        services.TryAddSingleton(sp =>
+        {
+            var hostEnvironment = sp.GetService<IHostEnvironment>();
+            var checkoutOptions = new CheckoutEnvironmentOptions
+            {
+                AllowTestProviders = hostEnvironment is null || !hostEnvironment.IsProduction()
+            };
+            var section = configuration.GetSection(CheckoutEnvironmentOptions.SectionName);
+            if (section.Exists())
+                section.Bind(checkoutOptions);
+            return checkoutOptions;
+        });
         services.TryAddSingleton<ShamCashRateLimitCoordinator>();
         services.AddShamCashResilientHttpClient(shamCashOptions);
         services.TryAddScoped<ShamCashApiClient>();
@@ -78,7 +91,7 @@ public static class DependencyInjection
         services.AddScoped<CheckoutRepository>();
         services.AddScoped<ICheckoutRepository>(sp => sp.GetRequiredService<CheckoutRepository>());
         services.AddScoped<ICheckoutSessionLifecycleRepository>(sp => sp.GetRequiredService<CheckoutRepository>());
-        services.AddScoped<ICourseAccessReader, BusCourseAccessReader>();
+        services.AddScoped<IPayableEligibilityChecker, PayableEligibilityChecker>();
         services.AddScoped<IPaymentsReadStore, PaymentsReadStore>();
         services.AddScoped<IWebhookStore, WebhookStore>();
         services.AddScoped<IReconciliationStore, ReconciliationStore>();

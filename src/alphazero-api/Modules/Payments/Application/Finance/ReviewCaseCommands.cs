@@ -40,7 +40,7 @@ public sealed record OpenPaymentReview(
 
 public sealed class OpenPaymentReviewHandler(
     IFinanceReviewStore store,
-    ICourseAccessReader courseAccess,
+    IPayableEligibilityChecker eligibilityChecker,
     IClock clock) : IRequestHandler<OpenPaymentReview, ErrorOr<PaymentReviewCaseDto>>
 {
     public async Task<ErrorOr<PaymentReviewCaseDto>> Handle(
@@ -310,12 +310,17 @@ public sealed class OpenPaymentReviewHandler(
             return Error.Conflict("PaymentReview.SettingsMissing",
                 "Academy payment settings must be configured before applying unapplied funds.");
 
-        var enrollment = await courseAccess.HasActiveEnrollmentAsync(
-            effectiveTenantId, effectiveUserId, product.TargetResourceArn, cancellationToken);
-        if (enrollment.IsError) return enrollment.Errors;
-        if (enrollment.Value)
-            return Error.Conflict("PaymentReview.ActiveEnrollmentExists",
-                "Target Student already has active access to this Course Plan.");
+        var ownershipMode = PayableItemPolicy.ResolveOwnershipMode(product.ItemType);
+        if (ownershipMode.IsError) return ownershipMode.Errors;
+        if (ownershipMode.Value == PayableOwnershipMode.SingleOwnership)
+        {
+            var entitlement = await eligibilityChecker.HasActiveEntitlementAsync(
+                effectiveTenantId, effectiveUserId, product.ItemType, product.TargetResourceArn, cancellationToken);
+            if (entitlement.IsError) return entitlement.Errors;
+            if (entitlement.Value)
+                return Error.Conflict("PaymentReview.ActiveEnrollmentExists",
+                    "Target Student already has active access to this Course Plan.");
+        }
 
         return effectiveTenantId;
     }
@@ -510,7 +515,7 @@ internal sealed record PersistApplyUnappliedFunds(
 
 public sealed class ApplyUnappliedFundsHandler(
     IFinanceReviewStore store,
-    ICourseAccessReader courseAccess,
+    IPayableEligibilityChecker eligibilityChecker,
     ISender sender) : IRequestHandler<ApplyUnappliedFunds, ErrorOr<ApplyUnappliedFundsResult>>
 {
     public async Task<ErrorOr<ApplyUnappliedFundsResult>> Handle(
@@ -564,12 +569,17 @@ public sealed class ApplyUnappliedFundsHandler(
         if (product is null)
             return Error.NotFound("Product.NotFound", "Target Product was not found.");
 
-        var enrollment = await courseAccess.HasActiveEnrollmentAsync(
-            tenantId, userId, product.TargetResourceArn, cancellationToken);
-        if (enrollment.IsError) return enrollment.Errors;
-        if (enrollment.Value)
-            return Error.Conflict("ApplyUnappliedFunds.ActiveEnrollmentExists",
-                "Target Student already has active access to this Course Plan.");
+        var ownershipMode = PayableItemPolicy.ResolveOwnershipMode(product.ItemType);
+        if (ownershipMode.IsError) return ownershipMode.Errors;
+        if (ownershipMode.Value == PayableOwnershipMode.SingleOwnership)
+        {
+            var entitlement = await eligibilityChecker.HasActiveEntitlementAsync(
+                tenantId, userId, product.ItemType, product.TargetResourceArn, cancellationToken);
+            if (entitlement.IsError) return entitlement.Errors;
+            if (entitlement.Value)
+                return Error.Conflict("ApplyUnappliedFunds.ActiveEnrollmentExists",
+                    "Target Student already has active access to this Course Plan.");
+        }
 
         return await sender.Send(new PersistApplyUnappliedFunds(request), cancellationToken);
     }

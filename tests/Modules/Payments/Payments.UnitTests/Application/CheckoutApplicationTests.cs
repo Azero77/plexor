@@ -23,7 +23,7 @@ public sealed class CheckoutApplicationTests
     {
         var fixture = new CheckoutFixture();
         var handler = new GetAvailableCheckoutMethodsHandler(fixture.Repository,
-            new StubCourseAccessReader(Error.Conflict("Checkout.EnrollmentCheckUnavailable", "Unavailable")));
+            new StubPayableEligibilityChecker(Error.Conflict("Checkout.EnrollmentCheckUnavailable", "Unavailable")));
 
         var result = await handler.Handle(fixture.Query, CancellationToken.None);
 
@@ -36,15 +36,45 @@ public sealed class CheckoutApplicationTests
     {
         var fixture = new CheckoutFixture();
         var enrolled = await new GetAvailableCheckoutMethodsHandler(fixture.Repository,
-                new StubCourseAccessReader(true))
+                new StubPayableEligibilityChecker(true))
             .Handle(fixture.Query, CancellationToken.None);
         var eligible = await new GetAvailableCheckoutMethodsHandler(fixture.Repository,
-                new StubCourseAccessReader(false))
+                new StubPayableEligibilityChecker(false))
             .Handle(fixture.Query, CancellationToken.None);
 
         enrolled.FirstError.Code.Should().Be("Checkout.AlreadyEnrolled");
         eligible.Value.Methods.Should().ContainSingle()
             .Which.ProviderCurrencyRouteId.Should().Be(fixture.RouteId);
+        eligible.Value.HasActiveEntitlement.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Available_methods_fail_closed_for_unknown_item_type_without_calling_eligibility_checker()
+    {
+        var fixture = new CheckoutFixture(itemType: "UnregisteredItem");
+        var checker = new StubPayableEligibilityChecker(false);
+        var handler = new GetAvailableCheckoutMethodsHandler(fixture.Repository, checker);
+
+        var result = await handler.Handle(fixture.Query, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Checkout.UnsupportedItemType");
+        checker.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Available_methods_exclude_test_provider_routes_when_allow_test_providers_is_false()
+    {
+        var fixture = new CheckoutFixture();
+        var handler = new GetAvailableCheckoutMethodsHandler(
+            fixture.Repository,
+            new StubPayableEligibilityChecker(false),
+            new CheckoutEnvironmentOptions { AllowTestProviders = false });
+
+        var result = await handler.Handle(fixture.Query, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Checkout.NoCompatibleRoute");
     }
 
     [Fact]
@@ -188,12 +218,12 @@ public sealed class CheckoutApplicationTests
 
     private sealed class CheckoutFixture
     {
-        public CheckoutFixture(string providerName = "stripe", string currency = "USD")
+        public CheckoutFixture(string providerName = "stripe", string currency = "USD", string itemType = "CoursePlan")
         {
             var now = DateTime.UtcNow;
             Clock = new FakeClock(now);
             Product = AlphaZero.Modules.Payments.Domain.Catalog.Product.Create(Guid.NewGuid(), Guid.NewGuid(),
-                "CoursePlan", Guid.NewGuid(), Guid.NewGuid(), "az:course:tenant:course/id/plan/id", "Plan",
+                itemType, Guid.NewGuid(), Guid.NewGuid(), "az:course:tenant:course/id/plan/id", "Plan",
                 SourceAvailability.Available, 1, now).Value;
             Price = AlphaZero.Modules.Payments.Domain.Catalog.Price.Create(Guid.NewGuid(), Product.TenantId,
                 Product.Id, Money.Create(20m, currency).Value, Guid.NewGuid(), now).Value;
@@ -224,7 +254,7 @@ public sealed class CheckoutApplicationTests
             services.AddSingleton<IClock>(Clock);
             services.AddSingleton<ICheckoutRepository>(Repository);
             services.AddSingleton<ICheckoutSessionLifecycleRepository>(Repository);
-            services.AddSingleton<ICourseAccessReader>(new StubCourseAccessReader(false));
+            services.AddSingleton<IPayableEligibilityChecker>(new StubPayableEligibilityChecker(false));
             if (checkoutProvider is not null)
                 services.AddSingleton(checkoutProvider);
             services.AddScoped<IProviderCapabilityRegistry, ProviderCapabilityRegistry>();
@@ -256,10 +286,16 @@ public sealed class CheckoutApplicationTests
         }
     }
 
-    private sealed class StubCourseAccessReader(ErrorOr<bool> result) : ICourseAccessReader
+    private sealed class StubPayableEligibilityChecker(ErrorOr<bool> result) : IPayableEligibilityChecker
     {
-        public Task<ErrorOr<bool>> HasActiveEnrollmentAsync(Guid tenantId, Guid userId, string targetResourceArn,
-            CancellationToken cancellationToken) => Task.FromResult(result);
+        public int CallCount { get; private set; }
+
+        public Task<ErrorOr<bool>> HasActiveEntitlementAsync(Guid tenantId, Guid userId, string itemType,
+            string targetResourceArn, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            return Task.FromResult(result);
+        }
     }
 
     private sealed class StubCheckoutRepository(Product product, Price price, AcademyPaymentSettings settings,

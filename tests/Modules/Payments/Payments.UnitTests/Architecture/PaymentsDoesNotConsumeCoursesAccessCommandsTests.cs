@@ -21,7 +21,7 @@ public class PaymentsDoesNotConsumeCoursesAccessCommandsTests
         typeof(Money).Assembly,
         typeof(PurchaseActivatedIntegrationEvent).Assembly,
         typeof(IPaymentsModule).Assembly,
-        typeof(BusCourseAccessReader).Assembly,
+        typeof(PayableEligibilityChecker).Assembly,
         typeof(PaymentsModule).Assembly,
     ];
 

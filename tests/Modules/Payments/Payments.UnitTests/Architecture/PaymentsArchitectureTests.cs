@@ -26,7 +26,7 @@ public class PaymentsArchitectureTests
     private static readonly Assembly DomainAssembly = typeof(Money).Assembly;
     private static readonly Assembly IntegrationEventsAssembly = typeof(PurchaseActivatedIntegrationEvent).Assembly;
     private static readonly Assembly ApplicationAssembly = typeof(IPaymentsModule).Assembly;
-    private static readonly Assembly InfrastructureAssembly = typeof(BusCourseAccessReader).Assembly;
+    private static readonly Assembly InfrastructureAssembly = typeof(PayableEligibilityChecker).Assembly;
     private static readonly Assembly PresentationAssembly = typeof(PaymentsModule).Assembly;
 
     private static readonly string[] InternalPhaseCommands =

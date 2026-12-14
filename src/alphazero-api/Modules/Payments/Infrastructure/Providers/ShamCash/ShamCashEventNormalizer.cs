@@ -333,14 +333,14 @@ public sealed class ShamCashEventNormalizer(
         var noteSecretName = options.ResolveNoteHmacSecretName(account.ProviderAccountId, account.ExternalAccountId);
         if (string.IsNullOrWhiteSpace(noteSecretName))
         {
-            return Error.Conflict("ShamCash.NoteHmacSecretMissing",
+            return Error.Conflict(ShamCashErrorCodes.NoteHmacSecretMissing,
                 "ShamCash payment note HMAC secret is not configured.");
         }
 
         if (string.Equals(noteSecretName, account.CredentialSecretName, StringComparison.Ordinal)
             || string.Equals(noteSecretName, account.WebhookSecretName, StringComparison.Ordinal))
         {
-            return Error.Conflict("ShamCash.NoteHmacSecretNotIsolated",
+            return Error.Conflict(ShamCashErrorCodes.NoteHmacSecretNotIsolated,
                 "ShamCash payment note HMAC secret must be isolated from credential and webhook secrets.");
         }
 

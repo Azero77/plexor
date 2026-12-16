@@ -40,7 +40,7 @@ public class VideoPipelineConstruct : Construct
 {
     public StateMachine PipelineStateMachine { get; }
     public Topic AlarmTopic { get; }
-    public DockerImageFunction VideoAnalyzerFunction { get; }
+    public IFunction VideoAnalyzerFunction { get; }
     public Function S3VideoCreatedEventParserFunction { get; }
     public Function JobPreparerFunction { get; }
 
@@ -75,22 +75,37 @@ public class VideoPipelineConstruct : Construct
         props.InputBucket.GrantRead(S3VideoCreatedEventParserFunction);
         props.VideoProgressQueue.GrantSendMessages(S3VideoCreatedEventParserFunction);
         
-        VideoAnalyzerFunction = new DockerImageFunction(this, "VideoAnalyzerFunction", new DockerImageFunctionProps
+        var endpoint = System.Environment.GetEnvironmentVariable("AWS_ENDPOINT_URL");
+        var isEmulator = Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri) && endpointUri.IsLoopback;
+        var videoAnalyzerEnv = new Dictionary<string, string>
         {
-            FunctionName = "alphazero-video-analyzer",
-            Code = DockerImageCode.FromImageAsset(repoRoot, new AssetImageCodeProps 
+            { "PROGRESS_QUEUE_URL", props.VideoProgressQueue.QueueUrl }
+        };
+
+        VideoAnalyzerFunction = isEmulator
+            ? new Function(this, "VideoAnalyzerFunction", new FunctionProps
             {
-                File = analyzerDockerFilePath,
-                Exclude = new[] { ".git", "cdk.out", "UIDemo", "UIDEMO", "tests", "docs", "artifacts", "scratch", "plans", "src/alphazero-frontend", "**/bin", "**/obj", "**/publish" },
-                IgnoreMode = IgnoreMode.DOCKER
-            }),
-            Timeout = Duration.Minutes(2),
-            MemorySize = 512,
-            Environment = new Dictionary<string, string>
+                FunctionName = "alphazero-video-analyzer",
+                Runtime = Runtime.NODEJS_20_X,
+                Handler = "index.handler",
+                Code = Code.FromInline("exports.handler = async () => ({});"),
+                Timeout = Duration.Minutes(2),
+                MemorySize = 512,
+                Environment = videoAnalyzerEnv
+            })
+            : new DockerImageFunction(this, "VideoAnalyzerFunction", new DockerImageFunctionProps
             {
-                { "PROGRESS_QUEUE_URL", props.VideoProgressQueue.QueueUrl }
-            }
-        });
+                FunctionName = "alphazero-video-analyzer",
+                Code = DockerImageCode.FromImageAsset(repoRoot, new AssetImageCodeProps
+                {
+                    File = analyzerDockerFilePath,
+                    Exclude = new[] { ".git", "cdk.out", "UIDemo", "UIDEMO", "tests", "docs", "artifacts", "scratch", "plans", "src/alphazero-frontend", "**/bin", "**/obj", "**/publish" },
+                    IgnoreMode = IgnoreMode.DOCKER
+                }),
+                Timeout = Duration.Minutes(2),
+                MemorySize = 512,
+                Environment = videoAnalyzerEnv
+            });
         props.InputBucket.GrantRead(VideoAnalyzerFunction);
         props.VideoProgressQueue.GrantSendMessages(VideoAnalyzerFunction);
 
@@ -134,14 +149,18 @@ public class VideoPipelineConstruct : Construct
             Cpu = 512,
             MemoryLimitMiB = 1024
         });
-        fargateR2MoverTaskDef.AddContainer("R2MoverContainer", new EcsContainerDefinitionOptions
-        {
-            Image = ContainerImage.FromAsset(repoRoot, new AssetImageProps
+        ContainerImage r2MoverImage = isEmulator
+            ? ContainerImage.FromRegistry("public.ecr.aws/docker/library/alpine:latest")
+            : ContainerImage.FromAsset(repoRoot, new AssetImageProps
             {
                 File = "src/workers/AlphaZero.R2Mover/Dockerfile",
                 Exclude = new[] { ".git", "cdk.out", "UIDemo", "UIDEMO", "tests", "docs", "artifacts", "scratch", "plans", "src/alphazero-frontend", "**/bin", "**/obj", "**/publish" },
                 IgnoreMode = IgnoreMode.DOCKER
-            }),
+            });
+
+        fargateR2MoverTaskDef.AddContainer("R2MoverContainer", new EcsContainerDefinitionOptions
+        {
+            Image = r2MoverImage,
             Logging = LogDriver.AwsLogs(new AwsLogDriverProps { StreamPrefix = "R2Mover" })
         });
         props.TransientBucket.GrantRead(fargateR2MoverTaskDef.TaskRole);

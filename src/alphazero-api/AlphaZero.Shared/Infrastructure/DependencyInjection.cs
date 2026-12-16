@@ -25,12 +25,40 @@ public static class DependencyInjection
         services.AddSingleton(awsResources);
         
         var awsOptions = configuration.GetAWSOptions();
+        var serviceUrl = configuration["AWS:ServiceURL"]
+            ?? Environment.GetEnvironmentVariable("AWS_ENDPOINT_URL");
+        if (!string.IsNullOrWhiteSpace(serviceUrl))
+        {
+            awsOptions.DefaultClientConfig.ServiceURL = serviceUrl;
+        }
+
         // Infrastructure Services that need to be global for consumers
         services.AddSingleton<SoftDeleteInterceptor>();
         services.AddDefaultAWSOptions(awsOptions);
 
         // 2. Common AWS Service Clients (Global)
-        services.AddAWSService<IAmazonS3>();
+        if (!string.IsNullOrWhiteSpace(serviceUrl))
+        {
+            services.AddSingleton<IAmazonS3>(_ =>
+            {
+                var s3Config = new AmazonS3Config
+                {
+                    ServiceURL = serviceUrl,
+                    ForcePathStyle = true
+                };
+                if (awsOptions.Region is not null)
+                {
+                    s3Config.AuthenticationRegion = awsOptions.Region.SystemName;
+                }
+                return awsOptions.Credentials is not null
+                    ? new AmazonS3Client(awsOptions.Credentials, s3Config)
+                    : new AmazonS3Client(s3Config);
+            });
+        }
+        else
+        {
+            services.AddAWSService<IAmazonS3>();
+        }
         services.AddAWSService<IAmazonSQS>();
         services.AddAWSService<IAmazonMediaConvert>();
         services.AddAWSService<Amazon.SimpleSystemsManagement.IAmazonSimpleSystemsManagement>();

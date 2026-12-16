@@ -296,12 +296,31 @@ public class Program
 
             x.AddConsumers(filter => filter.Name.Contains("sqs", StringComparison.InvariantCultureIgnoreCase), assemblies);
             
-            var region = builder.Configuration.GetAWSOptions().Region?.SystemName ?? "eu-north-1";
+            var region = builder.Configuration.GetAWSOptions().Region?.SystemName
+                ?? Environment.GetEnvironmentVariable("AWS_REGION")
+                ?? "eu-north-1";
+            var serviceUrl = builder.Configuration["AWS:ServiceURL"]
+                ?? Environment.GetEnvironmentVariable("AWS_ENDPOINT_URL");
             
             x.UsingAmazonSqs((context, cfg) =>
             {
                 var hostRegion = region;
-                cfg.Host(hostRegion, h => { });
+                cfg.Host(hostRegion, h =>
+                {
+                    if (!string.IsNullOrWhiteSpace(serviceUrl))
+                    {
+                        h.Config(new Amazon.SQS.AmazonSQSConfig
+                        {
+                            ServiceURL = serviceUrl,
+                            AuthenticationRegion = hostRegion
+                        });
+                        h.Config(new Amazon.SimpleNotificationService.AmazonSimpleNotificationServiceConfig
+                        {
+                            ServiceURL = serviceUrl,
+                            AuthenticationRegion = hostRegion
+                        });
+                    }
+                });
                 cfg.UseConsumeFilter(typeof(TenantConsumeFilter<>), context);
                 cfg.UsePublishFilter(typeof(TenantPublishFilter<>), context);
                 cfg.UseSendFilter(typeof(TenantSendFilter<>), context);

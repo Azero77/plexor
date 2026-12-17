@@ -585,6 +585,82 @@ public sealed class ShamCashEventNormalizerTests
         outgoingTx.Currency.Should().Be("SYP");
     }
 
+    [Fact]
+    public async Task Transactions_callback_matches_payment_note_in_48h_fallback_window_and_emits_after_window_payment()
+    {
+        var now = new DateTime(2026, 11, 30, 14, 0, 0, DateTimeKind.Utc);
+        var account = DefaultAccount();
+        var sessionId = Guid.Parse("44444444-5555-6666-7777-888888888888");
+        var createdAt = now.AddHours(-2);
+        var expiresAt = createdAt.AddMinutes(30);
+        var paidAt = now; // 2 hours after session creation, outside the 65-minute primary window
+        var note = ShamCashPaymentNoteGenerator.Generate(NoteHmacSecret, sessionId);
+
+        var session = new ShamCashSessionCandidate(
+            sessionId, account.ProviderAccountId, "inv_fallback_late", "Expired",
+            createdAt, 50000m, "SYP", "SYP", PresentmentMode.Exact, null);
+        var lookup = new StubSessionLookup([account], [session]);
+
+        var normalizer = CreateNormalizer(now, lookup, (req, _) =>
+        {
+            req.Method.Should().Be(HttpMethod.Get);
+            req.RequestUri!.AbsolutePath.Should().EndWith("/invoices/inv_fallback_late");
+            return Task.FromResult(JsonResponse(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                status = "success",
+                code = "SUCCESS",
+                message = "ok",
+                data = new
+                {
+                    invoice_id = "inv_fallback_late",
+                    status = "expired",
+                    active = false,
+                    created_at = new DateTimeOffset(createdAt, TimeSpan.Zero),
+                    expires_at = new DateTimeOffset(expiresAt, TimeSpan.Zero),
+                    amount = "50000",
+                    currency = "SYP",
+                    account_id = "acc_1",
+                    order_id = sessionId.ToString("D")
+                }
+            })));
+        });
+
+        var payloadJson = JsonSerializer.Serialize(new[]
+        {
+            new
+            {
+                account_id = "acc_1",
+                transactions = new[]
+                {
+                    new
+                    {
+                        transaction_id = "88990011",
+                        direction = "incoming",
+                        amount = 50000m,
+                        currency = "SYP",
+                        payment_note = note,
+                        peer_address = "a999",
+                        occurred_at = new DateTimeOffset(paidAt, TimeSpan.Zero)
+                    }
+                }
+            }
+        });
+
+        var stored = new StoredProviderWebhook(
+            Guid.NewGuid(), "sham-cash", account.ProviderAccountId, "evt-tx-fallback", "transactions",
+            null, ProviderEnvironment.Test, false, 1, now, null, null, payloadJson);
+
+        var actions = await normalizer.NormalizeAsync(stored, CancellationToken.None);
+
+        actions.IsError.Should().BeFalse();
+        var unapplied = actions.Value.Should().ContainSingle()
+            .Which.Should().BeOfType<NormalizedWebhookAction.UnappliedReceipt>().Subject;
+        unapplied.Reason.Should().Be("AfterWindowPayment");
+        unapplied.CheckoutSessionId.Should().Be(sessionId);
+        unapplied.ExternalPaymentId.Should().Be("inv_fallback_late");
+        unapplied.ExternalTransactionId.Should().Be("88990011");
+    }
+
     private static ShamCashAccountSnapshot DefaultAccount() =>
         new(
             Guid.Parse("11111111-1111-1111-1111-111111111111"),

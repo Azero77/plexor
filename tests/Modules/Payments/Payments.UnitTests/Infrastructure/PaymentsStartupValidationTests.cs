@@ -5,12 +5,14 @@ using AlphaZero.Modules.Payments.Application.Settings;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Domain.Settings;
+using AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations;
 using AlphaZero.Modules.Payments.Infrastructure.Providers;
 using AlphaZero.Shared.Authorization;
 using Autofac;
 using ErrorOr;
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -55,6 +57,26 @@ public sealed class PaymentsStartupValidationTests
             NullLogger<PaymentsStartupValidationHostedService>.Instance);
 
         await service.StartAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public void ParseEnabledProviders_normalizes_trims_deduplicates_and_ignores_blanks()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Payments:EnabledProviders:0"] = "  Sham-Cash ",
+                ["Payments:EnabledProviders:1"] = "",
+                ["Payments:EnabledProviders:2"] = "   ",
+                ["Payments:EnabledProviders:3"] = "sham-cash",
+                ["Payments:EnabledProviders:4"] = "STRIPE",
+                ["Payments:EnabledProviders:5"] = " stripe "
+            })
+            .Build();
+
+        var parsed = PaymentsSqlMigrationRunner.ParseEnabledProviders(configuration);
+
+        parsed.Should().Equal("sham-cash", "stripe");
     }
 
     private sealed class StubCheckout(string providerName) : ICheckoutProvider

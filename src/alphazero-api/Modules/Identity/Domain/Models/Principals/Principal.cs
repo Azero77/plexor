@@ -90,7 +90,7 @@ public class PrincipalLoginService(IPasswordHasher passwordHasher)
     {
         if (principal.IsManaged)
         {
-            return Error.Unexpected("Auth.ManagedPrincipal", "Managed principals cannot be logged in with.");
+            return Error.Forbidden("Auth.ManagedPrincipal", "Managed principals cannot be logged in with.");
         }
         if (principal.IsDeleted)
         {

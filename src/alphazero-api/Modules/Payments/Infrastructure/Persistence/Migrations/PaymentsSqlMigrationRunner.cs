@@ -36,6 +36,47 @@ public static class PaymentsSqlMigrationRunner
         }
 
         await ApplyAsync(connectionString, cancellationToken);
+
+        var enabledProviders = ParseEnabledProviders(configuration);
+        if (enabledProviders.Length > 0)
+        {
+            await EnableConfiguredProvidersAsync(connectionString, enabledProviders, cancellationToken);
+        }
+    }
+
+    public static string[] ParseEnabledProviders(IConfiguration configuration)
+    {
+        var configured = configuration.GetSection("Payments:EnabledProviders").Get<string[]>();
+        if (configured is null || configured.Length == 0)
+            return [];
+
+        return configured
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private static async Task EnableConfiguredProvidersAsync(
+        string connectionString,
+        string[] enabledProviders,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await SetMigrationRoleIfMemberAsync(connection, transaction: null, cancellationToken);
+
+        await using var command = new NpgsqlCommand(
+            """
+            UPDATE "Payments"."PaymentProviders"
+            SET "IsEnabled" = true
+            WHERE "Name" = ANY(@providers)
+              AND "IsEnabled" = false;
+            """,
+            connection);
+        command.Parameters.AddWithValue("providers", enabledProviders);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public static async Task ApplyAsync(string connectionString, CancellationToken cancellationToken = default)
@@ -121,7 +162,7 @@ public static class PaymentsSqlMigrationRunner
 
     private static async Task SetMigrationRoleIfMemberAsync(
         NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
         await using var roleCommand = new NpgsqlCommand(
@@ -131,7 +172,10 @@ public static class PaymentsSqlMigrationRunner
             transaction);
         if ((bool)(await roleCommand.ExecuteScalarAsync(cancellationToken) ?? false))
         {
-            await using var setRoleCommand = new NpgsqlCommand("SET LOCAL ROLE payments_migration;", connection, transaction);
+            var setRoleSql = transaction is null
+                ? "SET ROLE payments_migration;"
+                : "SET LOCAL ROLE payments_migration;";
+            await using var setRoleCommand = new NpgsqlCommand(setRoleSql, connection, transaction);
             await setRoleCommand.ExecuteNonQueryAsync(cancellationToken);
         }
     }

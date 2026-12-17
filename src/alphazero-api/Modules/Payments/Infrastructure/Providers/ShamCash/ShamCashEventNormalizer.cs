@@ -19,6 +19,7 @@ public sealed class ShamCashEventNormalizer(
     ILogger<ShamCashEventNormalizer> logger) : IProviderEventNormalizer
 {
     private const int CorrelationLookbackMinutes = 65;
+    private const int CorrelationFallbackLookbackHours = 48;
     private const int CorrelationLookaheadMinutes = 5;
 
     public string ProviderName => "sham-cash";
@@ -220,6 +221,9 @@ public sealed class ShamCashEventNormalizer(
                 if (candidate is not null
                     && (candidate.ExternalCheckoutId is null || candidate.ExternalCheckoutId == invoice.InvoiceId))
                 {
+                    logger.LogInformation(
+                        "ShamCash invoice {InvoiceId} normalized as CheckoutExpired for session {SessionId} (status={Status}).",
+                        invoice.InvoiceId, candidate.SessionId, invoice.Status);
                     return new NormalizedWebhookAction.CheckoutExpired(
                         candidate.SessionId,
                         account.ProviderAccountId,
@@ -235,7 +239,9 @@ public sealed class ShamCashEventNormalizer(
                 $"ShamCash invoice '{invoice.InvoiceId}' has status '{invoice.Status}' with no payment.");
         }
 
-        return EvaluateInvoicePayment(account, invoice, invoice.Payment, candidate, receivedAtUtc);
+        var action = EvaluateInvoicePayment(account, invoice, invoice.Payment, candidate, receivedAtUtc);
+        LogNormalizedAction("invoice", invoice.Payment.TransactionId, invoice.InvoiceId, action);
+        return action;
     }
 
     private async Task<ErrorOr<IReadOnlyList<NormalizedWebhookAction>>> NormalizeTransactionsWebhookAsync(
@@ -365,8 +371,33 @@ public sealed class ShamCashEventNormalizer(
             }
         }
 
+        if (matched is null && tx.PaymentNote.StartsWith("AZ1-", StringComparison.Ordinal))
+        {
+            var fallbackCandidates = await lookup.FindCandidateSessionsInWindowAsync(
+                account.ProviderAccountId,
+                occurredAtUtc.AddHours(-CorrelationFallbackLookbackHours),
+                occurredAtUtc.AddMinutes(-CorrelationLookbackMinutes),
+                cancellationToken);
+
+            foreach (var candidate in fallbackCandidates)
+            {
+                var expectedNote = ShamCashPaymentNoteGenerator.Generate(noteKey.Value, candidate.SessionId);
+                if (string.Equals(expectedNote, tx.PaymentNote, StringComparison.Ordinal))
+                {
+                    matched = candidate;
+                    logger.LogInformation(
+                        "ShamCash transaction {TransactionId} matched session {SessionId} via {FallbackHours}h fallback window.",
+                        tx.TransactionId, candidate.SessionId, CorrelationFallbackLookbackHours);
+                    break;
+                }
+            }
+        }
+
         if (matched is null)
         {
+            logger.LogInformation(
+                "ShamCash incoming transaction {TransactionId} for account {ProviderAccountId} normalized as UnappliedReceipt (UnmatchedPaymentNote).",
+                tx.TransactionId, account.ProviderAccountId);
             return new NormalizedWebhookAction.UnappliedReceipt(
                 account.ProviderAccountId,
                 tx.TransactionId,
@@ -419,7 +450,9 @@ public sealed class ShamCashEventNormalizer(
         if (invoice.Payment is not null
             && string.Equals(invoice.Payment.TransactionId, tx.TransactionId, StringComparison.Ordinal))
         {
-            return EvaluateInvoicePayment(account, invoice, invoice.Payment, matched, receivedAtUtc);
+            var enrichedAction = EvaluateInvoicePayment(account, invoice, invoice.Payment, matched, receivedAtUtc);
+            LogNormalizedAction("transactions", tx.TransactionId, invoice.InvoiceId, enrichedAction);
+            return enrichedAction;
         }
 
         var invoiceExpiresAtUtc = NormalizeUtc(invoice.ExpiresAt);
@@ -434,6 +467,10 @@ public sealed class ShamCashEventNormalizer(
                             && (!invoice.Active
                                 || invoice.Status.Equals("expired", StringComparison.OrdinalIgnoreCase)
                                 || invoice.Status.Equals("cancelled", StringComparison.OrdinalIgnoreCase));
+
+        logger.LogInformation(
+            "ShamCash transaction {TransactionId} for invoice {InvoiceId} and session {SessionId} normalized as UnappliedReceipt ({Reason}).",
+            tx.TransactionId, invoice.InvoiceId, matched.SessionId, reason);
 
         return new NormalizedWebhookAction.UnappliedReceipt(
             account.ProviderAccountId,
@@ -614,6 +651,27 @@ public sealed class ShamCashEventNormalizer(
 
         value = string.Empty;
         return false;
+    }
+
+    private void LogNormalizedAction(
+        string webhookType,
+        string transactionId,
+        string? invoiceId,
+        NormalizedWebhookAction action)
+    {
+        switch (action)
+        {
+            case NormalizedWebhookAction.ExactCapture capture:
+                logger.LogInformation(
+                    "ShamCash {WebhookType} transaction {TransactionId} (invoice {InvoiceId}) normalized as ExactCapture for session {SessionId} (late={VerifiedLatePayment}).",
+                    webhookType, transactionId, invoiceId, capture.CheckoutSessionId, capture.VerifiedLatePayment);
+                break;
+            case NormalizedWebhookAction.UnappliedReceipt unapplied:
+                logger.LogInformation(
+                    "ShamCash {WebhookType} transaction {TransactionId} (invoice {InvoiceId}) normalized as UnappliedReceipt ({Reason}, session={SessionId}).",
+                    webhookType, transactionId, invoiceId, unapplied.Reason, unapplied.CheckoutSessionId);
+                break;
+        }
     }
 
     private static DateTime NormalizeUtc(DateTimeOffset timestamp) =>

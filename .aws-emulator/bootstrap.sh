@@ -33,6 +33,19 @@ else
   echo "AWS Emulator is healthy."
 fi
 
+CA_FILE="\$HOME/.aws/emulator/${PORT}/ca.pem"
+SYS_CA_BUNDLE=""
+if [ -f "/etc/ssl/certs/ca-certificates.crt" ]; then
+  SYS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
+elif [ -f "/etc/pki/tls/certs/ca-bundle.crt" ]; then
+  SYS_CA_BUNDLE="/etc/pki/tls/certs/ca-bundle.crt"
+fi
+
+if [ -n "$SYS_CA_BUNDLE" ] && [ -f "$PORT_DIR/ca.pem" ]; then
+  cat "$SYS_CA_BUNDLE" "$PORT_DIR/ca.pem" > "$PORT_DIR/ca-bundle.pem"
+  CA_FILE="\$HOME/.aws/emulator/${PORT}/ca-bundle.pem"
+fi
+
 cat > "$ENV_FILE" <<EOF
 export AWS_ENDPOINT_URL=https://127.0.0.1:${PORT}
 export AWS_SHARED_CREDENTIALS_FILE=\$HOME/.aws/emulator/${PORT}/emulator_credentials
@@ -45,10 +58,10 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_
   AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME AWS_CONTAINER_CREDENTIALS_RELATIVE_URI \\
   AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN
 
-# Needed when running in Docker (harmless for native Linux package)
-export AWS_CA_BUNDLE=\$HOME/.aws/emulator/${PORT}/ca.pem
-# Required for .NET and Rust clients to trust this run's ca.pem
-export SSL_CERT_FILE=\$HOME/.aws/emulator/${PORT}/ca.pem
+# Combined system + emulator CA bundle when available, otherwise emulator ca.pem
+export AWS_CA_BUNDLE=${CA_FILE}
+# Required for .NET and Rust clients to trust this run's ca.pem (and public HTTPS roots)
+export SSL_CERT_FILE=${CA_FILE}
 
 export AWS_PAGER=""
 EOF

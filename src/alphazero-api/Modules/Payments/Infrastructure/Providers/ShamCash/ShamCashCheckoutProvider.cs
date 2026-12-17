@@ -110,6 +110,11 @@ public sealed class ShamCashCheckoutProvider(
                 "This ShamCash invoice has already received a payment and is awaiting confirmation.");
         }
 
+        var action = string.IsNullOrWhiteSpace(request.ExistingExternalCheckoutId) ? "created" : "reused";
+        logger.LogInformation(
+            "ShamCash invoice {Action} for SessionId {SessionId}: InvoiceId {InvoiceId}, Currency {Currency}.",
+            action, request.CheckoutSessionId, invoice.InvoiceId, request.LockedPrice.Currency);
+
         return new HostedCheckoutResult(
             invoice.InvoiceId,
             invoice.PaymentUrl ?? string.Empty,

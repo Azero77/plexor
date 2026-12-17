@@ -82,4 +82,19 @@ public class PrincipalTests
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Principal.Deleted");
     }
+
+    [Fact]
+    public void PrincipalLoginService_Should_ReturnForbidden_ForManagedPrincipal()
+    {
+        var hasher = Substitute.For<IPasswordHasher>();
+        hasher.VerifyPassword("secret", PasswordHash).Returns(true);
+        var managedPrincipal = Principal.Create(
+            Guid.NewGuid(), Username, PasswordHash, "Managed", PrincipalType.User, principalScope: null, TenantId).Value;
+
+        var result = new PrincipalLoginService(hasher).Login(managedPrincipal, "secret");
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Auth.ManagedPrincipal");
+        result.FirstError.Type.Should().Be(ErrorOr.ErrorType.Forbidden);
+    }
 }

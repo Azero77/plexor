@@ -34,6 +34,7 @@
 		<ProjectReference Include="..\..\Assessments\IntegrationEvents\IntegrationEvents.csproj" />
 		<ProjectReference Include="..\..\Documents\IntegrationEvents\IntegrationEvents.csproj" />
 		<ProjectReference Include="..\..\Library\IntegrationEvents\IntegrationEvents.csproj" />
+		<ProjectReference Include="..\..\Payments\IntegrationEvents\IntegrationEvents.csproj" />
 		<ProjectReference Include="..\..\VideoUploading\IntegrationEvents\IntegrationEvents.csproj" />
 		<ProjectReference Include="..\Application\Application.csproj" />
 		<ProjectReference Include="..\Domain\Domain.csproj" />

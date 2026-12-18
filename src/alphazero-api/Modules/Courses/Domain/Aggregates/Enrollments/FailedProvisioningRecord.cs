@@ -11,13 +11,14 @@ public enum ProvisioningStatus
 }
 
 /// <summary>
-/// Represents a parked failed-provisioning record when an access code activation event
-/// fails domain validation or provisioning in the Courses module (issue #58).
+/// A parked provisioning failure, identified by (TenantId, SourceType, SourceId).
+/// The same GUID from different sources is a different fact and must never collide.
 /// Visible to the operations and fraud queues (#59) and retryable.
 /// </summary>
 public class FailedProvisioningRecord : TenantOwnedEntity
 {
-    public Guid AccessCodeId { get; private set; }
+    public string SourceType { get; private set; } = string.Empty;
+    public Guid SourceId { get; private set; }
     public Guid UserId { get; private set; }
     public string TargetResourceArn { get; private set; } = string.Empty;
     public string FailureReason { get; private set; } = string.Empty;
@@ -34,7 +35,8 @@ public class FailedProvisioningRecord : TenantOwnedEntity
     public FailedProvisioningRecord(
         Guid id,
         Guid tenantId,
-        Guid accessCodeId,
+        string sourceType,
+        Guid sourceId,
         Guid userId,
         string targetResourceArn,
         string failureReason,
@@ -44,7 +46,8 @@ public class FailedProvisioningRecord : TenantOwnedEntity
         DateTime lastAttemptedAt)
         : base(id, tenantId)
     {
-        AccessCodeId = accessCodeId;
+        SourceType = sourceType;
+        SourceId = sourceId;
         UserId = userId;
         TargetResourceArn = targetResourceArn;
         FailureReason = failureReason;
@@ -56,7 +59,8 @@ public class FailedProvisioningRecord : TenantOwnedEntity
 
     public static FailedProvisioningRecord Create(
         Guid tenantId,
-        Guid accessCodeId,
+        string sourceType,
+        Guid sourceId,
         Guid userId,
         string targetResourceArn,
         string failureReason,
@@ -66,7 +70,8 @@ public class FailedProvisioningRecord : TenantOwnedEntity
         return new FailedProvisioningRecord(
             Guid.NewGuid(),
             tenantId,
-            accessCodeId,
+            sourceType,
+            sourceId,
             userId,
             targetResourceArn,
             failureReason,

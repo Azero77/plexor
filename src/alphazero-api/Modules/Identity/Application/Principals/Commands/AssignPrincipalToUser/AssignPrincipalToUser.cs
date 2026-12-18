@@ -97,6 +97,7 @@ public sealed class AssignPrincipalToUserCommandHandler : IRequestHandler<Assign
 
         var principal = await _principalRepository.GetById(request.PrincipalId);
         if (principal is null) return Error.NotFound("Principal.NotFound", "Principal not found.");
+        if (principal.IsDeleted) return Error.Validation("Principal.Deleted", "Cannot assign a soft-deleted principal.");
 
         var result = TenantUserPrincipalAssignment.Create(tenantId.Value, user, principal, request.ResourceArn, _clock.Now);
         if (result.IsError) return result.Errors;

@@ -261,7 +261,7 @@ public class CourseBuilderAndLifecycleIntegrationTests : BaseIntegrationTest
         {
             CourseId = courseId,
             Name = "Full Access",
-            PrincipalId = Guid.NewGuid()
+            PrincipalId = await SeedActivePrincipalAsync()
         });
 
         var earlyPublishResp = await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });

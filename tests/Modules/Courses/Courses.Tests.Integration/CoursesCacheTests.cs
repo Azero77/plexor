@@ -169,7 +169,7 @@ public class CoursesCacheTests : BaseIntegrationTest
         // Freshness: a mutation in the course tag family (pricing plan) evicts the overview entry
         // too, so the next read (still inside the TTL window) reflects the changed DB row.
         var planResponse = await Client.PostAsJsonAsync($"/courses/{courseId}/plans",
-            new AddPlanRequest { CourseId = courseId, Name = "Overview Eviction Plan", PrincipalId = Guid.NewGuid() });
+            new AddPlanRequest { CourseId = courseId, Name = "Overview Eviction Plan", PrincipalId = await SeedActivePrincipalAsync() });
         planResponse.EnsureSuccessStatusCode();
 
         var fresh = await Client.GetAsync($"/courses/{courseId}/overview");
@@ -202,7 +202,7 @@ public class CoursesCacheTests : BaseIntegrationTest
 
         // Freshness: the eviction-wired AddPlan command refreshes the companion.
         var planResponse = await Client.PostAsJsonAsync($"/courses/{courseId}/plans",
-            new AddPlanRequest { CourseId = courseId, Name = "Fresh Plan", PrincipalId = Guid.NewGuid() });
+            new AddPlanRequest { CourseId = courseId, Name = "Fresh Plan", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         planResponse.EnsureSuccessStatusCode();
 
         var fresh = await Client.GetFromJsonAsync<CourseReadiness>($"/courses/{courseId}/readiness");
@@ -390,7 +390,7 @@ public class CoursesCacheTests : BaseIntegrationTest
         var courseId = await CreateCourseByHttp("Plan Eviction Cache Course", subjectId);
         await PublishCourseDirectly(courseId);
 
-        var principalId = Guid.NewGuid();
+        var principalId = await SeedActivePrincipalAsync(tenantId);
         var addPlan = await Client.PostAsJsonAsync($"/courses/{courseId}/plans",
             new AddPlanRequest { CourseId = courseId, Name = "Original Plan", PrincipalId = principalId });
         addPlan.EnsureSuccessStatusCode();
@@ -408,7 +408,7 @@ public class CoursesCacheTests : BaseIntegrationTest
         warm!.Plans.Should().ContainSingle(p => p.Name == "Original Plan");
 
         var update = await Client.PutAsJsonAsync($"/courses/{courseId}/plans/{planId}",
-            new { CourseId = courseId, PlanId = planId, Name = "Renamed Plan", PrincipalId = principalId });
+            new { CourseId = courseId, PlanId = planId, Name = "Renamed Plan" });
         update.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var updated = await Client.GetFromJsonAsync<CourseViewShim>($"/courses/{courseId}/view");
@@ -695,7 +695,7 @@ public class CoursesCacheTests : BaseIntegrationTest
         item.StatusCode.Should().Be(HttpStatusCode.Created);
 
         var plan = await Client.PostAsJsonAsync($"/courses/{courseId}/plans",
-            new AddPlanRequest { CourseId = courseId, Name = "State Plan", PrincipalId = Guid.NewGuid() });
+            new AddPlanRequest { CourseId = courseId, Name = "State Plan", PrincipalId = await SeedActivePrincipalAsync() });
         plan.EnsureSuccessStatusCode();
 
         var upsert = await Client.PutAsJsonAsync($"/courses/{courseId}/overview",

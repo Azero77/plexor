@@ -47,6 +47,9 @@ public sealed class CachingCourseRepositoryDecorator : ICourseRepository
     public Task<bool> IsAssetInUseAsync(Guid courseAssetId, CancellationToken cancellationToken = default) =>
         _inner.IsAssetInUseAsync(courseAssetId, cancellationToken);
 
+    public Task<bool> IsPrincipalInUseAsync(Guid principalId, CancellationToken cancellationToken = default) =>
+        _inner.IsPrincipalInUseAsync(principalId, cancellationToken);
+
     public Task<Course?> GetFirst(Expression<Func<Course, bool>> filter, CancellationToken token = default) =>
         _inner.GetFirst(filter, token);
 

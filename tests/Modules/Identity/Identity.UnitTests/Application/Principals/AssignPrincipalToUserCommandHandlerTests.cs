@@ -115,4 +115,29 @@ public class AssignPrincipalToUserCommandHandlerTests
         _assignmentRepository.Received(1).Add(Arg.Is<TenantUserPrincipalAssignment>(a => 
             a.TenantId == customTenantId));
     }
+
+    [Fact]
+    public async Task Handle_Should_RejectDeletedPrincipal_WhenPrincipalIsSoftDeleted()
+    {
+        // Arrange
+        _tenantProvider.GetTenant().Returns(TenantId);
+        _assignmentRepository.Get(Arg.Any<Expression<Func<TenantUserPrincipalAssignment, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(new List<TenantUserPrincipalAssignment>());
+
+        var user = TenantUser.Create(TenantId, "sub", "Ali").Value;
+        var principal = Principal.Create(PrincipalId, "role", "hash", "Role", PrincipalType.Role, null, TenantId, isDeleted: true).Value;
+
+        _userRepository.GetById(UserId).Returns(user);
+        _principalRepository.GetById(PrincipalId).Returns(principal);
+
+        var command = new AssignPrincipalToUserCommand(UserId, PrincipalId, ResourceArn);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Principal.Deleted");
+        _assignmentRepository.DidNotReceive().Add(Arg.Any<TenantUserPrincipalAssignment>());
+    }
 }

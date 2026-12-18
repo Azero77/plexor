@@ -10,8 +10,6 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Consumers;
 
 public class EnrollmentCreatedIntegrationEventConsumer : IConsumer<EnrollmentCreatedIntegrationEvent>
 {
-    public static readonly Guid StudentPrincipalTemplateId = Guid.Parse("00000000-0000-0000-0000-100000000002");
-
     private readonly IIdentityModule _identityModule;
     private readonly ITenantProvider _tenantProvider;
     private readonly ILogger<EnrollmentCreatedIntegrationEventConsumer> _logger;
@@ -29,15 +27,16 @@ public class EnrollmentCreatedIntegrationEventConsumer : IConsumer<EnrollmentCre
     public async Task Consume(ConsumeContext<EnrollmentCreatedIntegrationEvent> context)
     {
         var msg = context.Message;
+        if (msg.CoursePlanPrincipalId is not Guid principalId || principalId == Guid.Empty)
+        {
+            _logger.LogCritical(
+                "EnrollmentCreatedIntegrationEvent for Enrollment {EnrollmentId} (User {UserId}, Course {CourseId}) carries no CoursePlanPrincipalId; skipping principal assignment.",
+                msg.EnrollmentId, msg.StudentId, msg.CourseId);
+            return;
+        }
+
         var tenantId = msg.TenantId != Guid.Empty ? msg.TenantId : (_tenantProvider.GetTenant() ?? Guid.Empty);
-
         var courseArn = ResourceArn.ForCourse(tenantId, msg.CourseId).ToString();
-
-        // Grant branch (issue #34 rework §3.2.2, step 9): enrollments created under a windowed plan
-        // ride the per-(course, plan) principal in the payload; empty/null keeps the shared student
-        // template — unlimited access is unchanged. Same AssignPrincipalToUserCommand either way.
-        var isWindowed = msg.CoursePlanPrincipalId is Guid planPrincipalId && planPrincipalId != Guid.Empty;
-        var principalId = isWindowed ? msg.CoursePlanPrincipalId!.Value : StudentPrincipalTemplateId;
 
         var command = new AssignPrincipalToUserCommand(
             msg.StudentId,
@@ -49,15 +48,13 @@ public class EnrollmentCreatedIntegrationEventConsumer : IConsumer<EnrollmentCre
         if (result.IsError)
         {
             _logger.LogError(
-                "Failed to assign {PrincipalKind} principal {PrincipalId} to User {UserId} for Course {CourseArn}. Error: {Errors}",
-                isWindowed ? "course-plan" : "Student template",
+                "Failed to assign plan principal {PrincipalId} to User {UserId} for Course {CourseArn}. Error: {Errors}",
                 principalId, msg.StudentId, courseArn, string.Join(", ", result.Errors.Select(e => e.Description)));
             return;
         }
 
         _logger.LogInformation(
-            "Assigned {PrincipalKind} principal {PrincipalId} to User {UserId} for Course {CourseArn}.",
-            isWindowed ? "course-plan" : "Student template",
+            "Assigned plan principal {PrincipalId} to User {UserId} for Course {CourseArn}.",
             principalId, msg.StudentId, courseArn);
     }
 }

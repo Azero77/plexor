@@ -1,10 +1,13 @@
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
 using AlphaZero.Modules.Courses.Infrastructure.Sagas.CourseRedemption;
 using AlphaZero.Modules.Courses.Infrastructure.Sagas.CourseRevocation;
+using AlphaZero.Modules.Courses.IntegrationEvents;
 using AlphaZero.Shared.Application;
 using Autofac;
 using Infrastructure;
 using MassTransit;
+using MassTransit.DependencyInjection;
+using MassTransit.EntityFrameworkCoreIntegration;
 using AlphaZero.Shared.Infrastructure;
 using MediatR;
 using Microsoft.Extensions.Configuration;
@@ -31,6 +34,10 @@ public class CoursesModule : AppModule, ICoursesModule
             moduleServices.AddCoursesPrivateInfrastructure(Configuration);
         else
             _logger?.LogWarning("Configuration is null in Courses Module (Private)");
+
+        moduleServices.AddScoped<IScopedBusContextProvider<IBus>, EntityFrameworkScopedBusContextProvider<IBus, AppDbContext>>();
+        moduleServices.AddScoped<IPublishEndpoint>(sp =>
+            sp.GetRequiredService<IScopedBusContextProvider<IBus>>().Context.PublishEndpoint);
     }
 
     public override void ConfigureModuleBus(IBusRegistrationConfigurator configuration)
@@ -53,11 +60,16 @@ public class CoursesModule : AppModule, ICoursesModule
         {
             o.UsePostgres(false);
             o.UseBusOutbox();
-            o.QueryDelay = TimeSpan.FromMinutes(5);
+            o.QueryDelay = TimeSpan.FromSeconds(5);
             o.DuplicateDetectionWindow = TimeSpan.FromMinutes(30);
         });
 
         configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(typeof(CoursesModule).Assembly);
         configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(typeof(AlphaZero.Modules.Courses.Infrastructure.Consumers.AssessmentMetadataChangedConsumer).Assembly);
+
+        EndpointConvention.Map<EnrollFromSagaCommand>(new Uri("queue:enroll-from-saga"));
+        EndpointConvention.Map<AssignRoleFromSagaCommand>(new Uri("queue:assign-role-from-saga"));
+        EndpointConvention.Map<RevokeEnrollmentFromSagaCommand>(new Uri("queue:revoke-enrollment-from-saga"));
+        EndpointConvention.Map<RemoveRoleFromSagaCommand>(new Uri("queue:remove-role-from-saga"));
     }
 }

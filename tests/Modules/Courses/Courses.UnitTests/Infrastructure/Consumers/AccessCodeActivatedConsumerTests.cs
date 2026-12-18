@@ -1,4 +1,4 @@
-using AlphaZero.Modules.Courses.Application.Enrollments.Commands.ProvisionAccessCode;
+using AlphaZero.Modules.Courses.Application.Enrollments.Commands.GrantCourseAccess;
 using AlphaZero.Modules.Courses.Infrastructure.Consumers;
 using AlphaZero.Modules.Library.IntegrationEvents;
 using AlphaZero.Shared.Domain;
@@ -54,17 +54,18 @@ public class AccessCodeActivatedConsumerTests
             Guid.NewGuid());
 
         _tenantProvider.GetTenant().Returns(TenantId);
-        _coursesModule.Send(Arg.Any<ProvisionAccessCodeCommand>(), Arg.Any<CancellationToken>())
+        _coursesModule.Send(Arg.Any<GrantCourseAccessCommand>(), Arg.Any<CancellationToken>())
             .Returns(new Success());
 
         await CreateConsumer().Consume(CreateContext(activatedEvent));
 
         await _coursesModule.Received().Send(
-            Arg.Is<ProvisionAccessCodeCommand>(c =>
-                c.AccessCodeId == AccessCodeId &&
-                c.RedeemingUserId == UserId &&
+            Arg.Is<GrantCourseAccessCommand>(c =>
+                c.SourceId == AccessCodeId &&
+                c.SourceType == "AccessCode" &&
+                c.UserId == UserId &&
                 c.TenantId == TenantId &&
-                c.TargetResourceArn == targetArn),
+                c.TargetResourceArn == targetArn.ToString()),
             Arg.Any<CancellationToken>());
     }
 }

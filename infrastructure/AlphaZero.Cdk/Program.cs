@@ -15,9 +15,13 @@ public static class Program
             Region = System.Environment.GetEnvironmentVariable("CDK_DEFAULT_REGION")
         };
 
+        var endpoint = System.Environment.GetEnvironmentVariable("AWS_ENDPOINT_URL");
+        var isEmulator = Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri) && endpointUri.IsLoopback;
+        var environmentName = app.Node.TryGetContext("environment") as string ?? (isEmulator ? "dev" : "prod");
+
         var storageStack = new StorageStack(app, "AlphaZeroStorageStack", new StorageStackProps
         {
-            Environment = "prod",
+            Environment = environmentName,
             Env = env
         });
 

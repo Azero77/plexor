@@ -50,7 +50,7 @@ public sealed class GetAccessCodesProvisioningStateQueryHandler(
             cancellationToken);
 
         var items = records.Select(r => new AccessCodeProvisioningStateItem(
-            r.AccessCodeId,
+            r.SourceId,
             r.UserId,
             r.TargetResourceArn,
             r.Status.ToString(),

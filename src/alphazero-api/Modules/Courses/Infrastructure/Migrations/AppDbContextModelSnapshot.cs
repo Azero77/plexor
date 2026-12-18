@@ -179,8 +179,18 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                     b.Property<int?>("AccessWindowDays")
                         .HasColumnType("integer");
 
+                    b.Property<long>("CatalogSourceVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
                     b.Property<Guid>("CourseId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("IsRemoved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -192,8 +202,12 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CourseId", "Name")
+                    b.HasIndex("PrincipalId")
                         .IsUnique();
+
+                    b.HasIndex("CourseId", "Name")
+                        .IsUnique()
+                        .HasFilter("\"IsRemoved\" = FALSE");
 
                     b.ToTable("CoursePlans", "Courses");
                 });
@@ -318,6 +332,9 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                     b.Property<Guid>("CourseId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CoursePlanId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("EnrolledOn")
                         .HasColumnType("timestamp with time zone");
 
@@ -360,9 +377,6 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("AccessCodeId")
-                        .HasColumnType("uuid");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -376,6 +390,14 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
                     b.Property<int>("RetryCount")
                         .HasColumnType("integer");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -397,10 +419,10 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.HasIndex("TenantId", "AccessCodeId")
-                        .IsUnique();
-
                     b.HasIndex("TenantId", "Status");
+
+                    b.HasIndex("TenantId", "SourceType", "SourceId")
+                        .IsUnique();
 
                     b.ToTable("FailedProvisioningRecords", "Courses");
                 });
@@ -547,8 +569,14 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("AccessCodeId")
+                    b.Property<Guid?>("AuditReference")
                         .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CauseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CauseType")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -566,6 +594,16 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
                     b.Property<DateTime?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime?>("UnauthorizedAt")
                         .HasColumnType("timestamp with time zone");
@@ -865,7 +903,7 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
             modelBuilder.Entity("AlphaZero.Modules.Courses.Domain.Aggregates.Courses.CoursePlan", b =>
                 {
                     b.HasOne("AlphaZero.Modules.Courses.Domain.Aggregates.Courses.Course", null)
-                        .WithMany("Plans")
+                        .WithMany("CatalogPlans")
                         .HasForeignKey("CourseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -917,7 +955,7 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
             modelBuilder.Entity("AlphaZero.Modules.Courses.Domain.Aggregates.Courses.Course", b =>
                 {
-                    b.Navigation("Plans");
+                    b.Navigation("CatalogPlans");
 
                     b.Navigation("Sections");
                 });

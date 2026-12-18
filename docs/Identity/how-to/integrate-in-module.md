@@ -40,23 +40,21 @@ public class AddLessonEndpoint : Endpoint<AddLessonRequest>
 Modules should not depend on `IdentityModule` directly. Instead, they use the `IIdentityModule` interface or MassTransit integration events.
 
 ### Example: Assigning a Role via Saga
-When a student enrolls in a course, the `Courses` module emits an event. The `Identity` module listens and creates the assignment.
+When a user enrolls in a course, the `Courses` module emits an event carrying the plan's `PrincipalId`. The `Identity` module listens and creates the assignment.
 
 ```csharp
-public class AssignStudentRoleConsumer : IConsumer<EnrollmentCreatedEvent>
+public class AssignRoleFromSagaConsumer : IConsumer<AssignRoleFromSagaCommand>
 {
-    private readonly IIdentityModule _identityModule;
+    private readonly ISender _sender;
 
-    public async Task Consume(ConsumeContext<EnrollmentCreatedEvent> context)
+    public async Task Consume(ConsumeContext<AssignRoleFromSagaCommand> context)
     {
-        var studentRoleId = Guid.Parse("00000000-0000-0000-0000-100000000002");
-        
         var command = new AssignPrincipalToUserCommand(
-            context.Message.UserId, 
-            studentRoleId, 
+            context.Message.UserId,
+            context.Message.PrincipalId,
             context.Message.CourseArn);
 
-        await _identityModule.Send(command);
+        await _sender.Send(command, context.CancellationToken);
     }
 }
 ```

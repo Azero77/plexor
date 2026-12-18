@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Courses\Domain\Domain.csproj" />
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Courses\Infrastructure\Infrastructure.csproj" />
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Courses\IntegrationEvents\IntegrationEvents.csproj" />
+    <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Payments\IntegrationEvents\IntegrationEvents.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -56,7 +56,7 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         // Lifecycle: draft -> review -> approved -> plan -> published
         await Client.PatchAsJsonAsync($"/courses/{courseId}/review", new { });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/approve", new { });
-        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = Guid.NewGuid() });
+        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
 
         // The playback-ticket endpoint keys on the curriculum *resource* id (route ItemId is

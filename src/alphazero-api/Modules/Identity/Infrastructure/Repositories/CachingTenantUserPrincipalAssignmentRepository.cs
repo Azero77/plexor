@@ -51,6 +51,13 @@ public class CachingTenantUserPrincipalAssignmentRepository : TenantUserPrincipa
            .FirstOrDefault();
     }
 
+    public override Task<TenantUserPrincipalAssignment?> GetAssignmentAsync(
+        Guid tenantUserId,
+        string resourceArn,
+        Guid principalId,
+        CancellationToken ct = default)
+        => _inner.GetAssignmentAsync(tenantUserId, resourceArn, principalId, ct);
+
     public override void Add(TenantUserPrincipalAssignment entity)
     {
         _inner.Add(entity);

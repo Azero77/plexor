@@ -147,10 +147,17 @@ public class EnrollmentExpirySweepTests : BaseIntegrationTest
         auditRows.Should().OnlyContain(a => a.EventKind == EnrollmentAuditEventKind.Expired);
         auditRows.Should().OnlyContain(a => a.Metadata["From"] == "Active" && a.Metadata["To"] == "Expired");
 
-        // Assert: integration events published for all expired enrollments
-        var publishedEvents = RecordingPublishObserver.Messages
-            .OfType<EnrollmentExpiredIntegrationEvent>()
-            .ToList();
+        // Assert: integration events delivered asynchronously via EF Outbox for all expired enrollments
+        List<EnrollmentExpiredIntegrationEvent> publishedEvents = [];
+        for (var i = 0; i < 100; i++)
+        {
+            publishedEvents = RecordingPublishObserver.Messages
+                .OfType<EnrollmentExpiredIntegrationEvent>()
+                .ToList();
+            if (dueEnrollmentIds.All(id => publishedEvents.Any(e => e.EnrollmentId == id)))
+                break;
+            await Task.Delay(100);
+        }
         publishedEvents.Select(e => e.EnrollmentId).Should().Contain(dueEnrollmentIds);
 
         // Act 2: Re-run the sweep immediately (idempotency check)
@@ -163,6 +170,9 @@ public class EnrollmentExpirySweepTests : BaseIntegrationTest
             // Assert: zero marks on second pass
             secondPassCount.Should().Be(0);
         }
+
+        // Brief grace window to ensure no spurious outbox dispatches arrive after the second pass
+        await Task.Delay(250);
 
         // No new events published on second pass
         RecordingPublishObserver.Messages

@@ -23,10 +23,10 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
 {
     private readonly ICourseRepository _courseRepository = Substitute.For<ICourseRepository>();
     private readonly IEnrollmentRepository _enrollmentRepository = Substitute.For<IEnrollmentRepository>();
-    private readonly ICoursePlanPrincipalService _planPrincipalService = Substitute.For<ICoursePlanPrincipalService>();
     private readonly ISender _mediator = Substitute.For<ISender>();
     private readonly CoursePlanSelector _planSelector = new();
-    private readonly ILogger<ProvisionAccessCodeCommandHandler> _logger = Substitute.For<ILogger<ProvisionAccessCodeCommandHandler>>();
+    private readonly ILogger<AlphaZero.Modules.Courses.Application.Enrollments.Commands.GrantCourseAccess.GrantCourseAccessCommandHandler> _logger =
+        Substitute.For<ILogger<AlphaZero.Modules.Courses.Application.Enrollments.Commands.GrantCourseAccess.GrantCourseAccessCommandHandler>>();
     private readonly ProvisionAccessCodeCommandHandler _handler;
     private readonly AppDbContext _dbContext;
     private readonly IFailedProvisioningRecordRepository _failedProvisioningRepository;
@@ -51,7 +51,6 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         _handler = new ProvisionAccessCodeCommandHandler(
             _courseRepository,
             _enrollmentRepository,
-            _planPrincipalService,
             _failedProvisioningRepository,
             _planSelector,
             _mediator,
@@ -83,8 +82,6 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         SetupQuery(course);
         _enrollmentRepository.GetFirst(Arg.Any<System.Linq.Expressions.Expression<Func<Enrollment, bool>>>(), Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
-        _planPrincipalService.EnsurePlanPrincipalAsync(CourseId, planResult.Value.Id, TenantId, Arg.Any<CancellationToken>())
-            .Returns(principalId);
         var expectedEnrollmentId = Guid.NewGuid();
         _mediator.Send(Arg.Any<EnrollInCourseCommand>(), Arg.Any<CancellationToken>())
             .Returns((ErrorOr<Guid>)expectedEnrollmentId);
@@ -92,9 +89,12 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         var result = await _handler.Handle(CreateCommand(targetArn), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        await _planPrincipalService.Received().EnsurePlanPrincipalAsync(CourseId, planResult.Value.Id, TenantId, Arg.Any<CancellationToken>());
         await _mediator.Received().Send(
-            Arg.Is<EnrollInCourseCommand>(c => c.StudentId == UserId && c.CourseId == CourseId && c.CoursePlanPrincipalId == principalId),
+            Arg.Is<EnrollInCourseCommand>(c =>
+                c.StudentId == UserId &&
+                c.CourseId == CourseId &&
+                c.CoursePlanPrincipalId == principalId &&
+                c.CoursePlanId == planResult.Value.Id),
             Arg.Any<CancellationToken>());
         (await _dbContext.FailedProvisioningRecords.ToListAsync()).Should().BeEmpty();
     }
@@ -110,7 +110,6 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         var result = await _handler.Handle(CreateCommand(targetArn), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        await _planPrincipalService.DidNotReceive().EnsurePlanPrincipalAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _mediator.DidNotReceive().Send(Arg.Any<EnrollInCourseCommand>(), Arg.Any<CancellationToken>());
         (await _dbContext.FailedProvisioningRecords.ToListAsync()).Should().BeEmpty();
     }
@@ -127,8 +126,6 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         SetupQuery(course);
         _enrollmentRepository.GetFirst(Arg.Any<System.Linq.Expressions.Expression<Func<Enrollment, bool>>>(), Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
-        _planPrincipalService.EnsurePlanPrincipalAsync(CourseId, planResult.Value.Id, TenantId, Arg.Any<CancellationToken>())
-            .Returns(principalId);
         _mediator.Send(Arg.Any<EnrollInCourseCommand>(), Arg.Any<CancellationToken>())
             .Returns(Error.Conflict("Enrollment.Exists", "Student is already enrolled in this course."));
 
@@ -150,7 +147,8 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         failedRecords.Should().ContainSingle();
         var record = failedRecords.First();
         record.TenantId.Should().Be(TenantId);
-        record.AccessCodeId.Should().Be(AccessCodeId);
+        record.SourceId.Should().Be(AccessCodeId);
+        record.SourceType.Should().Be(CourseAccessSourceType.AccessCode);
         record.UserId.Should().Be(UserId);
         record.Status.Should().Be(ProvisioningStatus.Failed);
         record.FailureReason.Should().Contain("Invalid or malformed target resource ARN");
@@ -190,33 +188,12 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Handle_Should_ParkFailedProvisioning_WhenIdentityPrincipalCreationFails()
-    {
-        var targetArn = ResourceArn.ForCourse(TenantId, CourseId);
-        var course = Course.Create(CourseId, TenantId, "Physics 101", "Desc", Guid.NewGuid()).Value;
-        var planResult = course.AddPlan("Standard", Guid.NewGuid(), null);
-        planResult.IsError.Should().BeFalse();
-
-        SetupQuery(course);
-        _enrollmentRepository.GetFirst(Arg.Any<System.Linq.Expressions.Expression<Func<Enrollment, bool>>>(), Arg.Any<CancellationToken>())
-            .Returns((Enrollment?)null);
-        _planPrincipalService.EnsurePlanPrincipalAsync(CourseId, planResult.Value.Id, TenantId, Arg.Any<CancellationToken>())
-            .Returns(Error.Failure("Identity.PrincipalFailed", "Principal creation timed out"));
-
-        var result = await _handler.Handle(CreateCommand(targetArn), CancellationToken.None);
-
-        result.IsError.Should().BeFalse();
-        var failedRecords = await _dbContext.FailedProvisioningRecords.ToListAsync();
-        failedRecords.Should().ContainSingle();
-        failedRecords.First().FailureReason.Should().Contain("Failed to ensure principal in Identity");
-    }
-
-    [Fact]
     public async Task Handle_Should_ActivateSpecificPlan_FromMetadata_WhenCourseHasMultiplePlans()
     {
         var targetArn = ResourceArn.ForCourse(TenantId, CourseId);
         var course = Course.Create(CourseId, TenantId, "Physics 101", "Desc", Guid.NewGuid()).Value;
-        var premiumResult = course.AddPlan("Premium", Guid.NewGuid(), accessWindowDays: 30);
+        var premiumPrincipalId = Guid.NewGuid();
+        var premiumResult = course.AddPlan("Premium", premiumPrincipalId, accessWindowDays: 30);
         premiumResult.IsError.Should().BeFalse();
         var basicResult = course.AddPlan("Basic", Guid.NewGuid(), null);
         basicResult.IsError.Should().BeFalse();
@@ -224,8 +201,6 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         SetupQuery(course);
         _enrollmentRepository.GetFirst(Arg.Any<System.Linq.Expressions.Expression<Func<Enrollment, bool>>>(), Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
-        _planPrincipalService.EnsurePlanPrincipalAsync(CourseId, premiumResult.Value.Id, TenantId, Arg.Any<CancellationToken>())
-            .Returns(Guid.NewGuid());
         _mediator.Send(Arg.Any<EnrollInCourseCommand>(), Arg.Any<CancellationToken>())
             .Returns((ErrorOr<Guid>)Guid.NewGuid());
 
@@ -233,8 +208,9 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
         var result = await _handler.Handle(CreateCommand(targetArn, metadata), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        await _planPrincipalService.Received().EnsurePlanPrincipalAsync(CourseId, premiumResult.Value.Id, TenantId, Arg.Any<CancellationToken>());
-        await _planPrincipalService.DidNotReceive().EnsurePlanPrincipalAsync(CourseId, basicResult.Value.Id, TenantId, Arg.Any<CancellationToken>());
+        await _mediator.Received(1).Send(
+            Arg.Is<EnrollInCourseCommand>(c => c.CoursePlanPrincipalId == premiumPrincipalId),
+            Arg.Any<CancellationToken>());
         (await _dbContext.FailedProvisioningRecords.ToListAsync()).Should().BeEmpty();
     }
 

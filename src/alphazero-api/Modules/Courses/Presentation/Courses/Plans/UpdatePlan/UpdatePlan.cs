@@ -13,9 +13,6 @@ public record UpdatePlanRequest
     public Guid PlanId { get; init; }
     public string Name { get; init; } = default!;
 
-    /// <summary>Caller-provided principal for UNLIMITED plans; omitted keeps the existing one. Windowed plans own their per-(course, plan) principal (issue #34 §3.2.1) — this field is ignored.</summary>
-    public Guid? PrincipalId { get; init; }
-
     /// <summary>Optional access window in days; enrollments via this plan expire automatically after it (issue #34). Omitting/null clears the window (unlimited access).</summary>
     public int? AccessWindowDays { get; init; }
 }
@@ -25,7 +22,7 @@ public class UpdatePlanSummary : Summary<UpdatePlanEndpoint>
     public UpdatePlanSummary()
     {
         Summary = "Updates an access plan for a course";
-        Description = "Updates the plan name or associated principal for accessing the course.";
+        Description = "Updates the plan name or access window. PrincipalId is immutable.";
         Response(204, "Plan updated successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (CourseId, PlanId, Name empty or Course.PlanName / Course.PlanAccessWindow)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
@@ -53,7 +50,7 @@ public class UpdatePlanEndpoint : Endpoint<UpdatePlanRequest>
 
     public override async Task HandleAsync(UpdatePlanRequest req, CancellationToken ct)
     {
-        var command = new UpdatePlanCommand(req.CourseId, req.PlanId, req.Name, req.PrincipalId, req.AccessWindowDays);
+        var command = new UpdatePlanCommand(req.CourseId, req.PlanId, req.Name, req.AccessWindowDays);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)

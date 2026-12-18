@@ -13,6 +13,7 @@ public class PrincipalDataModel
     public PrincipalType PrincipalType { get; set; }
     public string? PrincipalScopePattern { get; set; }
     public Guid TenantId { get; set; }
+    public bool IsDeleted { get; set; }
 
     // Navigation for Many-to-Many via Join Entity
     public List<ManagedPolicy> ManagedPolicies { get; set; } = new();

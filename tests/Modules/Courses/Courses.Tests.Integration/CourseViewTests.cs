@@ -88,7 +88,7 @@ public class CourseViewTests : BaseIntegrationTest
         SetTenant(tenantId);
         await Client.PatchAsJsonAsync($"/courses/{courseId}/review", new { });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/approve", new { });
-        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = planName, PrincipalId = Guid.NewGuid() });
+        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = planName, PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
         return courseId;
     }

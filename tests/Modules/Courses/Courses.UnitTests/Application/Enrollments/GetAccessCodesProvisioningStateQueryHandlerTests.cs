@@ -37,6 +37,7 @@ public class GetAccessCodesProvisioningStateQueryHandlerTests
         var record = new FailedProvisioningRecord(
             Guid.NewGuid(),
             tenantId,
+            CourseAccessSourceType.AccessCode,
             codeId1,
             userId,
             "arn:az:course:somewhere",

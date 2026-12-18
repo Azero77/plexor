@@ -16,10 +16,14 @@ public sealed class TenantPublishFilter<T> : IFilter<PublishContext<T>>
 
     public async Task Send(PublishContext<T> context, IPipe<PublishContext<T>> next)
     {
-        if (_ambient.TenantId is { } tenantId)
-            context.Headers.Set(TenantConsumeFilter<T>.HeaderName, tenantId.ToString());
-
+        StampTenantHeader(context, _ambient);
         await next.Send(context);
+    }
+
+    internal static void StampTenantHeader(SendContext context, IAmbientTenantContext ambient)
+    {
+        if (ambient.TenantId is { } tenantId)
+            context.Headers.Set(TenantConsumeFilter<T>.HeaderName, tenantId.ToString());
     }
 
     public void Probe(ProbeContext context) => context.CreateFilterScope("tenant");

@@ -18,10 +18,10 @@ This document describes the as-built architecture for course enrollment lifecycl
 
 ## 3. Access Tickets & Policy Operator Architecture
 
-### Principal-per-(Course, Plan)
-- When a course with a windowed plan (`AccessWindowDays != null`) is created or updated, Identity creates or ensures a dedicated **role principal** for that `(courseId, planId)` with a **managed policy**.
-- The managed policy statement grants `courses:View` and `courses:Read` scoped to the course ARN, gated by the custom `AccessTicketValid` condition operator.
-- Enrollments in windowed plans are assigned this per-plan principal; unlimited-window enrollments retain the shared student template (`...100000000002`).
+### Principal-per-Plan (Independent Pre-Created Principals)
+- Before a course plan is added, Identity owns creating and attaching policies to an independent **role principal** (`POST /identity/principals` + managed-policy attach). The course plan stores an immutable `PrincipalId` reference and validates at creation time that the referenced principal exists and is not soft-deleted.
+- The managed policy statement grants `courses:View` and `courses:Read` scoped to the course ARN, gated by the custom `AccessTicketValid` condition operator when an access window applies.
+- Enrollments in both windowed and unlimited-window plans record `CoursePlanId` and are assigned the selected plan's `PrincipalId` (the shared student template `...100000000002` is retired).
 
 ### Access Ticket Minting (The Stateful Gate)
 - Endpoint: `POST /courses/{courseId}/access-tickets`

@@ -1,4 +1,8 @@
+using Autofac;
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
+using AlphaZero.Modules.Identity.Domain.Models.Principals;
+using AlphaZero.Modules.Identity.Infrastructure.Models;
+using AlphaZero.Modules.Identity.Presentation;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,5 +101,32 @@ public abstract class BaseIntegrationTest : IAsyncLifetime
     {
         // Use the existing test scope so it shares the same TenantProvider state
         return await action(DbContext);
+    }
+
+    protected async Task<Guid> SeedActivePrincipalAsync(Guid? tenantId = null, string? name = null)
+    {
+        var effectiveTenantId = tenantId
+            ?? _scope.ServiceProvider.GetRequiredService<TestTenantProvider>().CurrentTenantId
+            ?? throw new InvalidOperationException("TenantId must be set before seeding an Identity principal.");
+        var principalId = Guid.NewGuid();
+
+        var identityModule = Factory.Services.GetRequiredService<IdentityModule>();
+        using var identityScope = identityModule.CreateScope();
+        var identityDb = identityScope.Resolve<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
+
+        identityDb.Principals.Add(new PrincipalDataModel
+        {
+            Id = principalId,
+            Username = $"plan-role-{principalId:N}",
+            PasswordHash = "system-role",
+            Name = name ?? "CourseAccessRole",
+            PrincipalType = PrincipalType.Role,
+            TenantId = effectiveTenantId,
+            IsDeleted = false,
+            InlinePolicies = new()
+        });
+
+        await identityDb.SaveChangesAsync();
+        return principalId;
     }
 }

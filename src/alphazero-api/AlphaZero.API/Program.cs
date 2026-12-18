@@ -2,6 +2,7 @@ using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure;
 using AlphaZero.Shared.Infrastructure.Messaging;
+using AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using FastEndpoints;
@@ -20,6 +21,15 @@ public class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args.Contains("--apply-payments-migrations", StringComparer.Ordinal))
+        {
+            var migrationBuilder = WebApplication.CreateBuilder(args.Where(argument => argument != "--apply-payments-migrations").ToArray());
+            await PaymentsSqlMigrationRunner.ApplyConfiguredAsync(
+                migrationBuilder.Configuration,
+                allowRuntimeConnectionFallback: false);
+            return;
+        }
+
         var builder = CreateWebApplicationBuilder(args);
         var app = builder.Build();
 
@@ -262,6 +272,7 @@ public class Program
                 cfg.UseDelayedMessageScheduler();
                 cfg.UseConsumeFilter(typeof(TenantConsumeFilter<>), context);
                 cfg.UsePublishFilter(typeof(TenantPublishFilter<>), context);
+                cfg.UseSendFilter(typeof(TenantSendFilter<>), context);
                 cfg.ConfigureEndpoints(context);
             });
 
@@ -285,14 +296,34 @@ public class Program
 
             x.AddConsumers(filter => filter.Name.Contains("sqs", StringComparison.InvariantCultureIgnoreCase), assemblies);
             
-            var region = builder.Configuration.GetAWSOptions().Region?.SystemName ?? "eu-north-1";
+            var region = builder.Configuration.GetAWSOptions().Region?.SystemName
+                ?? Environment.GetEnvironmentVariable("AWS_REGION")
+                ?? "eu-north-1";
+            var serviceUrl = builder.Configuration["AWS:ServiceURL"]
+                ?? Environment.GetEnvironmentVariable("AWS_ENDPOINT_URL");
             
             x.UsingAmazonSqs((context, cfg) =>
             {
                 var hostRegion = region;
-                cfg.Host(hostRegion, h => { });
+                cfg.Host(hostRegion, h =>
+                {
+                    if (!string.IsNullOrWhiteSpace(serviceUrl))
+                    {
+                        h.Config(new Amazon.SQS.AmazonSQSConfig
+                        {
+                            ServiceURL = serviceUrl,
+                            AuthenticationRegion = hostRegion
+                        });
+                        h.Config(new Amazon.SimpleNotificationService.AmazonSimpleNotificationServiceConfig
+                        {
+                            ServiceURL = serviceUrl,
+                            AuthenticationRegion = hostRegion
+                        });
+                    }
+                });
                 cfg.UseConsumeFilter(typeof(TenantConsumeFilter<>), context);
                 cfg.UsePublishFilter(typeof(TenantPublishFilter<>), context);
+                cfg.UseSendFilter(typeof(TenantSendFilter<>), context);
                 cfg.ConfigureEndpoints(context);
             });
 

@@ -193,7 +193,7 @@ public class SectionCrudTests : BaseIntegrationTest
         reviewResp.StatusCode.Should().Be(HttpStatusCode.NoContent, because: "test setup must yield an under-review course");
         var approveResp = await Client.PatchAsJsonAsync($"/courses/{courseId}/approve", new { });
         approveResp.StatusCode.Should().Be(HttpStatusCode.NoContent, because: "test setup must yield an approved course");
-        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = Guid.NewGuid() });
+        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         var publishResp = await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
         publishResp.StatusCode.Should().Be(HttpStatusCode.NoContent, because: "test setup must yield a published course");
 

@@ -19,25 +19,23 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
         await _context.FailedProvisioningRecords.AddAsync(record, cancellationToken);
     }
 
-    public async Task<FailedProvisioningRecord?> GetByAccessCodeIdAsync(Guid accessCodeId, CancellationToken cancellationToken = default)
-    {
-        return await _context.FailedProvisioningRecords
-            .FirstOrDefaultAsync(r => r.AccessCodeId == accessCodeId, cancellationToken);
-    }
-
-    public async Task<FailedProvisioningRecord?> GetByTenantAndAccessCodeAsync(
+    public async Task<FailedProvisioningRecord?> GetBySourceAsync(
         Guid tenantId,
-        Guid accessCodeId,
+        string sourceType,
+        Guid sourceId,
         CancellationToken cancellationToken = default)
     {
         return await _context.FailedProvisioningRecords
             .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(r => r.TenantId == tenantId && r.AccessCodeId == accessCodeId, cancellationToken);
+            .FirstOrDefaultAsync(
+                r => r.TenantId == tenantId && r.SourceType == sourceType && r.SourceId == sourceId,
+                cancellationToken);
     }
 
     public async Task ParkFailureAsync(
         Guid tenantId,
-        Guid accessCodeId,
+        string sourceType,
+        Guid sourceId,
         Guid userId,
         string targetResourceArn,
         string failureReason,
@@ -45,20 +43,18 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
     {
         if (_context.Database.IsRelational())
         {
-            // One atomic upsert instead of check-then-insert: the unique (TenantId, AccessCodeId)
-            // index makes concurrent consumers (at-least-once redelivery) converge onto a single
-            // row — recording this delivery as one more retry — with no insert race and no
-            // aborted-transaction recovery path. Mirrors FailedProvisioningRecord.Create /
-            // RecordRetryFailure (Status 'Failed', RetryCount 1 first park / +1 on re-park);
-            // keep the literals in sync with the HasConversion<string>() enum.
+            // One atomic upsert instead of check-then-insert: the unique (TenantId, SourceType,
+            // SourceId) index makes concurrent redeliveries converge onto a single row while
+            // counting this delivery as one more retry. Keep the literal in sync with the
+            // HasConversion<string>() enum mapping.
             var now = DateTime.UtcNow;
             await _context.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO "Courses"."FailedProvisioningRecords"
-                    ("Id", "TenantId", "AccessCodeId", "UserId", "TargetResourceArn", "FailureReason",
+                    ("Id", "TenantId", "SourceType", "SourceId", "UserId", "TargetResourceArn", "FailureReason",
                      "Status", "RetryCount", "CreatedAt", "LastAttemptedAt")
-                VALUES ({Guid.NewGuid()}, {tenantId}, {accessCodeId}, {userId}, {targetResourceArn}, {failureReason},
+                VALUES ({Guid.NewGuid()}, {tenantId}, {sourceType}, {sourceId}, {userId}, {targetResourceArn}, {failureReason},
                         'Failed', 1, {now}, {now})
-                ON CONFLICT ("TenantId", "AccessCodeId") DO UPDATE SET
+                ON CONFLICT ("TenantId", "SourceType", "SourceId") DO UPDATE SET
                     "FailureReason" = EXCLUDED."FailureReason",
                     "RetryCount" = "FailedProvisioningRecords"."RetryCount" + 1,
                     "Status" = 'Failed',
@@ -67,10 +63,9 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
             return;
         }
 
-        // Non-relational provider (EF InMemory in unit tests): cannot execute raw SQL — fall
-        // back to the EF-native path. Concurrency there is sequential (single consumer), so the
-        // check-then-insert race this avoids is not exercisable and needs no upsert.
-        var existing = await GetByTenantAndAccessCodeAsync(tenantId, accessCodeId, cancellationToken);
+        // EF InMemory (unit tests) cannot execute raw SQL. Concurrency there is sequential, so
+        // the check-then-insert race the upsert avoids is not exercisable.
+        var existing = await GetBySourceAsync(tenantId, sourceType, sourceId, cancellationToken);
 
         if (existing != null)
         {
@@ -79,7 +74,7 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
         else
         {
             _context.FailedProvisioningRecords.Add(
-                FailedProvisioningRecord.Create(tenantId, accessCodeId, userId, targetResourceArn, failureReason));
+                FailedProvisioningRecord.Create(tenantId, sourceType, sourceId, userId, targetResourceArn, failureReason));
         }
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -87,10 +82,11 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
 
     public async Task MarkProvisionedIfExistsAsync(
         Guid tenantId,
-        Guid accessCodeId,
+        string sourceType,
+        Guid sourceId,
         CancellationToken cancellationToken = default)
     {
-        var existing = await GetByTenantAndAccessCodeAsync(tenantId, accessCodeId, cancellationToken);
+        var existing = await GetBySourceAsync(tenantId, sourceType, sourceId, cancellationToken);
 
         if (existing != null && existing.Status != ProvisioningStatus.Provisioned)
         {
@@ -118,8 +114,9 @@ public class FailedProvisioningRecordRepository : IFailedProvisioningRecordRepos
             .AsNoTracking()
             .IgnoreQueryFilters()
             .Where(r => r.TenantId == tenantId
+                        && r.SourceType == CourseAccessSourceType.AccessCode
                         && r.Status != ProvisioningStatus.Provisioned
-                        && ids.Contains(r.AccessCodeId))
+                        && ids.Contains(r.SourceId))
             .OrderBy(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
     }

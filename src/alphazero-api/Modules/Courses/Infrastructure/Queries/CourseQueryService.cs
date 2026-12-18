@@ -144,7 +144,7 @@ public class CourseQueryService : ICourseQueryService
                         .Where(a => a.Id == r.CourseAssetId)
                         .Select(a => a.Duration.TotalSeconds))
                     .Sum(),
-                c.Plans.Select(p => new CourseCatalogPlanSummaryDto(p.Id, p.Name)).ToList(),
+                c.CatalogPlans.Where(p => !p.IsRemoved).Select(p => new CourseCatalogPlanSummaryDto(p.Id, p.Name)).ToList(),
                 _context.Set<CourseOverview>().Where(o => o.CourseId == c.Id).Select(o => o.CreatedAtUtc).FirstOrDefault(),
                 _context.Set<CourseOverview>().Where(o => o.CourseId == c.Id).Select(o => o.UpdatedAtUtc).FirstOrDefault()))
             .ToListAsync(cancellationToken);
@@ -207,7 +207,7 @@ public class CourseQueryService : ICourseQueryService
                         .Where(a => a.Id == r.CourseAssetId)
                         .Select(a => a.Duration.TotalSeconds))
                     .Sum(),
-                course.Plans.Select(p => new CourseViewPlanDto(p.Id, p.Name)).ToList(),
+                course.CatalogPlans.Where(p => !p.IsRemoved).Select(p => new CourseViewPlanDto(p.Id, p.Name)).ToList(),
                 course.Sections.OrderBy(s => s.Order).Select(s => new CourseViewSectionDto(
                     s.Id,
                     s.Title,
@@ -248,7 +248,7 @@ public class CourseQueryService : ICourseQueryService
                 c.SubjectId,
                 HasSections = c.Sections.Any(s => !s.IsDeleted),
                 HasItems = c.Sections.Where(s => !s.IsDeleted).Any(s => s.Items.Any(i => !i.IsDeleted)),
-                HasActivePricingPlan = c.Plans.Any(),
+                HasActivePricingPlan = c.CatalogPlans.Any(p => !p.IsRemoved),
                 AssetIds = c.Sections.Where(s => !s.IsDeleted)
                     .SelectMany(s => s.Items.Where(i => !i.IsDeleted))
                     .SelectMany(i => i.Resources)

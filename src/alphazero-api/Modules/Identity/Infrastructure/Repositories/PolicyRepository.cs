@@ -88,6 +88,7 @@ public class PrincipalRepository : IPrincipalRepository
             existing.PrincipalType = entity.PrincipalType;
             existing.PrincipalScopePattern = entity.PrincipalScope?.Value;
             existing.TenantId = entity.TenantId;
+            existing.IsDeleted = entity.IsDeleted;
             existing.InlinePolicies = entity.Policies.OfType<InlinePolicy>().ToList();
             
             // Sync Managed Policies
@@ -146,7 +147,8 @@ public class PrincipalRepository : IPrincipalRepository
             dataModel.Name,
             dataModel.PrincipalType,
             dataModel.PrincipalScopePattern,
-            dataModel.TenantId);
+            dataModel.TenantId,
+            dataModel.IsDeleted);
 
         if (principalResult.IsError) return null;
 
@@ -171,6 +173,7 @@ public class PrincipalRepository : IPrincipalRepository
             PrincipalType = entity.PrincipalType,
             PrincipalScopePattern = entity.PrincipalScope?.Value,
             TenantId = entity.TenantId,
+            IsDeleted = entity.IsDeleted,
             InlinePolicies = entity.Policies.OfType<InlinePolicy>().ToList()
         };
 

@@ -140,6 +140,7 @@ public class PrincipalUserAuthorizationStrategy : IAuthorizationStrategy
     {
         var principal = await _principalRepository.GetById(context.Id);
         if (principal is null) return Error.Forbidden("Principal.NotFound");
+        if (principal.IsDeleted) return Error.Forbidden("Principal.Deleted", "This principal has been deleted.");
 
         var targetArnResult = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
         if (targetArnResult.IsError) return Error.Forbidden("Resource.Invalid");

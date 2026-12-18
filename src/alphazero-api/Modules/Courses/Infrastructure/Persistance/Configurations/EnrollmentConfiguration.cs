@@ -17,6 +17,7 @@ public class EnrollmentConfiguration : IEntityTypeConfiguration<Enrollment>
             .ValueGeneratedNever();
         builder.Property(e => e.Status)
             .HasConversion<string>();
+        builder.Property(e => e.CoursePlanId);
         builder.Property(e => e.AccessExpiresOn);
         builder.HasIndex(e => new { e.StudentId, e.CourseId }).IsUnique();
         builder.HasIndex(e => new { e.Status, e.AccessExpiresOn });

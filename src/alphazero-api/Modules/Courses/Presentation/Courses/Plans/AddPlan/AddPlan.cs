@@ -12,8 +12,8 @@ public record AddPlanRequest
     public Guid CourseId { get; init; }
     public string Name { get; init; } = default!;
 
-    /// <summary>Caller-provided principal for UNLIMITED plans. Windowed plans mint their own per-(course, plan) principal via Identity (issue #34 §3.2.1) and ignore this field.</summary>
-    public Guid? PrincipalId { get; init; }
+    /// <summary>Independent Identity principal ID created beforehand via POST /identity/principals.</summary>
+    public Guid PrincipalId { get; init; }
 
     /// <summary>Optional access window in days; enrollments via this plan expire automatically after it (issue #34).</summary>
     public int? AccessWindowDays { get; init; }
@@ -28,10 +28,11 @@ public class AddPlanSummary : Summary<AddPlanEndpoint>
         Summary = "Adds an access plan to a course";
         Description = "Creates a new plan option for accessing the course.";
         Response<AddPlanResponse>(200, "Plan added successfully");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (CourseId, Name empty, or PrincipalId empty for unlimited plans, or Course.PlanName / Course.PlanAccessWindow)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (CourseId, Name, PrincipalId empty, Principal.Deleted, or Course.PlanName / Course.PlanAccessWindow)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing courses:Edit permission)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Course not found (Course.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Not found (Course.NotFound, Principal.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict (Course.PlanExists, Course.PlanPrincipalExists)");
     }
 }
 

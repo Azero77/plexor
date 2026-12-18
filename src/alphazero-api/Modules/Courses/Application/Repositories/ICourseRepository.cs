@@ -10,6 +10,7 @@ public interface ICourseRepository : IRepository<Course>
     ICourseQueryBuilder Query(Guid courseId);
 
     Task<bool> IsAssetInUseAsync(Guid courseAssetId, CancellationToken cancellationToken = default);
+    Task<bool> IsPrincipalInUseAsync(Guid principalId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

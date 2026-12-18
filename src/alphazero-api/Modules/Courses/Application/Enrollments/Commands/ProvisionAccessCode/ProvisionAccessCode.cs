@@ -1,8 +1,8 @@
-using AlphaZero.Modules.Courses.Application.Enrollments.Commands.Enroll;
-using AlphaZero.Modules.Courses.Application.Repositories;
-using AlphaZero.Modules.Courses.Application.Services;
+using AlphaZero.Modules.Courses.Application.Enrollments.Commands.GrantCourseAccess;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
+using AlphaZero.Modules.Courses.Application.Repositories;
+using AlphaZero.Modules.Courses.Application.Services;
 using AlphaZero.Modules.Courses.Domain.Services;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
@@ -15,16 +15,8 @@ using System.Text.Json;
 namespace AlphaZero.Modules.Courses.Application.Enrollments.Commands.ProvisionAccessCode;
 
 /// <summary>
-/// Provisions course access for a redeemed access code (Library integration event, issue #58).
-/// Validates the target ARN, resolves course/plan in the Courses domain, ensures the
-/// deterministic Identity principal, and creates the enrollment. The plan is selected
-/// strictly by CoursePlanSelector: the code's metadata "plan" reference (legacy /plan/
-/// ARN segment) or, only unambiguously, the course's single plan. Unresolvable or
-/// ambiguous references are parked as failed provisioning, never guessed.
-/// Idempotent under at-least-once delivery; domain validation or repeated failures are parked into
-/// a retryable FailedProvisioningRecord (via the repository, never raw persistence).
-/// Always completes with Success — a parked failure is the business outcome, not an error,
-/// so the surrounding transaction commits the park record.
+/// Library-facing Access Code shape. Retained so existing callers keep their vocabulary;
+/// the behavior lives once in the shared, source-aware grant handler.
 /// </summary>
 public record ProvisionAccessCodeCommand(
     Guid AccessCodeId,
@@ -46,196 +38,21 @@ public class ProvisionAccessCodeCommandValidator : AbstractValidator<ProvisionAc
 public sealed class ProvisionAccessCodeCommandHandler(
     ICourseRepository courseRepository,
     IEnrollmentRepository enrollmentRepository,
-    ICoursePlanPrincipalService planPrincipalService,
     IFailedProvisioningRecordRepository failedProvisioningRepository,
     CoursePlanSelector planSelector,
     ISender mediator,
-    ILogger<ProvisionAccessCodeCommandHandler> logger) : IRequestHandler<ProvisionAccessCodeCommand, ErrorOr<Success>>
+    ILogger<GrantCourseAccessCommandHandler> logger)
+    : GrantCourseAccessProcessor(
+        courseRepository, enrollmentRepository,
+        failedProvisioningRepository, planSelector, mediator, logger),
+      IRequestHandler<ProvisionAccessCodeCommand, ErrorOr<Success>>
 {
-    public async Task<ErrorOr<Success>> Handle(ProvisionAccessCodeCommand request, CancellationToken cancellationToken)
-    {
-        var tenantId = request.TenantId;
-        var accessCodeId = request.AccessCodeId;
-        var userId = request.RedeemingUserId;
-        var arn = request.TargetResourceArn;
-        var arnString = arn?.ToString() ?? string.Empty;
-
-        // 1. Validate TargetResourceArn and extract CourseId
-        var courseId = arn?.ExtractCourseId();
-        if (courseId is null || courseId == Guid.Empty)
-        {
-            if (arn != null && arn.IsType("course"))
-            {
-                try { courseId = arn.GetCourseId(); }
-                catch { courseId = null; }
-            }
-        }
-
-        if (courseId is null || courseId == Guid.Empty)
-        {
-            await ParkAsync(
-                tenantId,
-                accessCodeId,
-                userId,
-                arnString,
-                $"Invalid or malformed target resource ARN '{arn}'. Course ID could not be extracted.",
-                cancellationToken);
-            return Result.Success;
-        }
-
-        // 2. Storm-safety & at-least-once idempotency:
-        // Check if student is already enrolled in this course
-        var existingEnrollment = await enrollmentRepository.GetFirst(
-            e => e.StudentId == userId && e.CourseId == courseId.Value,
-            cancellationToken);
-
-        if (existingEnrollment != null)
-        {
-            logger.LogInformation(
-                "AccessCode {CodeId} for User {UserId} in Course {CourseId} already has active enrollment {EnrollmentId}. Idempotent duplicate handled.",
-                accessCodeId, userId, courseId.Value, existingEnrollment.Id);
-
-            await failedProvisioningRepository.MarkProvisionedIfExistsAsync(tenantId, accessCodeId, cancellationToken);
-            return Result.Success;
-        }
-
-        // Check if already provisioned in provisioning records
-        var existingRecord = await failedProvisioningRepository.GetByTenantAndAccessCodeAsync(
-            tenantId, accessCodeId, cancellationToken);
-
-        if (existingRecord != null && existingRecord.Status == ProvisioningStatus.Provisioned)
-        {
-            logger.LogInformation(
-                "AccessCode {CodeId} already marked Provisioned. Idempotent duplicate handled.", accessCodeId);
-            return Result.Success;
-        }
-
-        // 3. Validate Course existence in Courses domain
-        var course = await courseRepository.Query(courseId.Value)
-            .WithPlans()
-            .ExecuteAsync(cancellationToken);
-
-        if (course is null)
-        {
-            await ParkAsync(
-                tenantId,
-                accessCodeId,
-                userId,
-                arnString,
-                $"Course '{courseId.Value}' was not found in Courses domain.",
-                cancellationToken);
-            return Result.Success;
-        }
-
-        // 4. Resolve plan strictly: metadata "plan" reference, legacy /plan/ ARN
-        // segment, or (only unambiguously) the course's single plan. Unknown or
-        // ambiguous references are parked — never guessed.
-        var planResult = planSelector.SelectPlan(course, request.Metadata, arn);
-        if (planResult.IsError)
-        {
-            await ParkAsync(
-                tenantId,
-                accessCodeId,
-                userId,
-                arnString,
-                string.Join(", ", planResult.Errors.Select(e => e.Description)),
-                cancellationToken);
-            return Result.Success;
-        }
-
-        var selectedPlan = planResult.Value;
-
-        // 5. Ensure principal in Identity via deterministic idempotent ensure-principal command
-        var mintResult = await planPrincipalService.EnsurePlanPrincipalAsync(
-            courseId.Value,
-            selectedPlan.Id,
-            tenantId,
-            cancellationToken);
-
-        if (mintResult.IsError)
-        {
-            await ParkAsync(
-                tenantId,
-                accessCodeId,
-                userId,
-                arnString,
-                $"Failed to ensure principal in Identity: {string.Join(", ", mintResult.Errors.Select(e => e.Description))}",
-                cancellationToken);
-            return Result.Success;
-        }
-
-        var principalId = mintResult.Value;
-
-        // 6. Create enrollment via nested command (fires EnrollmentCreated domain & integration events)
-        var accessExpiresOn = selectedPlan.AccessWindowDays is { } windowDays
-            ? DateTime.UtcNow.AddDays(windowDays)
-            : (DateTime?)null;
-
-        var coursePlanPrincipalId = selectedPlan.AccessWindowDays is not null
-            ? principalId
-            : (Guid?)null;
-
-        var enrollCommand = new EnrollInCourseCommand(
-            userId,
-            courseId.Value,
-            accessExpiresOn,
-            coursePlanPrincipalId);
-
-        var enrollResult = await mediator.Send(enrollCommand, cancellationToken);
-
-        if (enrollResult.IsError)
-        {
-            if (enrollResult.FirstError.Code == "Enrollment.Exists")
-            {
-                logger.LogInformation(
-                    "Student {UserId} is already enrolled in Course {CourseId} (Enrollment.Exists). Idempotent duplicate handled.",
-                    userId, courseId.Value);
-
-                await failedProvisioningRepository.MarkProvisionedIfExistsAsync(tenantId, accessCodeId, cancellationToken);
-                return Result.Success;
-            }
-
-            await ParkAsync(
-                tenantId,
-                accessCodeId,
-                userId,
-                arnString,
-                $"Enrollment creation failed: {string.Join(", ", enrollResult.Errors.Select(e => e.Description))}",
-                cancellationToken);
-            return Result.Success;
-        }
-
-        // 7. Mark successfully provisioned
-        if (existingRecord != null)
-        {
-            await failedProvisioningRepository.MarkProvisionedIfExistsAsync(tenantId, accessCodeId, cancellationToken);
-        }
-
-        logger.LogInformation(
-            "Successfully provisioned access for User {UserId} in Course {CourseId} (Enrollment {EnrollmentId}, Principal {PrincipalId}) from AccessCode {CodeId}.",
-            userId, courseId.Value, enrollResult.Value, principalId, accessCodeId);
-
-        return Result.Success;
-    }
-
-    private async Task ParkAsync(
-        Guid tenantId,
-        Guid accessCodeId,
-        Guid userId,
-        string targetResourceArn,
-        string reason,
-        CancellationToken cancellationToken)
-    {
-        logger.LogWarning(
-            "Parking failed provisioning for AccessCode {CodeId}, User {UserId}, Resource '{Resource}'. Reason: {Reason}",
-            accessCodeId, userId, targetResourceArn, reason);
-
-        await failedProvisioningRepository.ParkFailureAsync(
-            tenantId,
-            accessCodeId,
-            userId,
-            targetResourceArn,
-            reason,
-            cancellationToken);
-    }
+    public Task<ErrorOr<Success>> Handle(ProvisionAccessCodeCommand request, CancellationToken cancellationToken) =>
+        Handle(new GrantCourseAccessCommand(
+            request.AccessCodeId,
+            CourseAccessSourceType.AccessCode,
+            request.RedeemingUserId,
+            request.TenantId,
+            request.TargetResourceArn?.ToString() ?? string.Empty,
+            request.Metadata), cancellationToken);
 }

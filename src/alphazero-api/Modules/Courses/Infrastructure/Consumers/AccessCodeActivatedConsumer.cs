@@ -1,4 +1,5 @@
-using AlphaZero.Modules.Courses.Application.Enrollments.Commands.ProvisionAccessCode;
+using AlphaZero.Modules.Courses.Application.Enrollments.Commands.GrantCourseAccess;
+using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Library.IntegrationEvents;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
@@ -8,10 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace AlphaZero.Modules.Courses.Infrastructure.Consumers;
 
 /// <summary>
-/// Thin MassTransit adapter over <see cref="ProvisionAccessCodeCommand"/> (issue #58).
-/// Resolves the tenant scope and delegates all provisioning logic — ARN/plan resolution,
-/// principal minting, enrollment, and FailedProvisioningRecord parking — to the
-/// Courses application layer, which owns the business rules.
+/// Thin MassTransit adapter mapping Library's Access Code activation into the shared,
+/// source-aware Courses grant command. All provisioning policy lives in Courses Application.
 /// </summary>
 public class AccessCodeActivatedConsumer : IConsumer<AccessCodeActivatedIntegrationEvent>
 {
@@ -36,20 +35,17 @@ public class AccessCodeActivatedConsumer : IConsumer<AccessCodeActivatedIntegrat
     {
         var msg = context.Message;
 
-        var tenantId = msg.TenantId != Guid.Empty
-            ? msg.TenantId
-            : (Guid.TryParse(msg.TargetResourceArn?.TenantIdString, out var parsedTenant) && parsedTenant != Guid.Empty
-                ? parsedTenant
-                : (_tenantProvider.GetTenant() ?? Guid.Empty));
+        var tenantId = TenantResolution.Resolve(
+            msg.TenantId, msg.TargetResourceArn?.ToString() ?? string.Empty, _tenantProvider);
 
-        // Push ambient tenant scope for background message execution
         using var ambientScope = tenantId != Guid.Empty ? _ambientTenant.Push(tenantId) : null;
 
-        var command = new ProvisionAccessCodeCommand(
+        var command = new GrantCourseAccessCommand(
             msg.AccessCodeId,
+            CourseAccessSourceType.AccessCode,
             msg.RedeemingUserId,
-            msg.TargetResourceArn,
             tenantId,
+            msg.TargetResourceArn?.ToString() ?? string.Empty,
             msg.Metadata);
 
         var result = await _coursesModule.Send(command, context.CancellationToken);
@@ -57,7 +53,7 @@ public class AccessCodeActivatedConsumer : IConsumer<AccessCodeActivatedIntegrat
         if (result.IsError)
         {
             _logger.LogError(
-                "Provisioning command failed for AccessCode {CodeId}, User {UserId}. Errors: {Errors}",
+                "Grant failed for AccessCode {CodeId}, User {UserId}. Errors: {Errors}",
                 msg.AccessCodeId,
                 msg.RedeemingUserId,
                 string.Join(", ", result.Errors.Select(e => e.Description)));

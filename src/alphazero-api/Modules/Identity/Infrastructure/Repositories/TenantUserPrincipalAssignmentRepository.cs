@@ -57,6 +57,25 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
 
     }
 
+    public virtual async Task<TenantUserPrincipalAssignment?> GetAssignmentAsync(
+        Guid tenantUserId,
+        string resourceArn,
+        Guid principalId,
+        CancellationToken token = default)
+    {
+        var arnResult = ResourceArn.Create(resourceArn);
+        if (arnResult.IsError)
+            return null;
+
+        var normalizedArn = arnResult.Value.Value;
+        var candidates = await _context.TenantPrincipalAssignments
+            .Include(s => s.TenantUser)
+            .Where(t => t.TenantUserId == tenantUserId && t.PrincipalId == principalId)
+            .ToListAsync(token);
+
+        return candidates.FirstOrDefault(a => a.Resource.Value == normalizedArn);
+    }
+
     public async Task<IReadOnlyList<TenantUserPrincipalAssignment>> GetAllAssignmentsEagerAsync(Guid tenantUserId, CancellationToken token = default)
     {
         var assignments = await _context.TenantPrincipalAssignments

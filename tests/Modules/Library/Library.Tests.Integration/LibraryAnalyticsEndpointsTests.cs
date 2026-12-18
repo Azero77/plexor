@@ -270,6 +270,7 @@ public class LibraryAnalyticsEndpointsTests(ApiFactory factory) : BaseIntegratio
             coursesDb.FailedProvisioningRecords.Add(new FailedProvisioningRecord(
                 Guid.NewGuid(),
                 tenantId,
+                CourseAccessSourceType.AccessCode,
                 activatedAccessCodeId,
                 redeemingUser,
                 $"az:course:{tenantId}:course/p4-analytics/plan/standard",
@@ -287,6 +288,7 @@ public class LibraryAnalyticsEndpointsTests(ApiFactory factory) : BaseIntegratio
             coursesDb.FailedProvisioningRecords.Add(new FailedProvisioningRecord(
                 Guid.NewGuid(),
                 tenantId,
+                CourseAccessSourceType.AccessCode,
                 resolvedAccessCodeId,
                 redeemingUser2,
                 $"az:course:{tenantId}:course/p4-analytics/plan/standard",

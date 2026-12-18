@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Courses.Application.Repositories;
+using AlphaZero.Modules.Courses.Application.Services;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Infrastructure.Tenats;
@@ -11,10 +12,15 @@ namespace AlphaZero.Modules.Courses.Application.Enrollments.Commands.Enroll;
 
 /// <param name="AccessExpiresOn">Optional expiry instant derived by the enrolling flow (plan access window, issue #34).</param>
 /// <param name="CoursePlanPrincipalId">
-/// The per-(course, plan) access principal (rework §3.2.2) when enrolling under a windowed plan —
-/// carried onto the created event for the Identity grant branch; null for unlimited enrollments.
+/// The plan's access principal carried onto the created event for the Identity grant consumer (never stored on Enrollment).
 /// </param>
-public record EnrollInCourseCommand(Guid StudentId, Guid CourseId, DateTime? AccessExpiresOn = null, Guid? CoursePlanPrincipalId = null) : ICommand<Guid>;
+/// <param name="CoursePlanId">Optional explicit plan ID selected by the enrolling flow (ADR 0002).</param>
+public record EnrollInCourseCommand(
+    Guid StudentId,
+    Guid CourseId,
+    DateTime? AccessExpiresOn = null,
+    Guid? CoursePlanPrincipalId = null,
+    Guid? CoursePlanId = null) : ICommand<Guid>;
 
 public class EnrollInCourseCommandValidator : AbstractValidator<EnrollInCourseCommand>
 {
@@ -30,17 +36,20 @@ public sealed class EnrollInCourseCommandHandler : IRequestHandler<EnrollInCours
     private readonly IEnrollmentRepository _enrollmentRepository;
     private readonly ICourseRepository _courseRepository;
     private readonly ITenantProvider _tenantProvider;
+    private readonly IPrincipalLookupService _principalLookupService;
     private readonly ILogger<EnrollInCourseCommandHandler> _logger;
 
     public EnrollInCourseCommandHandler(
         IEnrollmentRepository enrollmentRepository,
         ICourseRepository courseRepository,
         ITenantProvider tenantProvider,
+        IPrincipalLookupService principalLookupService,
         ILogger<EnrollInCourseCommandHandler> logger)
     {
         _enrollmentRepository = enrollmentRepository;
         _courseRepository = courseRepository;
         _tenantProvider = tenantProvider;
+        _principalLookupService = principalLookupService;
         _logger = logger;
     }
 
@@ -51,24 +60,34 @@ public sealed class EnrollInCourseCommandHandler : IRequestHandler<EnrollInCours
 
         // Verify course exists (plans included: self-serve enroll derives its plan below)
         var course = await _courseRepository.Query(request.CourseId)
-            .WithSections()
-            .WithItems()
+            //.WithSections()
+            //.WithItems()
             .WithPlans()
             .ExecuteAsync(cancellationToken);
         if (course is null) return Error.NotFound("Course.NotFound", "Course not found.");
 
-        // Self-serve enroll plan branch (rework §3.2.2): when the course carries exactly one plan,
-        // the enrollment rides it — windowed plans freeze the access window at enroll ("they bought
-        // N days") and ride the per-(course, plan) principal onto the created event for the Identity
-        // grant branch (identical semantics to the purchase-saga consumer). Unlimited/plan-less
-        // enrollments keep the legacy shape (null window, shared student-template grant). Multi-plan
-        // courses are plan-ambiguous for self-serve enroll — those must go through the purchase
-        // saga (EnrollStudentFromSagaConsumer), which selects the plan explicitly.
-        var singlePlan = course.Plans.Count == 1 ? course.Plans.Single() : null;
-        var accessExpiresOn = singlePlan?.AccessWindowDays is int windowDays
+        var selectedPlan = request.CoursePlanId is Guid requestedPlanId
+            ? course.Plans.FirstOrDefault(p => p.Id == requestedPlanId)
+            : (course.Plans.Count == 1 ? course.Plans.Single() : null);
+
+        if (request.CoursePlanId is not null && selectedPlan is null)
+            return Error.NotFound("Course.Plan", "Plan not found.");
+
+        var coursePlanId = selectedPlan?.Id;
+        var accessExpiresOn = request.AccessExpiresOn ?? (selectedPlan?.AccessWindowDays is int windowDays
             ? DateTime.UtcNow.AddDays(windowDays)
-            : request.AccessExpiresOn;
-        var coursePlanPrincipalId = singlePlan?.AccessWindowDays is int _ ? singlePlan.PrincipalId : request.CoursePlanPrincipalId;
+            : (DateTime?)null);
+        var coursePlanPrincipalId = request.CoursePlanPrincipalId ?? selectedPlan?.PrincipalId;
+
+        if (coursePlanPrincipalId is Guid principalId && principalId != Guid.Empty)
+        {
+            var validationResult = await _principalLookupService.EnsureActiveTenantPrincipalAsync(
+                principalId,
+                tenantId.Value,
+                $"Principal '{principalId}' has been deleted and cannot be used for new enrollments.",
+                cancellationToken);
+            if (validationResult.IsError) return validationResult.Errors;
+        }
 
         // Check if already enrolled
         var existingEnrollment = await _enrollmentRepository.GetFirst(e => e.StudentId == request.StudentId && e.CourseId == request.CourseId, cancellationToken);
@@ -81,7 +100,8 @@ public sealed class EnrollInCourseCommandHandler : IRequestHandler<EnrollInCours
             request.StudentId,
             request.CourseId,
             accessExpiresOn,
-            coursePlanPrincipalId);
+            coursePlanPrincipalId,
+            coursePlanId);
 
         if (enrollmentResult.IsError) return enrollmentResult.Errors;
 

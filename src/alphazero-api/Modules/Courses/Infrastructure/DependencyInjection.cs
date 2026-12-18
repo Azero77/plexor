@@ -65,6 +65,7 @@ public static class DependencyInjection
         moduleServices.AddScoped<ISubjectRepository, SubjectRepository>();
         moduleServices.Decorate<ISubjectRepository, CachingSubjectRepositoryDecorator>();
         moduleServices.AddScoped<IEnrollmentRepository, EnrollmentRepository>();
+        moduleServices.AddScoped<IRepository<Enrollment>>(sp => sp.GetRequiredService<IEnrollmentRepository>());
 
         // Enrollment lifecycle audit (issue #34 §3.1): the write path stays in-process via the
         // DomainEventHandler, staging rows on the SAME scoped context/UnitOfWork save as the
@@ -72,7 +73,7 @@ public static class DependencyInjection
         moduleServices.AddScoped<IEnrollmentAuditRepository, EnrollmentAuditRepository>();
         moduleServices.AddScoped<IFailedProvisioningRecordRepository, FailedProvisioningRecordRepository>();
         moduleServices.AddScoped<IAssessmentService, AssessmentService>();
-        moduleServices.AddScoped<ICoursePlanPrincipalService, CoursePlanPrincipalService>();
+        moduleServices.AddScoped<IPrincipalLookupService, PrincipalLookupService>();
         moduleServices.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         moduleServices.AddTransient<ICourseQueryBuilder, CourseQueryBuilder>();
 

@@ -124,8 +124,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         });
     }
 
-    public virtual async Task DisposeAsync()
+    public new virtual async Task DisposeAsync()
     {
+        await base.DisposeAsync();
         if (OwnsDatabase)
         {
             await _dbContainer.StopAsync();

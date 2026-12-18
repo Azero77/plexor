@@ -28,7 +28,9 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         .WithPassword("postgres")
         .Build();
 
-    public async Task InitializeAsync()
+    protected string DbConnectionString => _dbContainer.GetConnectionString();
+
+    public virtual async Task InitializeAsync()
     {
         await _dbContainer.StartAsync();
     }

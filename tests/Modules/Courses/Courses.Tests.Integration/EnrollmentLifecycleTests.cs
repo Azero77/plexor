@@ -57,7 +57,7 @@ public class EnrollmentLifecycleTests : BaseIntegrationTest
 
         await Client.PatchAsJsonAsync($"/courses/{courseId}/review", new { });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/approve", new { });
-        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = Guid.NewGuid() });
+        await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         var publishResp = await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
         publishResp.StatusCode.Should().Be(HttpStatusCode.NoContent, because: "test setup must yield a published course");
 

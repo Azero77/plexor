@@ -10,14 +10,10 @@ using Xunit;
 
 namespace AlphaZero.Modules.Courses.UnitTests.Application.Courses;
 
-/// <summary>
-/// Plan command handler coverage: course-missing errors, delegation to the domain
-/// AddPlan/UpdatePlan/RemovePlan semantics (error passthrough) and repository updates.
-/// </summary>
 public class PlanCommandHandlerTests
 {
     private readonly ICourseRepository _courseRepository;
-    private readonly ICoursePlanPrincipalService _planPrincipalService;
+    private readonly IPrincipalLookupService _principalLookupService;
     private readonly ILogger<AddPlanCommandHandler> _addLogger;
     private readonly ILogger<UpdatePlanCommandHandler> _updateLogger;
     private readonly ILogger<RemovePlanCommandHandler> _removeLogger;
@@ -28,13 +24,15 @@ public class PlanCommandHandlerTests
     public PlanCommandHandlerTests()
     {
         _courseRepository = Substitute.For<ICourseRepository>();
-        _planPrincipalService = Substitute.For<ICoursePlanPrincipalService>();
+        _principalLookupService = Substitute.For<IPrincipalLookupService>();
         _addLogger = Substitute.For<ILogger<AddPlanCommandHandler>>();
         _updateLogger = Substitute.For<ILogger<UpdatePlanCommandHandler>>();
         _removeLogger = Substitute.For<ILogger<RemovePlanCommandHandler>>();
-        _addHandler = new AddPlanCommandHandler(_courseRepository, _planPrincipalService, _addLogger);
-        _updateHandler = new UpdatePlanCommandHandler(_courseRepository, _planPrincipalService, _updateLogger);
+        _addHandler = new AddPlanCommandHandler(_courseRepository, _principalLookupService, _addLogger);
+        _updateHandler = new UpdatePlanCommandHandler(_courseRepository, _updateLogger);
         _removeHandler = new RemovePlanCommandHandler(_courseRepository, _removeLogger);
+
+        _courseRepository.IsPrincipalInUseAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(false);
     }
 
     private void SetupQuery(Guid courseId, Course? course)
@@ -45,6 +43,12 @@ public class PlanCommandHandlerTests
         builder.ExecuteAsync(Arg.Any<CancellationToken>()).Returns(course);
     }
 
+    private void SetupValidPrincipal(Guid principalId, Guid tenantId)
+    {
+        _principalLookupService.GetPrincipalStatusAsync(principalId, tenantId, Arg.Any<CancellationToken>())
+            .Returns(new PrincipalStatusResult(principalId, Exists: true, IsDeleted: false, tenantId));
+    }
+
     private static Course NewCourse(Guid tenantId)
         => Course.Create(Guid.NewGuid(), tenantId, "Title", "Desc", Guid.NewGuid()).Value;
 
@@ -53,33 +57,28 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task AddPlan_Should_Fail_WhenCourseDoesNotExist()
     {
-        // Arrange
         var courseId = Guid.NewGuid();
         SetupQuery(courseId, null);
         var command = new AddPlanCommand(courseId, "Standard", Guid.NewGuid());
 
-        // Act
         var result = await _addHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.NotFound");
         _courseRepository.DidNotReceiveWithAnyArgs().Update(default!);
     }
 
     [Fact]
-    public async Task AddPlan_Should_AddPlan_AndUpdateCourse_WhenNameIsNew()
+    public async Task AddPlan_Should_AddPlan_AndUpdateCourse_WhenNameAndPrincipalAreValid()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         SetupQuery(course.Id, course);
         var principalId = Guid.NewGuid();
+        SetupValidPrincipal(principalId, course.TenantId);
         var command = new AddPlanCommand(course.Id, "Standard", principalId);
 
-        // Act
         var result = await _addHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeFalse();
         var plan = course.Plans.Should().ContainSingle().Subject;
         result.Value.Should().Be(plan.Id);
@@ -91,16 +90,15 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task AddPlan_Should_ReturnConflict_WhenNameAlreadyExists()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         course.AddPlan("Standard", Guid.NewGuid());
         SetupQuery(course.Id, course);
-        var command = new AddPlanCommand(course.Id, "standard", Guid.NewGuid());
+        var principalId = Guid.NewGuid();
+        SetupValidPrincipal(principalId, course.TenantId);
+        var command = new AddPlanCommand(course.Id, "standard", principalId);
 
-        // Act
         var result = await _addHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.PlanExists");
         result.FirstError.Type.Should().Be(ErrorType.Conflict);
@@ -109,27 +107,22 @@ public class PlanCommandHandlerTests
     }
 
     [Fact]
-    public async Task AddPlan_Should_MintPrincipal_AndAddPlan_WhenWindowedPlan()
+    public async Task AddPlan_Should_AddWindowedPlan_WithCallerPrincipal()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         SetupQuery(course.Id, course);
-        var mintedPrincipalId = Guid.NewGuid();
-        _planPrincipalService
-            .EnsurePlanPrincipalAsync(course.Id, Arg.Any<Guid>(), course.TenantId, Arg.Any<CancellationToken>())
-            .Returns(mintedPrincipalId);
+        var principalId = Guid.NewGuid();
+        SetupValidPrincipal(principalId, course.TenantId);
 
-        var command = new AddPlanCommand(course.Id, "30-Day Pass", null, AccessWindowDays: 30);
+        var command = new AddPlanCommand(course.Id, "30-Day Pass", principalId, AccessWindowDays: 30);
 
-        // Act
         var result = await _addHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeFalse();
         var plan = course.Plans.Should().ContainSingle().Subject;
         result.Value.Should().Be(plan.Id);
         plan.Name.Should().Be("30-Day Pass");
-        plan.PrincipalId.Should().Be(mintedPrincipalId);
+        plan.PrincipalId.Should().Be(principalId);
         plan.AccessWindowDays.Should().Be(30);
         _courseRepository.Received(1).Update(course);
     }
@@ -139,15 +132,12 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task UpdatePlan_Should_Fail_WhenCourseDoesNotExist()
     {
-        // Arrange
         var courseId = Guid.NewGuid();
         SetupQuery(courseId, null);
-        var command = new UpdatePlanCommand(courseId, Guid.NewGuid(), "Renamed", Guid.NewGuid());
+        var command = new UpdatePlanCommand(courseId, Guid.NewGuid(), "Renamed");
 
-        // Act
         var result = await _updateHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.NotFound");
         _courseRepository.DidNotReceiveWithAnyArgs().Update(default!);
@@ -156,61 +146,33 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task UpdatePlan_Should_Fail_WhenPlanDoesNotExist()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         SetupQuery(course.Id, course);
-        var command = new UpdatePlanCommand(course.Id, Guid.NewGuid(), "Renamed", Guid.NewGuid());
+        var command = new UpdatePlanCommand(course.Id, Guid.NewGuid(), "Renamed");
 
-        // Act
         var result = await _updateHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.Plan");
         result.FirstError.Type.Should().Be(ErrorType.NotFound);
     }
 
     [Fact]
-    public async Task UpdatePlan_Should_Rename_WhenPlanExists()
+    public async Task UpdatePlan_Should_RenameAndKeepPrincipal_WhenPlanExists()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
-        var plan = course.AddPlan("Standard", Guid.NewGuid()).Value;
+        var originalPrincipalId = Guid.NewGuid();
+        var plan = course.AddPlan("Standard", originalPrincipalId).Value;
         SetupQuery(course.Id, course);
-        var principalId = Guid.NewGuid();
-        var command = new UpdatePlanCommand(course.Id, plan.Id, "Premium", principalId);
+        var command = new UpdatePlanCommand(course.Id, plan.Id, "Premium", AccessWindowDays: 60);
 
-        // Act
         var result = await _updateHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeFalse();
         plan.Name.Should().Be("Premium");
-        plan.PrincipalId.Should().Be(principalId);
-        course.Plans.Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task UpdatePlan_Should_MintPrincipal_WhenTransitioningToWindowedPlan()
-    {
-        // Arrange
-        var course = NewCourse(Guid.NewGuid());
-        var plan = course.AddPlan("Standard", Guid.Empty).Value;
-        SetupQuery(course.Id, course);
-        var mintedPrincipalId = Guid.NewGuid();
-        _planPrincipalService
-            .EnsurePlanPrincipalAsync(course.Id, plan.Id, course.TenantId, Arg.Any<CancellationToken>())
-            .Returns(mintedPrincipalId);
-        var command = new UpdatePlanCommand(course.Id, plan.Id, "Standard 60d", null, AccessWindowDays: 60);
-
-        // Act
-        var result = await _updateHandler.Handle(command, CancellationToken.None);
-
-        // Assert
-        result.IsError.Should().BeFalse();
-        plan.Name.Should().Be("Standard 60d");
-        plan.PrincipalId.Should().Be(mintedPrincipalId);
+        plan.PrincipalId.Should().Be(originalPrincipalId);
         plan.AccessWindowDays.Should().Be(60);
+        course.Plans.Should().ContainSingle();
         _courseRepository.Received(1).Update(course);
     }
 
@@ -219,15 +181,12 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task RemovePlan_Should_Fail_WhenCourseDoesNotExist()
     {
-        // Arrange
         var courseId = Guid.NewGuid();
         SetupQuery(courseId, null);
         var command = new RemovePlanCommand(courseId, Guid.NewGuid());
 
-        // Act
         var result = await _removeHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.NotFound");
         _courseRepository.DidNotReceiveWithAnyArgs().Update(default!);
@@ -236,15 +195,12 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task RemovePlan_Should_Fail_WhenPlanDoesNotExist()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         SetupQuery(course.Id, course);
         var command = new RemovePlanCommand(course.Id, Guid.NewGuid());
 
-        // Act
         var result = await _removeHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Course.Plan");
         course.Plans.Should().BeEmpty();
@@ -253,16 +209,13 @@ public class PlanCommandHandlerTests
     [Fact]
     public async Task RemovePlan_Should_RemoveExistingPlan()
     {
-        // Arrange
         var course = NewCourse(Guid.NewGuid());
         var plan = course.AddPlan("Standard", Guid.NewGuid()).Value;
         SetupQuery(course.Id, course);
         var command = new RemovePlanCommand(course.Id, plan.Id);
 
-        // Act
         var result = await _removeHandler.Handle(command, CancellationToken.None);
 
-        // Assert
         result.IsError.Should().BeFalse();
         course.Plans.Should().BeEmpty();
     }

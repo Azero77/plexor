@@ -8,9 +8,8 @@ namespace AlphaZero.Modules.Library.Infrastructure.CrossModule;
 
 /// <summary>
 /// Infrastructure adapter implementing <see cref="IProvisioningStateReadService"/> using MassTransit's
-/// request-response pattern over the module bus (established cross-module read precedent:
-/// <c>CoursePlanPrincipalService</c>). No direct Library→Courses dependency on domain/DB — only on
-/// the Courses integration-event message contract.
+/// request-response pattern over the module bus. No direct Library→Courses dependency on domain/DB —
+/// only on the Courses integration-event message contract.
 /// </summary>
 public class BusProvisioningStateService(
     IBus moduleBus,

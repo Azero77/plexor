@@ -104,6 +104,61 @@ public class PolicyEvaluatorServiceTests
         // Assert
         result.IsError.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task Authorize_TenantUser_Should_StillSucceed_WhenAssignedPrincipalIsSoftDeleted()
+    {
+        // Arrange (ADR 0008): existing assignments keep authorizing after principal soft-delete.
+        var user = TenantUser.Create(TenantId, "sub-1", "Ali").Value;
+        var principal = Principal.Create(Guid.NewGuid(), "retired-role", "hash", "Retired", PrincipalType.Role, null, TenantId, isDeleted: true).Value;
+        var managedPolicy = new ManagedPolicy(Guid.NewGuid(), "View", new()
+        {
+            ManagedPolicyStatement.Create("S1", new() { "courses:View" }, true).Value
+        });
+        principal.AddPolicy(managedPolicy);
+
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
+            .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
+
+        // Act
+        var result = await _evaluator.Authorize(new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),
+            Id = user.Id,
+            TenantId = TenantId,
+            RequiredPermission = "courses:View",
+            ResourcePath = "course/101",
+            ResourceType = "course"
+        });
+
+        // Assert
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_Principal_Should_Deny_WhenPrincipalIsSoftDeleted()
+    {
+        var principal = Principal.Create(Guid.NewGuid(), "iam-deleted", "hash", "Deleted", PrincipalType.User, "az:*:*:*", TenantId, isDeleted: true).Value;
+        var policy = new InlinePolicy(Guid.NewGuid(), "Inline", TenantId);
+        policy.AddStatement(PolicyStatement.Create("S1", new() { "video:Stream" }, true, new() { ResourcePattern.All }).Value);
+        principal.AddPolicy(policy);
+
+        _principalRepository.GetById(principal.Id).Returns(Task.FromResult<Principal?>(principal));
+
+        var result = await _evaluator.Authorize(new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = principal.Id,
+            TenantId = TenantId,
+            RequiredPermission = "video:Stream",
+            ResourcePath = "video/123",
+            ResourceType = "video"
+        });
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Principal.Deleted");
+    }
 }
 
 public class FakeHybridCache : HybridCache

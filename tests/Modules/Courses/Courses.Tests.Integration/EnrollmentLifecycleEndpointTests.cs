@@ -366,7 +366,7 @@ public class EnrollmentLifecycleEndpointTests : BaseIntegrationTest
         // through the aggregate so the persisted column/model is exercised too
         await ExecuteDbContextAsync(async db =>
         {
-            var course = await db.Courses.Include(c => c.Plans).FirstAsync(c => c.Id == courseId);
+            var course = await db.Courses.Include(c => c.CatalogPlans).FirstAsync(c => c.Id == courseId);
             course.AddPlan("Windowed", Guid.NewGuid(), days).IsError.Should().BeFalse();
             await db.SaveChangesAsync();
         });
@@ -409,11 +409,15 @@ public class EnrollmentLifecycleEndpointTests : BaseIntegrationTest
         RecordingPublishObserver.ConnectOnce(bus);
 
         // Act: one expiry scan pass (the hosted worker's tick — non-HTTP trigger); resolved the
-        // same way the in-host worker resolves it: through the module's own container
+        // same way the in-host worker resolves it: through the module's own container.
+        // Scope disposal triggers EF Outbox delivery notification before polling below.
+        int expiredCount;
         var coursesModule = Factory.Services.GetRequiredService<AlphaZero.Modules.Courses.Presentation.CoursesModule>();
-        using var moduleScope = coursesModule.CreateScope();
-        var expiryService = moduleScope.Resolve<AlphaZero.Modules.Courses.Infrastructure.Expiry.IEnrollmentExpiryService>();
-        var expiredCount = await expiryService.ExpireDueEnrollmentsAsync(CancellationToken.None);
+        using (var moduleScope = coursesModule.CreateScope())
+        {
+            var expiryService = moduleScope.Resolve<AlphaZero.Modules.Courses.Infrastructure.Expiry.IEnrollmentExpiryService>();
+            expiredCount = await expiryService.ExpireDueEnrollmentsAsync(CancellationToken.None);
+        }
 
         // Assert: external behavior — status readable as Expired through the read endpoint (story #6: retained in roster)
         expiredCount.Should().BeGreaterThan(0);

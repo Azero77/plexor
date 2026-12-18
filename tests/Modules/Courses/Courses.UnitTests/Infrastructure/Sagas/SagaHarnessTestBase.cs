@@ -13,7 +13,7 @@ namespace AlphaZero.Modules.Courses.UnitTests.Infrastructure.Sagas;
 /// The module's real consumers that fulfill a saga's outgoing Send are replaced by
 /// test forwarders: they record every received outgoing command (assertable) and
 /// publish the event the real consumer would publish so the machine progresses
-/// through its transitions (EnrollStudentFromSagaConsumerTests style).
+/// through its transitions (EnrollFromSagaConsumerTests style).
 /// </summary>
 public abstract class SagaHarnessTestBase<TMachine, TInstance> : IAsyncLifetime
     where TMachine : MassTransitStateMachine<TInstance>
@@ -76,26 +76,33 @@ public abstract class SagaHarnessTestBase<TMachine, TInstance> : IAsyncLifetime
 /// </summary>
 public static class SagaTestConventions
 {
-    private static int _mapped;
+    private static readonly object _lock = new();
+    private static bool _mapped;
 
+    [System.Runtime.CompilerServices.ModuleInitializer]
     public static void EnsureMapped()
     {
-        if (System.Threading.Interlocked.Exchange(ref _mapped, 1) == 1)
-            return;
-
-        // The in-memory transport round-trips messages through the MassTransit System.Text.Json
-        // serializer; ResourceArn is an immutable value object with private constructors, so it
-        // needs a custom converter (mirrors Modules/Identity/Infrastructure/Serialization/Converters.cs).
-        if (!MassTransit.Serialization.SystemTextJsonMessageSerializer.Options.IsReadOnly)
+        lock (_lock)
         {
-            MassTransit.Serialization.SystemTextJsonMessageSerializer.Options.Converters.Add(
-                new TestResourceArnJsonConverter());
-        }
+            if (_mapped)
+                return;
 
-        EndpointConvention.Map<EnrollStudentFromSagaCommand>(new Uri("loopback://localhost/EnrollForwarder"));
-        EndpointConvention.Map<AssignStudentRoleFromSagaCommand>(new Uri("loopback://localhost/AssignRoleForwarder"));
-        EndpointConvention.Map<RevokeStudentEnrollmentFromSagaCommand>(new Uri("loopback://localhost/RevokeForwarder"));
-        EndpointConvention.Map<RemoveStudentRoleFromSagaCommand>(new Uri("loopback://localhost/RemoveRoleForwarder"));
+            // The in-memory transport round-trips messages through the MassTransit System.Text.Json
+            // serializer; ResourceArn is an immutable value object with private constructors, so it
+            // needs a custom converter (mirrors Modules/Identity/Infrastructure/Serialization/Converters.cs).
+            if (!MassTransit.Serialization.SystemTextJsonMessageSerializer.Options.IsReadOnly)
+            {
+                MassTransit.Serialization.SystemTextJsonMessageSerializer.Options.Converters.Add(
+                    new TestResourceArnJsonConverter());
+            }
+
+            EndpointConvention.Map<EnrollFromSagaCommand>(new Uri("loopback://localhost/EnrollForwarder"));
+            EndpointConvention.Map<AssignRoleFromSagaCommand>(new Uri("loopback://localhost/AssignRoleForwarder"));
+            EndpointConvention.Map<RevokeEnrollmentFromSagaCommand>(new Uri("loopback://localhost/RevokeForwarder"));
+            EndpointConvention.Map<RemoveRoleFromSagaCommand>(new Uri("loopback://localhost/RemoveRoleForwarder"));
+
+            _mapped = true;
+        }
     }
 }
 
@@ -116,6 +123,12 @@ public class TestResourceArnJsonConverter : System.Text.Json.Serialization.JsonC
 public class ForwarderRecorder
 {
     private readonly ConcurrentDictionary<Type, ConcurrentDictionary<Guid, List<object>>> _received = new();
+
+    /// <summary>
+    /// When set, the revoke/role-removal forwarders report success as the real consumers do
+    /// for an already-inactive enrollment (NotFound is an idempotent no-op, not a failure).
+    /// </summary>
+    public bool SimulateAlreadyInactiveRevoke { get; set; }
 
     public void Reset() => _received.Clear();
 
@@ -162,7 +175,7 @@ public abstract class ForwarderBase<TCommand> : IConsumer<TCommand>
 
     protected ForwarderBase(ForwarderRecorder recorder) => _recorder = recorder;
 
-    public Task Consume(ConsumeContext<TCommand> context)
+    public virtual Task Consume(ConsumeContext<TCommand> context)
     {
         _recorder.Record(typeof(TCommand), GetCorrelationId(context.Message), context.Message);
         return Task.CompletedTask;
@@ -171,34 +184,73 @@ public abstract class ForwarderBase<TCommand> : IConsumer<TCommand>
     protected abstract Guid GetCorrelationId(TCommand message);
 }
 
-/// <summary>Simulates EnrollStudentFromSagaConsumer.</summary>
-public class EnrollForwarder : ForwarderBase<EnrollStudentFromSagaCommand>
+/// <summary>Simulates EnrollFromSagaConsumer.</summary>
+public class EnrollForwarder : ForwarderBase<EnrollFromSagaCommand>
 {
     public EnrollForwarder(ForwarderRecorder recorder) : base(recorder) { }
 
-    protected override Guid GetCorrelationId(EnrollStudentFromSagaCommand message) => message.CorrelationId;
+    protected override Guid GetCorrelationId(EnrollFromSagaCommand message) => message.CorrelationId;
 }
 
 /// <summary>Simulates the Identity role-assignment consumer.</summary>
-public class AssignRoleForwarder : ForwarderBase<AssignStudentRoleFromSagaCommand>
+public class AssignRoleForwarder : ForwarderBase<AssignRoleFromSagaCommand>
 {
     public AssignRoleForwarder(ForwarderRecorder recorder) : base(recorder) { }
 
-    protected override Guid GetCorrelationId(AssignStudentRoleFromSagaCommand message) => message.CorrelationId;
+    protected override Guid GetCorrelationId(AssignRoleFromSagaCommand message) => message.CorrelationId;
 }
 
-/// <summary>Simulates RevokeStudentEnrollmentFromSagaConsumer.</summary>
-public class RevokeForwarder : ForwarderBase<RevokeStudentEnrollmentFromSagaCommand>
+/// <summary>Simulates RevokeEnrollmentFromSagaConsumer, including its idempotent no-op path.</summary>
+public class RevokeForwarder : ForwarderBase<RevokeEnrollmentFromSagaCommand>
 {
-    public RevokeForwarder(ForwarderRecorder recorder) : base(recorder) { }
+    private readonly ForwarderRecorder _recorder;
 
-    protected override Guid GetCorrelationId(RevokeStudentEnrollmentFromSagaCommand message) => message.CorrelationId;
+    public RevokeForwarder(ForwarderRecorder recorder) : base(recorder) => _recorder = recorder;
+
+    protected override Guid GetCorrelationId(RevokeEnrollmentFromSagaCommand message) => message.CorrelationId;
+
+    public override async Task Consume(ConsumeContext<RevokeEnrollmentFromSagaCommand> context)
+    {
+        await base.Consume(context);
+        if (_recorder.SimulateAlreadyInactiveRevoke)
+            await context.Publish(new EnrollmentRevokedFromSagaEvent(context.Message.CorrelationId, Guid.NewGuid()));
+    }
 }
 
 /// <summary>Simulates the Identity role-removal consumer.</summary>
-public class RemoveRoleForwarder : ForwarderBase<RemoveStudentRoleFromSagaCommand>
+public class RemoveRoleForwarder : ForwarderBase<RemoveRoleFromSagaCommand>
 {
-    public RemoveRoleForwarder(ForwarderRecorder recorder) : base(recorder) { }
+    private readonly ForwarderRecorder _recorder;
 
-    protected override Guid GetCorrelationId(RemoveStudentRoleFromSagaCommand message) => message.CorrelationId;
+    public RemoveRoleForwarder(ForwarderRecorder recorder) : base(recorder) => _recorder = recorder;
+
+    protected override Guid GetCorrelationId(RemoveRoleFromSagaCommand message) => message.CorrelationId;
+
+    public override async Task Consume(ConsumeContext<RemoveRoleFromSagaCommand> context)
+    {
+        await base.Consume(context);
+        if (_recorder.SimulateAlreadyInactiveRevoke)
+            await context.Publish(new RoleRemovedFromSagaEvent(context.Message.CorrelationId));
+    }
+}
+
+/// <summary>Records saga failure events so the idempotent path can assert none were published.</summary>
+public class RevocationFailureRecorder :
+    IConsumer<EnrollmentRevocationFailedEvent>, IConsumer<RoleRemovalFailedEvent>
+{
+    private readonly ForwarderRecorder _recorder;
+
+    public RevocationFailureRecorder(ForwarderRecorder recorder) => _recorder = recorder;
+
+    public Task Consume(ConsumeContext<EnrollmentRevocationFailedEvent> context)
+    {
+        _recorder.Record(typeof(EnrollmentRevocationFailedEvent), context.Message.CorrelationId, context.Message);
+        return Task.CompletedTask;
+    }
+
+    public Task Consume(ConsumeContext<RoleRemovalFailedEvent> context)
+    {
+        _recorder.Record(typeof(RoleRemovalFailedEvent), context.Message.CorrelationId, context.Message);
+        return Task.CompletedTask;
+    }
 }

@@ -21,6 +21,12 @@ public class CourseRepository : BaseRepository<AppDbContext, Course>, ICourseRep
         return await _context.Set<CurriculumResource>()
             .AnyAsync(r => r.CourseAssetId == courseAssetId, cancellationToken);
     }
+
+    public async Task<bool> IsPrincipalInUseAsync(Guid principalId, CancellationToken cancellationToken = default)
+    {
+        return await _context.CoursePlans
+            .AnyAsync(p => p.PrincipalId == principalId, cancellationToken);
+    }
 }
 
 public class CourseResourceQueryService : ICourseResourceQueryService

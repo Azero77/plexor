@@ -34,6 +34,7 @@ internal sealed record CachedPrincipal(
     PrincipalType PrincipalType,
     string? PrincipalScope,
     Guid TenantId,
+    bool IsDeleted,
     List<CachedManagedPolicy> ManagedPolicies,
     List<CachedInlinePolicy> InlinePolicies);
 
@@ -85,6 +86,7 @@ internal static class CachedAssignmentMapper
             assignment.Principal.PrincipalType,
             assignment.Principal.PrincipalScope?.Value,
             assignment.Principal.TenantId,
+            assignment.Principal.IsDeleted,
             assignment.Principal.Policies.OfType<ManagedPolicy>()
                 .Select(p => new CachedManagedPolicy(
                     p.Id,
@@ -121,7 +123,8 @@ internal static class CachedAssignmentMapper
             cached.Principal.Name,
             cached.Principal.PrincipalType,
             cached.Principal.PrincipalScope,
-            cached.Principal.TenantId).Value;
+            cached.Principal.TenantId,
+            cached.Principal.IsDeleted).Value;
 
         foreach (var managed in cached.Principal.ManagedPolicies)
         {

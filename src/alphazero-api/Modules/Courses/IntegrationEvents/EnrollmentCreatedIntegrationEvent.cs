@@ -1,11 +1,9 @@
 namespace AlphaZero.Modules.Courses.IntegrationEvents;
 
 /// <summary>
-/// Raised when a student enrolls in a course (Courses → Identity grant, rework §3.2.2).
-/// <see cref="CoursePlanPrincipalId"/> carries the per-(course, plan) access principal (step 9):
-/// non-empty when the enrollment was created under a windowed plan — the Identity consumer then
-/// assigns THAT principal at the course ARN; empty keeps the shared student template
-/// (unlimited access, unchanged).
+/// Raised when a user enrolls in a course (Courses → Identity grant, ADR 0007).
+/// <see cref="CoursePlanPrincipalId"/> carries the plan's pre-created access principal:
+/// Identity assigns that principal at the course ARN for both windowed and unlimited plans.
 /// </summary>
 public record EnrollmentCreatedIntegrationEvent(
     Guid EnrollmentId,

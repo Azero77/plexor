@@ -245,7 +245,7 @@ public class CourseTests : BaseIntegrationTest
         var addPlanResp = await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest 
         { 
             Name = "Standard", 
-            PrincipalId = Guid.NewGuid() 
+            PrincipalId = await SeedActivePrincipalAsync() 
         });
         addPlanResp.StatusCode.Should().Be(HttpStatusCode.OK);
 

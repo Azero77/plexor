@@ -12,7 +12,10 @@ public class FailedProvisioningRecordConfiguration : IEntityTypeConfiguration<Fa
 
         builder.Property(e => e.Id)
             .ValueGeneratedNever();
-        builder.Property(e => e.AccessCodeId)
+        builder.Property(e => e.SourceType)
+            .HasMaxLength(32)
+            .IsRequired();
+        builder.Property(e => e.SourceId)
             .IsRequired();
         builder.Property(e => e.UserId)
             .IsRequired();
@@ -33,12 +36,10 @@ public class FailedProvisioningRecordConfiguration : IEntityTypeConfiguration<Fa
         builder.Property(e => e.LastAttemptedAt)
             .IsRequired();
 
-        // Unique per (tenant, code): provisioning state is a per-code fact (created once, then
-        // retried/marked). Unique guard makes the check-then-insert in the activation consumer
-        // race-free under at-least-once redelivery — a duplicate insert fails instead of
-        // creating shadow rows that would keep the code in the Library provisioning queue
-        // forever (see ParkFailedProvisioningAsync conflict handling).
-        builder.HasIndex(e => new { e.TenantId, e.AccessCodeId }).IsUnique();
+        // Provisioning state is per (tenant, source, source id): the same GUID from Library
+        // and Payments is a different fact. The unique guard makes at-least-once redelivery
+        // converge onto one row instead of shadow rows.
+        builder.HasIndex(e => new { e.TenantId, e.SourceType, e.SourceId }).IsUnique();
         builder.HasIndex(e => new { e.TenantId, e.Status });
     }
 }

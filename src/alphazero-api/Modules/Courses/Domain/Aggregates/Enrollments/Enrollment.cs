@@ -9,6 +9,7 @@ public class Enrollment : TenantOwnedAggregate
 {
     public Guid StudentId { get; private set; }
     public Guid CourseId { get; private set; }
+    public Guid? CoursePlanId { get; private set; }
     public EnrollmentStatus Status { get; private set; }
     public Progress Progress { get; private set; } = null!;
     public DateTime EnrolledOn { get; private set; }
@@ -33,10 +34,11 @@ public class Enrollment : TenantOwnedAggregate
         // EF
     }
 
-    private Enrollment(Guid id, Guid tenantId, Guid studentId, Guid courseId, DateTime? accessExpiresOn = null, Guid? coursePlanPrincipalId = null) : base(id, tenantId)
+    private Enrollment(Guid id, Guid tenantId, Guid studentId, Guid courseId, DateTime? accessExpiresOn = null, Guid? coursePlanId = null) : base(id, tenantId)
     {
         StudentId = studentId;
         CourseId = courseId;
+        CoursePlanId = coursePlanId;
         Status = EnrollmentStatus.Active;
 
         // Zero-length completion mask: new enrollments carry no persisted counts (ProgressCalculation
@@ -51,15 +53,15 @@ public class Enrollment : TenantOwnedAggregate
     /// Creates an Active enrollment. <paramref name="accessExpiresOn"/> is derived from the
     /// originating course plan's access window by the enrolling flow (issue #34); plain
     /// self-serve enrollment without a plan passes null (never expires).
-    /// <paramref name="coursePlanPrincipalId"/> rides the created event for the Identity grant
-    /// branch (§3.2.2): the per-(course, plan) principal when enrolling under a windowed plan.
+    /// <paramref name="coursePlanId"/> records which course plan provisioned this enrollment (ADR 0002).
+    /// <paramref name="coursePlanPrincipalId"/> rides the created event only (never persisted on Enrollment).
     /// </summary>
-    public static ErrorOr<Enrollment> Create(Guid id, Guid tenantId, Guid studentId, Guid courseId, DateTime? accessExpiresOn = null, Guid? coursePlanPrincipalId = null)
+    public static ErrorOr<Enrollment> Create(Guid id, Guid tenantId, Guid studentId, Guid courseId, DateTime? accessExpiresOn = null, Guid? coursePlanPrincipalId = null, Guid? coursePlanId = null)
     {
         if (studentId == Guid.Empty) return Error.Validation("Enrollment.StudentId", "StudentId is required.");
         if (courseId == Guid.Empty) return Error.Validation("Enrollment.CourseId", "CourseId is required.");
 
-        var result =  new Enrollment(id, tenantId, studentId, courseId, accessExpiresOn, coursePlanPrincipalId);
+        var result = new Enrollment(id, tenantId, studentId, courseId, accessExpiresOn, coursePlanId);
         result.AddDomainEvent(new EnrollmentCreatedDomainEvent(id, studentId, courseId, tenantId, coursePlanPrincipalId));
         return result;
     }

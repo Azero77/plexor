@@ -28,6 +28,7 @@ internal class PrincipalDataModelConfiguration : IEntityTypeConfiguration<Princi
         builder.Property(p => p.PrincipalType).HasConversion<string>();
         builder.Property(p => p.TenantId).IsRequired();
         builder.Property(p => p.PrincipalScopePattern);
+        builder.Property(p => p.IsDeleted).IsRequired().HasDefaultValue(false);
 
         // Many-to-Many for Managed Policies
         builder.HasMany(p => p.ManagedPolicies)

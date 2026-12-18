@@ -3,6 +3,7 @@ using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
 using FluentAssertions;
+using NSubstitute;
 
 namespace AlphaZero.Modules.Identity.UnitTests.Domain.Models;
 
@@ -52,5 +53,48 @@ public class PrincipalTests
         // Assert
         principal.Policies.Should().HaveCount(1);
         principal.Policies.Should().Contain(policy);
+    }
+
+    [Fact]
+    public void MarkDeleted_Should_SetIsDeletedTrue_Idempotently()
+    {
+        // Arrange
+        var principal = Principal.Create(Guid.NewGuid(), Username, PasswordHash, "Custom", PrincipalType.Role, null, TenantId).Value;
+        principal.IsDeleted.Should().BeFalse();
+
+        // Act
+        principal.MarkDeleted();
+        principal.MarkDeleted();
+
+        // Assert
+        principal.IsDeleted.Should().BeTrue();
+    }
+
+    [Fact]
+    public void PrincipalLoginService_Should_RejectSoftDeletedPrincipal()
+    {
+        var hasher = Substitute.For<IPasswordHasher>();
+        hasher.VerifyPassword("secret", PasswordHash).Returns(true);
+        var principal = Principal.Create(Guid.NewGuid(), Username, PasswordHash, "Custom", PrincipalType.User, "az:*:*:*", TenantId, isDeleted: true).Value;
+
+        var result = new PrincipalLoginService(hasher).Login(principal, "secret");
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Principal.Deleted");
+    }
+
+    [Fact]
+    public void PrincipalLoginService_Should_ReturnForbidden_ForManagedPrincipal()
+    {
+        var hasher = Substitute.For<IPasswordHasher>();
+        hasher.VerifyPassword("secret", PasswordHash).Returns(true);
+        var managedPrincipal = Principal.Create(
+            Guid.NewGuid(), Username, PasswordHash, "Managed", PrincipalType.User, principalScope: null, TenantId).Value;
+
+        var result = new PrincipalLoginService(hasher).Login(managedPrincipal, "secret");
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Auth.ManagedPrincipal");
+        result.FirstError.Type.Should().Be(ErrorOr.ErrorType.Forbidden);
     }
 }

@@ -19,6 +19,7 @@ public class Principal : AggregateRoot, IDomainTenantOwned
     public PrincipalType PrincipalType { get; private set; }
     public ResourcePattern? PrincipalScope { get; private set; }
     public Guid TenantId { get; private set; }
+    public bool IsDeleted { get; private set; }
 
     private readonly List<IPolicy> _policies = new();
     public IReadOnlyCollection<IPolicy> Policies => _policies.AsReadOnly();
@@ -26,7 +27,7 @@ public class Principal : AggregateRoot, IDomainTenantOwned
     public bool IsGlobal => TenantId == Guid.Empty;
     private Principal() { } 
 
-    private Principal(Guid id, string username, string passwordHash, string name, PrincipalType type, ResourcePattern? principalScope, Guid tenantId) : base(id)
+    private Principal(Guid id, string username, string passwordHash, string name, PrincipalType type, ResourcePattern? principalScope, Guid tenantId, bool isDeleted) : base(id)
     {
         Username = username;
         PasswordHash = passwordHash;
@@ -34,9 +35,10 @@ public class Principal : AggregateRoot, IDomainTenantOwned
         PrincipalType = type;
         PrincipalScope = principalScope;
         TenantId = tenantId;
+        IsDeleted = isDeleted;
     }
 
-    public static ErrorOr<Principal> Create(Guid id, string username, string passwordHash, string name, PrincipalType type, string? principalScope, Guid tenantId)
+    public static ErrorOr<Principal> Create(Guid id, string username, string passwordHash, string name, PrincipalType type, string? principalScope, Guid tenantId, bool isDeleted = false)
     {
         ResourcePattern? pattern = null;
         if (principalScope is not null)
@@ -48,8 +50,10 @@ public class Principal : AggregateRoot, IDomainTenantOwned
             pattern = patternResult.Value;
         }
 
-        return new Principal(id, username, passwordHash, name, type, pattern, tenantId);
+        return new Principal(id, username, passwordHash, name, type, pattern, tenantId, isDeleted);
     }
+
+    public void MarkDeleted() => IsDeleted = true;
 
     public void AddPolicy(IPolicy policy)
     {
@@ -86,7 +90,11 @@ public class PrincipalLoginService(IPasswordHasher passwordHasher)
     {
         if (principal.IsManaged)
         {
-            return Error.Unexpected("Auth.ManagedPrincipal", "Managed principals cannot be logged in with.");
+            return Error.Forbidden("Auth.ManagedPrincipal", "Managed principals cannot be logged in with.");
+        }
+        if (principal.IsDeleted)
+        {
+            return Error.Unauthorized("Principal.Deleted", "This principal has been deleted.");
         }
         if(!passwordHasher.VerifyPassword(password, principal.PasswordHash))
         {

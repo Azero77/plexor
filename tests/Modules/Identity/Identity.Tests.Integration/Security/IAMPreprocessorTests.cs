@@ -24,6 +24,12 @@ public class SecurityApiFactory : ApiFactory
 {
     public FakePolicyEvaluatorService Evaluator { get; } = new();
 
+    public override async Task InitializeAsync()
+    {
+        await base.InitializeAsync();
+        await AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations.PaymentsSqlMigrationRunner.ApplyAsync(DbConnectionString);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);

@@ -13,7 +13,6 @@ public interface IPriceRepository
     Task<bool> ProductExistsAsync(Guid tenantId, Guid productId, CancellationToken cancellationToken);
     Task<bool> HasActivePriceAsync(Guid productId, string currency, CancellationToken cancellationToken);
     Task<bool> HasActiveCheckoutAsync(Guid priceId, CancellationToken cancellationToken);
-    Task<bool> HasPaidPurchaseAsync(Guid priceId, CancellationToken cancellationToken);
     Task AddAsync(Price price, CancellationToken cancellationToken);
     Task UpdateAsync(Price price, CancellationToken cancellationToken);
 }
@@ -61,8 +60,7 @@ public sealed class ArchivePriceHandler(IPriceRepository prices, IClock clock)
         if (price is null || price.TenantId != request.TenantId)
             return Error.NotFound("Price.NotFound", "Price was not found.");
         var result = price.Archive(clock.Now,
-            await prices.HasActiveCheckoutAsync(price.Id, cancellationToken),
-            await prices.HasPaidPurchaseAsync(price.Id, cancellationToken));
+            await prices.HasActiveCheckoutAsync(price.Id, cancellationToken));
         if (result.IsError) return result.Errors;
         await prices.UpdateAsync(price, cancellationToken);
         return result;

@@ -45,10 +45,10 @@ public sealed class Price : AggregateRoot
         Guid createdByUserId, bool isActive, DateTime createdAt, DateTime? archivedAt) =>
         new(id, tenantId, productId, amount, createdByUserId, isActive, createdAt, archivedAt);
 
-    public ErrorOr<Success> Archive(DateTime archivedAt, bool hasActiveCheckout = false, bool hasPaidPurchase = false)
+    public ErrorOr<Success> Archive(DateTime archivedAt, bool hasActiveCheckout = false)
     {
-        if (hasActiveCheckout || hasPaidPurchase)
-            return Error.Conflict("Price.InUse", "A Price locked by a Pending Checkout Session or Paid Purchase cannot be archived.");
+        if (hasActiveCheckout)
+            return Error.Conflict("Price.InUse", "A Price locked by a Pending Checkout Session cannot be archived.");
         if (!IsActive)
             return Error.Conflict("Price.AlreadyArchived", "An archived Price cannot be archived again.");
         ExpectedPreviousStatus = PriceStatus.Active;

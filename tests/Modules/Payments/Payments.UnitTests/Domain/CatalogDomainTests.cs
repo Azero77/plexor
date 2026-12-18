@@ -65,6 +65,11 @@ public sealed class CatalogDomainTests
         var price = Price.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Money.Create(19.99m, "USD").Value,
             Guid.NewGuid(), DateTime.UtcNow).Value;
 
+        var activeCheckoutArchive = price.Archive(DateTime.UtcNow.AddMinutes(1), hasActiveCheckout: true);
+        activeCheckoutArchive.IsError.Should().BeTrue();
+        activeCheckoutArchive.FirstError.Code.Should().Be("Price.InUse");
+        price.IsActive.Should().BeTrue();
+
         price.Archive(DateTime.UtcNow.AddMinutes(1)).IsError.Should().BeFalse();
         price.IsActive.Should().BeFalse();
         price.ArchivedAt.Should().NotBeNull();

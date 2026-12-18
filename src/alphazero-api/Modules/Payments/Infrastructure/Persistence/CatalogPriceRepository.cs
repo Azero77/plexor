@@ -23,9 +23,6 @@ public sealed class CatalogPriceRepository(AppDbContext context) : IPriceReposit
     public Task<bool> HasActiveCheckoutAsync(Guid priceId, CancellationToken cancellationToken) =>
         context.CheckoutSessions.AnyAsync(session => session.PriceId == priceId && session.Status == "Pending", cancellationToken);
 
-    public Task<bool> HasPaidPurchaseAsync(Guid priceId, CancellationToken cancellationToken) =>
-        context.Purchases.AnyAsync(purchase => purchase.PriceId == priceId, cancellationToken);
-
     public async Task AddAsync(Price price, CancellationToken cancellationToken)
     {
         await context.Prices.AddAsync(new PriceDataModel

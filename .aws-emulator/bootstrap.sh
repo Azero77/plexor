@@ -77,28 +77,6 @@ EOF
     exit 1
   fi
 
-  for bucket in \
-    alphazero-raw-uploads-dev \
-    alphazero-docs-in-private-dev \
-    alphazero-docs-in-public-dev \
-    alphazero-transient-processing-dev; do
-    if ! aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
-      aws s3api create-bucket --bucket "$bucket" >/dev/null
-      echo "Created S3 bucket: $bucket"
-    fi
-  done
-
-  for queue in \
-    VideoPublishedQueue-dev \
-    VideoProcessingFailedQueue-dev \
-    VideoProcessingProgressQueue-dev \
-    DocumentUploadedQueue-dev \
-    DocumentProcessingCompletedQueue-dev \
-    DocumentProcessingFaultedQueue-dev; do
-    aws sqs create-queue --queue-name "$queue" >/dev/null
-    echo "Ensured SQS queue: $queue"
-  done
-
   aws ssm put-parameter \
     --name "/AlphaZero/VideoPipeline/MasterClearKey" \
     --value "dev-local-master-clear-key-0123456789abcdef" \

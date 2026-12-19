@@ -155,6 +155,7 @@ public sealed class RunProviderReconciliationHandler(
                     cancellationToken);
                 findings.AddRange(ReconciliationBalanceDriftHelper.Evaluate(
                     target.ProviderAccountId,
+                    target.ProviderName,
                     ledgerBalances,
                     observedBalances));
             }
@@ -537,6 +538,7 @@ public sealed class ExecuteShamCashSyncTickHandler(
                 cancellationToken);
             findings.AddRange(ReconciliationBalanceDriftHelper.Evaluate(
                 request.ProviderAccountId,
+                "sham-cash",
                 ledgerBalances,
                 observedBalances));
         }
@@ -567,10 +569,11 @@ public sealed class ExecuteShamCashSyncTickHandler(
     }
 }
 
-internal static class ReconciliationBalanceDriftHelper
+public static class ReconciliationBalanceDriftHelper
 {
     public static IReadOnlyList<NewReconciliationFinding> Evaluate(
         Guid providerAccountId,
+        string providerName,
         IReadOnlyDictionary<string, decimal> ledgerBalances,
         IReadOnlyList<ObservedProviderBalance> observedBalances)
     {
@@ -586,25 +589,44 @@ internal static class ReconciliationBalanceDriftHelper
             currencies.Add(c.ToUpperInvariant());
 
         var findings = new List<NewReconciliationFinding>();
+        var isShamCash = string.Equals(providerName, "sham-cash", StringComparison.OrdinalIgnoreCase);
         foreach (var currency in currencies)
         {
             var ledgerBalance = ledgerBalances.TryGetValue(currency, out var lb) ? lb : 0m;
             var hasProviderItem = providerItems.TryGetValue(currency, out var item);
             var available = hasProviderItem ? item!.Available : 0m;
             var blocked = hasProviderItem ? item!.Blocked : 0m;
+            var inTransitOutbound = hasProviderItem ? item!.InTransitOutbound : 0m;
 
-            var drift = ShamCashHealthEvaluator.EvaluateBalanceDrift(
-                currency,
-                ledgerBalance,
-                available,
-                blocked);
-            if (drift is not null)
+            if (isShamCash)
             {
-                findings.Add(new NewReconciliationFinding(
-                    drift.Severity,
-                    drift.Kind,
-                    providerAccountId,
-                    drift.Detail));
+                var drift = ShamCashHealthEvaluator.EvaluateBalanceDrift(
+                    currency,
+                    ledgerBalance,
+                    available,
+                    blocked);
+                if (drift is not null)
+                {
+                    findings.Add(new NewReconciliationFinding(
+                        drift.Severity,
+                        drift.Kind,
+                        providerAccountId,
+                        drift.Detail));
+                }
+            }
+            else
+            {
+                var expectedProviderBalance = ledgerBalance - inTransitOutbound;
+                var providerTotal = available + blocked;
+                if (expectedProviderBalance != providerTotal)
+                {
+                    var delta = providerTotal - expectedProviderBalance;
+                    findings.Add(new NewReconciliationFinding(
+                        ReconciliationFindingSeverity.Critical,
+                        "BalanceDrift",
+                        providerAccountId,
+                        $"Provider balance drift for {currency}: expected ProviderAsset({ledgerBalance}) - in_transit_payouts({inTransitOutbound}) = {expectedProviderBalance}, observed Provider(available={available}, pending={blocked}, total={providerTotal}, delta={delta})."));
+                }
             }
         }
 

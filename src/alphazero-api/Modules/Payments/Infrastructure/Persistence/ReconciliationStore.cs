@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Domain;
+using AlphaZero.Modules.Payments.Domain.Finance;
 using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Domain.Reconciliation;
 using AlphaZero.Modules.Payments.Infrastructure.Persistence.Generated.Entities;
@@ -347,6 +348,83 @@ public sealed class ReconciliationStore(AppDbContext context) : IReconciliationS
                 f.ResolvedByUserId))
             .SingleOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyDictionary<string, StoredMovementSnapshot>> FindMovementsByExternalIdsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<string> externalTransactionIds,
+        CancellationToken cancellationToken)
+    {
+        if (externalTransactionIds.Count == 0)
+            return new Dictionary<string, StoredMovementSnapshot>(StringComparer.Ordinal);
+
+        var distinctIds = externalTransactionIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        if (distinctIds.Length == 0)
+            return new Dictionary<string, StoredMovementSnapshot>(StringComparer.Ordinal);
+
+        var rows = await context.ProviderTransactions.AsNoTracking()
+            .Where(tx => tx.ProviderAccountId == providerAccountId && distinctIds.Contains(tx.ExternalTransactionId))
+            .Select(tx => new
+            {
+                tx.Id,
+                tx.ExternalTransactionId,
+                tx.Type,
+                tx.Direction,
+                tx.Amount,
+                tx.Currency,
+                tx.FeeAmount,
+                tx.ExternalObjectId,
+                tx.ExternalPaymentId
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows.ToDictionary(
+            r => r.ExternalTransactionId,
+            r => new StoredMovementSnapshot(
+                r.Id,
+                r.ExternalTransactionId,
+                Enum.Parse<ProviderTransactionType>(r.Type),
+                Enum.Parse<ProviderTransactionDirection>(r.Direction),
+                r.Amount,
+                r.Currency,
+                r.FeeAmount,
+                r.ExternalObjectId,
+                r.ExternalPaymentId),
+            StringComparer.Ordinal);
+    }
+
+    public async Task<IReadOnlyList<StalePendingCheckoutSnapshot>> ListPendingCheckoutSessionsForProviderAsync(
+        Guid providerAccountId,
+        DateTime createdBeforeUtc,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var cutoff = PaymentTimestamps.NormalizeUtc(createdBeforeUtc);
+        var cappedLimit = Math.Clamp(limit, 1, 200);
+
+        return await (
+            from s in context.CheckoutSessions.AsNoTracking()
+            join r in context.ProviderCurrencyRoutes.AsNoTracking() on s.ProviderCurrencyRouteId equals r.Id
+            where r.ProviderAccountId == providerAccountId
+                  && s.Status == "Pending"
+                  && s.CreatedAt <= cutoff
+            orderby s.CreatedAt
+            select new StalePendingCheckoutSnapshot(s.Id, s.ExternalCheckoutId, s.CreatedAt))
+            .Take(cappedLimit)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(
+        Guid providerAccountId,
+        CancellationToken cancellationToken) =>
+        await context.ProviderCurrencyRoutes.AsNoTracking()
+            .Where(r => r.ProviderAccountId == providerAccountId && r.IsEnabled)
+            .Select(r => r.SettlementCurrency)
+            .Distinct()
+            .ToListAsync(cancellationToken);
 
     private static bool TryExtractSyncedUntil(string? countsJson, out DateTime syncedUntil)
     {

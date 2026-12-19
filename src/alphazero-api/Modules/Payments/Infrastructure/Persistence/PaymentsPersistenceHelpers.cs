@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlphaZero.Modules.Payments.Domain;
 using AlphaZero.Modules.Payments.Domain.Checkout;
 using AlphaZero.Modules.Payments.Domain.Finance;
@@ -46,6 +47,24 @@ internal static class PaymentsPersistenceHelpers
             DO NOTHING;
             """, cancellationToken);
 
+    public static Task EnsureBankLedgerAccountAsync(
+        AppDbContext context,
+        string currency,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var normalizedCurrency = currency.Trim().ToUpperInvariant();
+        return context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "Payments"."LedgerAccounts"
+                ("Id", "Name", "Role", "Type", "Currency", "TenantId", "ProviderAccountId", "IsActive", "CreatedAt")
+            VALUES
+                ({Guid.CreateVersion7()}, {$"Bank Account ({normalizedCurrency})"}, 'Bank', 'Asset', {normalizedCurrency}, NULL, NULL, true, {PaymentTimestamps.NormalizeUtc(now)})
+            ON CONFLICT ("Role", "Currency")
+                WHERE "ProviderAccountId" IS NULL AND "TenantId" IS NULL
+            DO NOTHING;
+            """, cancellationToken);
+    }
+
     public static async Task<Guid> AddAuditAsync(
         AppDbContext context,
         Guid? tenantId,
@@ -67,6 +86,43 @@ internal static class PaymentsPersistenceHelpers
             OccurredAt = PaymentTimestamps.NormalizeUtc(occurredAt)
         }, cancellationToken);
         return auditId;
+    }
+
+    public static async Task AddReconciliationFindingAsync(
+        AppDbContext context,
+        Guid? providerAccountId,
+        string runKind,
+        string severity,
+        string findingKind,
+        Guid? aggregateId,
+        string detail,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var normalizedNow = PaymentTimestamps.NormalizeUtc(now);
+        var runId = Guid.CreateVersion7();
+        await context.ReconciliationRuns.AddAsync(new ReconciliationRunDataModel
+        {
+            Id = runId,
+            ProviderAccountId = providerAccountId,
+            Kind = runKind,
+            StartedAt = normalizedNow,
+            FinishedAt = normalizedNow,
+            Status = "Completed",
+            Counts = JsonSerializer.Serialize(new { findings = 1 }),
+            TriggeredBy = "webhook"
+        }, cancellationToken);
+
+        var trimmedDetail = detail.Length > 1024 ? detail[..1024] : detail;
+        await context.ReconciliationFindings.AddAsync(new ReconciliationFindingDataModel
+        {
+            Id = Guid.CreateVersion7(),
+            RunId = runId,
+            Severity = severity,
+            Kind = findingKind,
+            AggregateId = aggregateId,
+            Detail = trimmedDetail
+        }, cancellationToken);
     }
 
     public static async Task UpdateCheckoutSessionTripwiredAsync(

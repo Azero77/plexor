@@ -29,10 +29,15 @@ public interface IPurchaseCaptureRepository
     Task FlushPendingRowsAsync(CancellationToken cancellationToken);
     Task EnsureAcademyPayableAccountAsync(Guid tenantId, Guid providerAccountId, string currency, DateTime now,
         CancellationToken cancellationToken);
+    Task EnsureBankLedgerAccountAsync(string currency, DateTime now, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetCaptureAccountsAsync(Guid tenantId, Guid providerAccountId,
         string currency, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetUnappliedAccountsAsync(Guid providerAccountId,
         string currency, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetPayoutAccountsAsync(Guid providerAccountId,
+        string currency, CancellationToken cancellationToken);
+    Task<Guid?> FindLedgerEntryIdByTransactionAndTypeAsync(Guid providerTransactionId, LedgerEntryType type,
+        CancellationToken cancellationToken);
     Task<Guid> AddAuditAsync(Guid tenantId, Guid purchaseId, Guid ledgerEntryId, string action, DateTime occurredAt,
         CancellationToken cancellationToken);
     Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt,

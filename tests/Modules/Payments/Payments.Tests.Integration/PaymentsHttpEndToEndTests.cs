@@ -124,7 +124,7 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
         providersBody.Should().NotContain(PaymentsApiFactory.ConfiguredShamCashSecretValue);
         var catalog = await providersRes.Content.ReadFromJsonAsync<PaymentProvidersCatalog>();
         catalog!.Providers.Should().ContainSingle(p => p.Name == "sham-cash" && p.AdapterRegistered);
-        catalog.Providers.Should().ContainSingle(p => p.Name == "stripe" && !p.AdapterRegistered);
+        catalog.Providers.Should().ContainSingle(p => p.Name == "stripe" && p.AdapterRegistered);
 
         // 3. Status patch round-trip (Degraded -> Active)
         (await adminClient.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}/status", new { status = "Degraded" }))
@@ -296,7 +296,9 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
         var stripeRouteId = Guid.NewGuid();
         var now = TruncateToMicroseconds(DateTime.UtcNow);
 
-        await SeedProductAsync(productId, tenantId, Guid.NewGuid(), Guid.NewGuid(), "Stripe Plan", now);
+        await SeedProductAsync(productId, tenantId, Guid.NewGuid(), Guid.NewGuid(), "Unadapted Plan", now);
+        var prevConn1 = Environment.GetEnvironmentVariable("ConnectionStrings__alphazerodb");
+        var prevConn2 = Environment.GetEnvironmentVariable("DatabaseSettings__ConnectionString");
         try
         {
             await ExecuteSqlAsync("""
@@ -308,14 +310,22 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
                 INSERT INTO "Payments"."ProviderAccounts" ("Id","ProviderName","Environment","ExternalAccountId","Status","CredentialSecretName","WebhookSecretName","CreatedAt")
                 VALUES (@account,'stripe','Test',@extAcct,'Active','stripe/test/key','stripe/test/hook',@now);
                 INSERT INTO "Payments"."ProviderCurrencyRoutes" ("Id","ProviderAccountId","IntegrationCurrency","SettlementCurrency","PresentmentMode","IsEnabled","ShortHoldDays","ReserveRate","DisputeHoldDays","RequiresDailyReconciliation")
-                VALUES (@route,@account,'USD','USD','Exact',true,0,0,0,false);
+                VALUES (@route,@account,'USD','USD','Exact',true,14,0.10,120,false);
                 """,
                 ("settings", Guid.NewGuid()), ("tenant", tenantId), ("now", now),
                 ("price", priceId), ("product", productId), ("actor", Guid.NewGuid()),
-                ("account", stripeAccountId), ("extAcct", $"acct_no_adapter_{stripeAccountId:N}"),
+                ("account", stripeAccountId), ("extAcct", $"acct_no_checkout_{stripeAccountId:N}"),
                 ("route", stripeRouteId));
 
-            using var studentClient = CreateClient(Guid.NewGuid(), tenantId);
+            Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", factory.DbConnectionString);
+            Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", factory.DbConnectionString);
+
+            using var noCheckoutFactory = new MissingCheckoutCapabilityFactory();
+            using var studentClient = noCheckoutFactory.CreateClient();
+            studentClient.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
+            studentClient.DefaultRequestHeaders.Add("X-TenantId", tenantId.ToString());
+            studentClient.DefaultRequestHeaders.Add("X-Test-Auth-Method", "TenantUser");
+
             var response = await studentClient.PostAsJsonAsync("/payments/checkout/sessions", new
             {
                 productId,
@@ -330,6 +340,8 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
         }
         finally
         {
+            Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", prevConn1);
+            Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", prevConn2);
             await ExecuteSqlAsync("UPDATE \"Payments\".\"PaymentProviders\" SET \"IsEnabled\" = false WHERE \"Name\" = 'stripe';");
         }
     }
@@ -417,7 +429,7 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
         {
             await conn.OpenAsync();
             await using var cmd = new NpgsqlCommand(
-                "UPDATE \"Payments\".\"PaymentProviders\" SET \"IsEnabled\" = true WHERE \"Name\" = 'stripe';", conn);
+                "INSERT INTO \"Payments\".\"PaymentProviders\" (\"Name\",\"DisplayName\",\"IsEnabled\",\"CreatedAt\") VALUES ('synthetic-unadapted','Synthetic Unadapted',true,now());", conn);
             await cmd.ExecuteNonQueryAsync();
         }
 
@@ -431,7 +443,7 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
             using var unadaptedFactory = new UnadaptedStartupFactory();
             var act = () => unadaptedFactory.CreateClient();
             act.Should().Throw<InvalidOperationException>()
-                .WithMessage("*stripe*");
+                .WithMessage("*synthetic-unadapted*");
         }
         finally
         {
@@ -444,6 +456,24 @@ public sealed class PaymentsHttpEndToEndTests(PaymentsApiFactory factory) : IAsy
     {
         protected override bool OwnsDatabase => false;
         protected override bool RegisterFakeShamCashCheckout => false;
+    }
+
+    private sealed class MissingCheckoutCapabilityFactory : PaymentsApiFactory
+    {
+        protected override bool OwnsDatabase => false;
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureServices(services =>
+            {
+                var checkoutDescriptors = services
+                    .Where(d => d.ServiceType == typeof(ICheckoutProvider))
+                    .ToArray();
+                foreach (var d in checkoutDescriptors)
+                    services.Remove(d);
+            });
+        }
     }
 
     private sealed class DisallowTestProvidersFactory : PaymentsApiFactory

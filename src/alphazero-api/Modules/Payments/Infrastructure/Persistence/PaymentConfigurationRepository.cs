@@ -92,6 +92,8 @@ public sealed class PaymentConfigurationRepository(AppDbContext context) : IPaym
                 WHERE "TenantId" IS NULL AND "ProviderAccountId" IS NOT NULL
             DO NOTHING;
             """, cancellationToken);
+
+        await PaymentsPersistenceHelpers.EnsureBankLedgerAccountAsync(context, currency, now, cancellationToken);
     }
 
     public async Task<ProviderConfiguration?> GetProviderConfigurationAsync(Guid providerAccountId, CancellationToken cancellationToken)
@@ -101,10 +103,10 @@ public sealed class PaymentConfigurationRepository(AppDbContext context) : IPaym
             .SingleOrDefaultAsync(account => account.Id == providerAccountId, cancellationToken);
         if (row is null) return null;
         var provider = ProviderName.Create(row.ProviderName).Value;
-        var routes = row.ProviderCurrencyRoutes.Select(route => ProviderCurrencyRoute.Create(route.Id, route.ProviderAccountId,
+        var routes = row.ProviderCurrencyRoutes.Select(route => ProviderCurrencyRoute.Reconstitute(route.Id, route.ProviderAccountId,
             route.IntegrationCurrency, route.SettlementCurrency, Enum.Parse<PresentmentMode>(route.PresentmentMode),
             route.IsEnabled, route.ShortHoldDays, route.ReserveRate, route.DisputeHoldDays,
-            route.RequiresDailyReconciliation, adapterSupportsRoute: true, provider).Value);
+            route.RequiresDailyReconciliation));
         return ProviderConfiguration.Reconstitute(row.Id, provider, Enum.Parse<ProviderEnvironment>(row.Environment),
             row.ExternalAccountId, Enum.Parse<ProviderAccountStatus>(row.Status), row.CredentialSecretName,
             row.WebhookSecretName, routes, row.CreatedAt, row.UpdatedAt);

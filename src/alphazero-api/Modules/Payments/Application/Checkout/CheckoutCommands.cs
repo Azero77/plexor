@@ -47,7 +47,11 @@ public sealed record HostedCheckoutRequest(
     string SettlementCurrency,
     PresentmentMode PresentmentMode,
     string ProductTitle,
-    string? ExistingExternalCheckoutId = null);
+    string? ExistingExternalCheckoutId = null,
+    Guid? TenantId = null,
+    Guid? UserId = null,
+    Guid? ProductId = null,
+    Guid? PriceId = null);
 
 public sealed record ProviderCheckoutMetadata(
     string? PaymentNote = null,
@@ -202,7 +206,12 @@ public sealed class CreateCheckoutSessionHandler(ISender sender, IProviderCapabi
 
             var refreshedExternal = await checkoutProvider.Value.CreateHostedCheckoutAsync(
                 ToHostedRequest(refreshedIntent.Value), cancellationToken);
-            if (refreshedExternal.IsError) return refreshedExternal.Errors;
+            if (refreshedExternal.IsError)
+            {
+                if (refreshedIntent.Value.Session.ExternalCheckoutId is null && IsDefinitiveContractRejection(refreshedExternal.Errors))
+                    await sender.Send(new ExpireCheckoutSession(refreshedIntent.Value.Session.Id), cancellationToken);
+                return refreshedExternal.Errors;
+            }
             if (refreshedExternal.Value.IsExpiredAtProvider)
                 return Error.Conflict("Checkout.ProviderSessionExpired",
                     "Fresh provider checkout session was reported expired.");
@@ -248,7 +257,11 @@ public sealed class CreateCheckoutSessionHandler(ISender sender, IProviderCapabi
         intent.SettlementCurrency,
         intent.PresentmentMode,
         intent.ProductTitle,
-        intent.Session.ExternalCheckoutId);
+        intent.Session.ExternalCheckoutId,
+        intent.Session.TenantId,
+        intent.Session.UserId,
+        intent.Session.ProductId,
+        intent.Session.PriceId);
 }
 
 public sealed record CheckoutIntent(

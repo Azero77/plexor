@@ -133,11 +133,22 @@ public sealed record ProviderCurrencyRoute(Guid Id, Guid ProviderAccountId, stri
             && (shortHoldDays != 0 || reserveRate != 0m || disputeHoldDays != 0))
             return Error.Validation("ProviderCurrencyRoute.ShamCashRisk",
                 "ShamCash routes must enforce ShortHoldDays = 0, ReserveRate = 0, and DisputeHoldDays = 0.");
+        if (string.Equals(provider?.Value, "stripe", StringComparison.Ordinal)
+            && (shortHoldDays < 14 || reserveRate < 0.10m || disputeHoldDays < 120))
+            return Error.Validation("ProviderCurrencyRoute.StripeRisk",
+                "Stripe routes must enforce ShortHoldDays >= 14, ReserveRate >= 0.10, and DisputeHoldDays >= 120.");
         if (isEnabled && !adapterSupportsRoute)
             return Error.Conflict("ProviderCurrencyRoute.Capability", "An enabled route must be supported by a registered adapter capability.");
         return new ProviderCurrencyRoute(id, providerAccountId, integrationCurrency, settlementCurrency,
             presentmentMode, isEnabled, shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation);
     }
+
+    /// <summary>Hydrates persisted routes without re-running creation-time risk-floor exceptions.</summary>
+    public static ProviderCurrencyRoute Reconstitute(Guid id, Guid providerAccountId, string integrationCurrency,
+        string settlementCurrency, PresentmentMode presentmentMode, bool isEnabled, short shortHoldDays,
+        decimal reserveRate, short disputeHoldDays, bool requiresDailyReconciliation) =>
+        new(id, providerAccountId, integrationCurrency, settlementCurrency, presentmentMode, isEnabled,
+            shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation);
 }
 
 public sealed record ProviderAccountConfiguredDomainEvent(Guid ProviderAccountId, string ProviderName,

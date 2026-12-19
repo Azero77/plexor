@@ -1,0 +1,13 @@
+# 04: Stripe Provider Payouts, Reconciliation, Live Test-Mode Smoke & Slice 4 Gate
+
+**What to build:** Implement `LedgerPostingFactory.ProviderPayout` (`Dr Bank / Cr ProviderAsset`) with idempotent same-currency `Bank` `LedgerAccount` provisioning, `payout.paid` / `payout.failed` / `payout.canceled` webhook handling, `StripeReconciler` (`IProviderReconciler` for `LedgerVsProvider` and `ProviderHealth` with in-transit payout awareness), the secret-gated `[StripeTestFact]` `StripeTestSmokeTests` loading `AlphaZero.API` `UserSecretsId`, and execute the full Slice 4 verification gate.
+
+**Blocked by:** 01: Stripe SDK, Adaptive Pricing Checkout & Signed Webhook Capture; 02: Stripe Refund Requests, Platform Issuance & Provider-Originated Refunds; 03: Stripe Disputes Lifecycle, Fee Accounting & Conditional Revocation.
+
+**Status:** ready-for-agent
+
+- [ ] `LedgerPostingFactory.ProviderPayout` builds balanced `Dr Bank / Cr ProviderAsset` entries; `PaymentConfigurationRepository.EnsureStructuralLedgerAccountsAsync` and `ProviderPayout` execution idempotently ensure the provider-neutral same-currency `Bank` `LedgerAccount` (`UQ_LedgerAccounts_BankCash`).
+- [ ] `payout.paid` records `ProviderTransaction(Payout)` and posts `ProviderPayout` (handling non-zero payout fees if any); `payout.created` / `payout.updated` are ignored as in-transit; `payout.failed` / `payout.canceled` emits a reconciliation finding with zero `Bank` Ledger write.
+- [ ] `StripeReconciler` fetches overlapping windows of Stripe `BalanceTransactions`, `CheckoutSessions`, `Refunds`, `Disputes`, `Payouts`, and `Balance` outside DB transactions, feeds missed events through `ApplyNormalizedProviderActions`, flags immutable field disagreements on existing `ProviderTransactions` as `Critical`, reconciles `ProviderAsset` vs Stripe balance while subtracting `in_transit` outbound payouts (decoupled from `ShamCashHealthEvaluator`'s zero-tolerance rule), and auto-degrades/recovers the account on credential or `livemode` failures.
+- [ ] `StripeTestSmokeTests` uses `[StripeTestFact]` loading `AlphaZero.API` user-secrets (`AddUserSecrets<Program>()`) + env var fallback at discovery time (reporting `BLOCKED` via xUnit Skip if absent), and verifies live Stripe Test Mode: Checkout Session create/retrieve, idempotency, signature verification, `BalanceTransaction` capture normalization, Refund create + idempotency, event normalization, and reconciliation.
+- [ ] Full Slice 4 Gate passes: all `Payments.UnitTests`, `PaymentsArchitectureTests`, deterministic Stripe fixture matrix, PostgreSQL Testcontainers integration/concurrency/outbox tests, Cross-Module Courses parity tests, and `StripeTestSmokeTests` against live Stripe Test Mode.

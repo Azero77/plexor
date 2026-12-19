@@ -15,6 +15,7 @@ using AlphaZero.Modules.Payments.Infrastructure.Ledger;
 using AlphaZero.Modules.Payments.Infrastructure.Persistence;
 using AlphaZero.Modules.Payments.Infrastructure.Providers;
 using AlphaZero.Modules.Payments.Infrastructure.Providers.ShamCash;
+using AlphaZero.Modules.Payments.Infrastructure.Providers.Stripe;
 using AlphaZero.Modules.Payments.Infrastructure.Webhooks;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
@@ -74,6 +75,20 @@ public static class DependencyInjection
         services.TryAddScoped<ShamCashReconciler>();
         services.AddScoped<IProviderReconciler>(sp => sp.GetRequiredService<ShamCashReconciler>());
         services.AddScoped<IProviderSyncRunner>(sp => sp.GetRequiredService<ShamCashReconciler>());
+
+        var stripeOptions = new StripeOptions();
+        configuration.GetSection(StripeOptions.SectionName).Bind(stripeOptions);
+        services.TryAddSingleton(stripeOptions);
+        services.AddHttpClient(StripeClientFactory.HttpClientName);
+        services.TryAddSingleton<IStripeClientFactory, StripeClientFactory>();
+        services.TryAddScoped<IStripeWebhookLookup, StripeWebhookLookup>();
+        services.AddSingleton<IProviderStartupValidator, StripeStartupValidator>();
+        services.AddScoped<ICheckoutProvider, StripeCheckoutProvider>();
+        services.AddScoped<IRefundProvider, StripeRefundProvider>();
+        services.TryAddScoped<StripeEventNormalizer>();
+        services.AddScoped<IProviderEventNormalizer>(sp => sp.GetRequiredService<StripeEventNormalizer>());
+        services.TryAddScoped<StripeReconciler>();
+        services.AddScoped<IProviderReconciler>(sp => sp.GetRequiredService<StripeReconciler>());
 
         return services;
     }

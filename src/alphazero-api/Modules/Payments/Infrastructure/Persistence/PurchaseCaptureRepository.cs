@@ -77,6 +77,9 @@ public sealed class PurchaseCaptureRepository(AppDbContext context) : IPurchaseC
         CancellationToken cancellationToken) =>
         PaymentsPersistenceHelpers.EnsureAcademyPayableAccountAsync(context, tenantId, providerAccountId, currency, now, cancellationToken);
 
+    public Task EnsureBankLedgerAccountAsync(string currency, DateTime now, CancellationToken cancellationToken) =>
+        PaymentsPersistenceHelpers.EnsureBankLedgerAccountAsync(context, currency, now, cancellationToken);
+
     public async Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetCaptureAccountsAsync(Guid tenantId,
         Guid providerAccountId, string currency, CancellationToken cancellationToken)
     {
@@ -115,6 +118,41 @@ public sealed class PurchaseCaptureRepository(AppDbContext context) : IPurchaseC
         return result;
     }
 
+    public async Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetPayoutAccountsAsync(
+        Guid providerAccountId,
+        string currency,
+        CancellationToken cancellationToken)
+    {
+        var rows = await context.LedgerAccounts.AsNoTracking()
+            .Where(account => account.Currency == currency
+                && account.IsActive
+                && account.TenantId == null
+                && ((account.Role == "Bank" && account.ProviderAccountId == null)
+                    || (account.ProviderAccountId == providerAccountId
+                        && (account.Role == "ProviderAsset" || account.Role == "ProviderFees"))))
+            .ToListAsync(cancellationToken);
+
+        var result = new Dictionary<LedgerAccountRole, Guid>();
+        foreach (var row in rows)
+        {
+            if (Enum.TryParse<LedgerAccountRole>(row.Role, out var role))
+                result[role] = row.Id;
+        }
+        return result;
+    }
+
+    public Task<Guid?> FindLedgerEntryIdByTransactionAndTypeAsync(
+        Guid providerTransactionId,
+        LedgerEntryType type,
+        CancellationToken cancellationToken)
+    {
+        var typeName = type.ToString();
+        return context.LedgerEntries.AsNoTracking()
+            .Where(e => e.ProviderTransactionId == providerTransactionId && e.Type == typeName)
+            .Select(e => (Guid?)e.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public Task<Guid> AddAuditAsync(Guid tenantId, Guid purchaseId, Guid ledgerEntryId, string action,
         DateTime occurredAt, CancellationToken cancellationToken) =>
         AddAuditAsync(tenantId, purchaseId, action, JsonSerializer.Serialize(new { ledgerEntryId }), occurredAt,
@@ -124,33 +162,10 @@ public sealed class PurchaseCaptureRepository(AppDbContext context) : IPurchaseC
         DateTime occurredAt, CancellationToken cancellationToken) =>
         PaymentsPersistenceHelpers.AddAuditAsync(context, tenantId, aggregateId, action, payloadJson, occurredAt, cancellationToken);
 
-    public async Task AddReconciliationFindingAsync(Guid? providerAccountId, string runKind, string severity,
-        string findingKind, Guid? aggregateId, string detail, DateTime now, CancellationToken cancellationToken)
-    {
-        var runId = Guid.CreateVersion7();
-        await context.ReconciliationRuns.AddAsync(new ReconciliationRunDataModel
-        {
-            Id = runId,
-            ProviderAccountId = providerAccountId,
-            Kind = runKind,
-            StartedAt = now,
-            FinishedAt = now,
-            Status = "Completed",
-            Counts = JsonSerializer.Serialize(new { findings = 1 }),
-            TriggeredBy = "webhook"
-        }, cancellationToken);
-
-        var trimmedDetail = detail.Length > 1024 ? detail[..1024] : detail;
-        await context.ReconciliationFindings.AddAsync(new ReconciliationFindingDataModel
-        {
-            Id = Guid.CreateVersion7(),
-            RunId = runId,
-            Severity = severity,
-            Kind = findingKind,
-            AggregateId = aggregateId,
-            Detail = trimmedDetail
-        }, cancellationToken);
-    }
+    public Task AddReconciliationFindingAsync(Guid? providerAccountId, string runKind, string severity,
+        string findingKind, Guid? aggregateId, string detail, DateTime now, CancellationToken cancellationToken) =>
+        PaymentsPersistenceHelpers.AddReconciliationFindingAsync(
+            context, providerAccountId, runKind, severity, findingKind, aggregateId, detail, now, cancellationToken);
 
     public async Task<bool> IsMovementLinkedToApprovedCaseOrSettlementAsync(Guid movementId,
         CancellationToken cancellationToken)

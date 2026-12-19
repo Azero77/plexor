@@ -129,8 +129,8 @@ public sealed class Purchase : AggregateRoot
     public ErrorOr<Success> RecordConfirmedRefund(Money confirmedRefund, decimal confirmedReversalTotal, DateTime occurredAt)
     {
         if (confirmedRefund.Currency != SettlementAmount.Currency || confirmedRefund.Amount <= 0
-            || confirmedReversalTotal <= 0 || confirmedReversalTotal > SettlementAmount.Amount)
-            return Error.Validation("Purchase.Refund", "Confirmed reversal must be positive, in settlement currency, and not exceed gross.");
+            || confirmedReversalTotal <= 0)
+            return Error.Validation("Purchase.Refund", "Confirmed reversal must be positive and in settlement currency.");
         if (Status == PurchaseStatus.Refunded) return Result.Success;
         var next = confirmedReversalTotal >= SettlementAmount.Amount
             ? PurchaseStatus.Refunded

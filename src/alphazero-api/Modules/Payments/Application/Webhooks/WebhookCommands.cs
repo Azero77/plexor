@@ -1,12 +1,17 @@
 using System.Text;
 using System.Text.Json;
+using AlphaZero.Modules.Payments.Application.Aftercare;
 using AlphaZero.Modules.Payments.Application.Ledger;
 using AlphaZero.Modules.Payments.Application.Providers;
 using AlphaZero.Modules.Payments.Application.Purchases;
+using AlphaZero.Modules.Payments.Domain;
+using AlphaZero.Modules.Payments.Domain.Aftercare;
 using AlphaZero.Modules.Payments.Domain.Checkout;
 using AlphaZero.Modules.Payments.Domain.Finance;
 using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Domain.Providers;
+using AlphaZero.Modules.Payments.Domain.Purchases;
+using AlphaZero.Modules.Payments.IntegrationEvents;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
 using ErrorOr;
@@ -16,6 +21,7 @@ using MediatR;
 namespace AlphaZero.Modules.Payments.Application.Webhooks;
 
 public enum WebhookProcessingOutcome { Processed, Duplicate, Failed, Skipped }
+public enum NormalizedRefundNoticeStatus { Pending, Succeeded, Failed }
 
 public sealed record VerifiedProviderWebhook(
     Guid? ProviderAccountId,
@@ -74,13 +80,15 @@ public abstract record NormalizedWebhookAction
         string Description,
         string Reason,
         Guid? CheckoutSessionId = null,
-        bool ExpireLinkedSession = false) : NormalizedWebhookAction;
+        bool ExpireLinkedSession = false,
+        string Severity = "Warning") : NormalizedWebhookAction;
 
     public sealed record CheckoutExpired(
         Guid CheckoutSessionId,
         Guid ProviderAccountId,
         string? ExternalObjectId,
-        DateTime OccurredAt) : NormalizedWebhookAction;
+        DateTime OccurredAt,
+        string? FailureReason = null) : NormalizedWebhookAction;
 
     public sealed record OutgoingTransfer(
         Guid ProviderAccountId,
@@ -92,6 +100,94 @@ public abstract record NormalizedWebhookAction
         decimal ProviderFee,
         DateTime OccurredAt,
         string? Description = null) : NormalizedWebhookAction;
+
+    public sealed record RefundNotice(
+        Guid ProviderAccountId,
+        Guid PurchaseId,
+        Guid? RefundId,
+        string ExternalRefundId,
+        string? ExternalTransactionId,
+        string? ExternalPaymentId,
+        string? ExternalObjectId,
+        NormalizedRefundNoticeStatus Status,
+        decimal Amount,
+        string Currency,
+        decimal ProviderFeeRefunded,
+        RefundReasonCode ReasonCode,
+        string? Reason,
+        DateTime OccurredAt) : NormalizedWebhookAction;
+
+    public sealed record DisputeOpened(
+        Guid ProviderAccountId,
+        Guid PurchaseId,
+        string ExternalDisputeId,
+        string Reason,
+        decimal Amount,
+        string Currency,
+        DateTime OpenedAt) : NormalizedWebhookAction;
+
+    public sealed record DisputeFundsWithdrawn(
+        Guid ProviderAccountId,
+        Guid PurchaseId,
+        string ExternalDisputeId,
+        string Reason,
+        string ExternalTransactionId,
+        string? ExternalPaymentId,
+        string? ExternalObjectId,
+        decimal Amount,
+        string Currency,
+        decimal ProviderDisputeFee,
+        DateTime OpenedAt,
+        DateTime OccurredAt) : NormalizedWebhookAction;
+
+    public sealed record DisputeFundsReinstated(
+        Guid ProviderAccountId,
+        Guid PurchaseId,
+        string ExternalDisputeId,
+        string ExternalTransactionId,
+        string? ExternalPaymentId,
+        string? ExternalObjectId,
+        decimal Amount,
+        string Currency,
+        decimal ProviderFeeRefunded,
+        DateTime OccurredAt) : NormalizedWebhookAction;
+
+    public sealed record DisputeClosed(
+        Guid ProviderAccountId,
+        Guid PurchaseId,
+        string ExternalDisputeId,
+        string Reason,
+        DisputeStatus Outcome,
+        decimal Amount,
+        string Currency,
+        DateTime OpenedAt,
+        DateTime ClosedAt,
+        string? OutcomeNotes = null) : NormalizedWebhookAction;
+
+    public sealed record ProviderPayoutPaid(
+        Guid ProviderAccountId,
+        string ExternalTransactionId,
+        string ExternalPayoutId,
+        decimal Amount,
+        string Currency,
+        decimal ProviderFee,
+        DateTime OccurredAt,
+        string? Description = null) : NormalizedWebhookAction;
+
+    public sealed record ProviderPayoutAnomaly(
+        Guid ProviderAccountId,
+        string ExternalPayoutId,
+        string Severity,
+        string FindingKind,
+        string Detail) : NormalizedWebhookAction;
+
+    public sealed record ProviderAnomaly(
+        Guid ProviderAccountId,
+        string RunKind,
+        string Severity,
+        string FindingKind,
+        Guid? AggregateId,
+        string Detail) : NormalizedWebhookAction;
 
     public sealed record Ignored(string? Reason = null) : NormalizedWebhookAction;
 }
@@ -301,6 +397,14 @@ public sealed class ProcessWebhookEventHandler(
                 NormalizedWebhookAction.UnappliedReceipt unapplied => unapplied.ProviderAccountId,
                 NormalizedWebhookAction.CheckoutExpired expired => expired.ProviderAccountId,
                 NormalizedWebhookAction.OutgoingTransfer outgoing => outgoing.ProviderAccountId,
+                NormalizedWebhookAction.RefundNotice refund => refund.ProviderAccountId,
+                NormalizedWebhookAction.DisputeOpened disputeOpened => disputeOpened.ProviderAccountId,
+                NormalizedWebhookAction.DisputeFundsWithdrawn disputeWithdrawn => disputeWithdrawn.ProviderAccountId,
+                NormalizedWebhookAction.DisputeFundsReinstated disputeReinstated => disputeReinstated.ProviderAccountId,
+                NormalizedWebhookAction.DisputeClosed disputeClosed => disputeClosed.ProviderAccountId,
+                NormalizedWebhookAction.ProviderPayoutPaid payoutPaid => payoutPaid.ProviderAccountId,
+                NormalizedWebhookAction.ProviderPayoutAnomaly payoutAnomaly => payoutAnomaly.ProviderAccountId,
+                NormalizedWebhookAction.ProviderAnomaly anomaly => anomaly.ProviderAccountId,
                 _ => null
             })
             .Where(id => id.HasValue)
@@ -339,6 +443,7 @@ public sealed record ApplyNormalizedProviderActions(
 
 public sealed class ApplyNormalizedProviderActionsHandler(
     IPurchaseCaptureRepository repository,
+    IAftercareStore aftercareStore,
     ILedgerWriter ledgerWriter,
     IPublishEndpoint publisher,
     IClock clock) : IRequestHandler<ApplyNormalizedProviderActions, ErrorOr<ApplyNormalizedActionsResult>>
@@ -347,7 +452,7 @@ public sealed class ApplyNormalizedProviderActionsHandler(
         ApplyNormalizedProviderActions request,
         CancellationToken cancellationToken)
     {
-        var executor = new NormalizedActionExecutor(repository, ledgerWriter, publisher, clock);
+        var executor = new NormalizedActionExecutor(repository, aftercareStore, ledgerWriter, publisher, clock);
         return await executor.ExecuteBatchAsync(request.WebhookEventId, request.Actions, cancellationToken);
     }
 }
@@ -359,6 +464,7 @@ internal sealed record ProcessWebhookBatch(
 internal sealed class ProcessWebhookBatchHandler(
     IWebhookStore webhooks,
     IPurchaseCaptureRepository repository,
+    IAftercareStore aftercareStore,
     ILedgerWriter ledgerWriter,
     IPublishEndpoint publisher,
     IClock clock) : IRequestHandler<ProcessWebhookBatch, ErrorOr<WebhookProcessingResult>>
@@ -373,7 +479,7 @@ internal sealed class ProcessWebhookBatchHandler(
             or WebhookProcessingOutcome.Duplicate or WebhookProcessingOutcome.Skipped)
             return new WebhookProcessingResult(WebhookProcessingOutcome.Duplicate);
 
-        var executor = new NormalizedActionExecutor(repository, ledgerWriter, publisher, clock);
+        var executor = new NormalizedActionExecutor(repository, aftercareStore, ledgerWriter, publisher, clock);
         var batchResult = await executor.ExecuteBatchAsync(request.EventId, request.Actions, cancellationToken);
         if (batchResult.IsError)
             return batchResult.Errors;
@@ -391,6 +497,7 @@ internal sealed class ProcessWebhookBatchHandler(
 
 internal sealed class NormalizedActionExecutor(
     IPurchaseCaptureRepository repository,
+    IAftercareStore aftercareStore,
     ILedgerWriter ledgerWriter,
     IPublishEndpoint publisher,
     IClock clock)
@@ -434,6 +541,93 @@ internal sealed class NormalizedActionExecutor(
                     if (outgoingOutcome.IsError) return outgoingOutcome.Errors;
                     if (outgoingOutcome.Value) appliedCount++;
                     else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.RefundNotice refundNotice:
+                    var refundOutcome = await ApplyRefundNoticeAsync(eventId, refundNotice, cancellationToken);
+                    if (refundOutcome.IsError) return refundOutcome.Errors;
+                    purchaseIds.Add(refundNotice.PurchaseId);
+                    if (refundOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.DisputeOpened disputeOpened:
+                    var openedOutcome = await ApplyDisputeOpenedAsync(disputeOpened, cancellationToken);
+                    if (openedOutcome.IsError) return openedOutcome.Errors;
+                    purchaseIds.Add(disputeOpened.PurchaseId);
+                    if (openedOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.DisputeFundsWithdrawn disputeWithdrawn:
+                    var withdrawnOutcome = await ApplyDisputeFundsWithdrawnAsync(eventId, disputeWithdrawn, cancellationToken);
+                    if (withdrawnOutcome.IsError) return withdrawnOutcome.Errors;
+                    purchaseIds.Add(disputeWithdrawn.PurchaseId);
+                    if (withdrawnOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.DisputeFundsReinstated disputeReinstated:
+                    var reinstatedOutcome = await ApplyDisputeFundsReinstatedAsync(eventId, disputeReinstated, cancellationToken);
+                    if (reinstatedOutcome.IsError) return reinstatedOutcome.Errors;
+                    purchaseIds.Add(disputeReinstated.PurchaseId);
+                    if (reinstatedOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.DisputeClosed disputeClosed:
+                    var closedOutcome = await ApplyDisputeClosedAsync(disputeClosed, cancellationToken);
+                    if (closedOutcome.IsError) return closedOutcome.Errors;
+                    purchaseIds.Add(disputeClosed.PurchaseId);
+                    if (closedOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.ProviderPayoutPaid payoutPaid:
+                    var payoutOutcome = await ApplyProviderPayoutPaidAsync(eventId, payoutPaid, cancellationToken);
+                    if (payoutOutcome.IsError) return payoutOutcome.Errors;
+                    if (payoutOutcome.Value) appliedCount++;
+                    else duplicateCount++;
+                    break;
+
+                case NormalizedWebhookAction.ProviderPayoutAnomaly payoutAnomaly:
+                    await repository.AddReconciliationFindingAsync(
+                        payoutAnomaly.ProviderAccountId,
+                        "ProviderHealth",
+                        payoutAnomaly.Severity,
+                        payoutAnomaly.FindingKind,
+                        null,
+                        payoutAnomaly.Detail,
+                        clock.Now,
+                        cancellationToken);
+                    await repository.AddAuditAsync(
+                        null,
+                        payoutAnomaly.ProviderAccountId,
+                        payoutAnomaly.FindingKind,
+                        JsonSerializer.Serialize(new
+                        {
+                            externalPayoutId = payoutAnomaly.ExternalPayoutId,
+                            severity = payoutAnomaly.Severity,
+                            detail = payoutAnomaly.Detail
+                        }),
+                        clock.Now,
+                        cancellationToken);
+                    await repository.FlushPendingRowsAsync(cancellationToken);
+                    appliedCount++;
+                    break;
+
+                case NormalizedWebhookAction.ProviderAnomaly anomaly:
+                    await repository.AddReconciliationFindingAsync(
+                        anomaly.ProviderAccountId,
+                        anomaly.RunKind,
+                        anomaly.Severity,
+                        anomaly.FindingKind,
+                        anomaly.AggregateId,
+                        anomaly.Detail,
+                        clock.Now,
+                        cancellationToken);
+                    await repository.FlushPendingRowsAsync(cancellationToken);
+                    appliedCount++;
                     break;
 
                 case NormalizedWebhookAction.Ignored:
@@ -576,7 +770,7 @@ internal sealed class NormalizedActionExecutor(
         await repository.AddReconciliationFindingAsync(
             action.ProviderAccountId,
             "UnappliedReceipts",
-            "Warning",
+            string.IsNullOrWhiteSpace(action.Severity) ? "Warning" : action.Severity,
             string.IsNullOrWhiteSpace(action.Reason) ? "UnappliedReceipt" : action.Reason,
             movement.Value.Id,
             action.Description,
@@ -618,7 +812,7 @@ internal sealed class NormalizedActionExecutor(
             session.TenantId,
             session.Id,
             "CheckoutSessionExpired",
-            JsonSerializer.Serialize(new { externalObjectId = action.ExternalObjectId }),
+            JsonSerializer.Serialize(new { externalObjectId = action.ExternalObjectId, failureReason = action.FailureReason }),
             action.OccurredAt,
             cancellationToken);
         await repository.FlushPendingRowsAsync(cancellationToken);
@@ -722,6 +916,1171 @@ internal sealed class NormalizedActionExecutor(
                 cancellationToken);
         }
 
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyRefundNoticeAsync(
+        Guid? eventId,
+        NormalizedWebhookAction.RefundNotice action,
+        CancellationToken cancellationToken)
+    {
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+
+        var returnedFee = Money.Create(action.ProviderFeeRefunded, action.Currency, allowZero: true);
+        if (returnedFee.IsError) return returnedFee.Errors;
+
+        var occurredAt = PaymentTimestamps.NormalizeUtc(action.OccurredAt);
+        var now = PaymentTimestamps.NormalizeUtc(clock.Now);
+
+        if (action.Status == NormalizedRefundNoticeStatus.Succeeded)
+        {
+            if (string.IsNullOrWhiteSpace(action.ExternalTransactionId))
+                return Error.Validation("Webhook.RefundMovementMissing",
+                    "Succeeded refund notice requires an ExternalTransactionId.");
+
+            await repository.LockMovementIdentityAsync(
+                action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        }
+
+        // Global lock order: MovementIdentity -> Refund -> Purchase -> AcademyPayable
+        Refund? refund = null;
+        if (action.RefundId is { } localRefundId)
+            refund = await aftercareStore.LockRefundAsync(localRefundId, cancellationToken);
+
+        if (refund is null)
+        {
+            var existingByExternal = await aftercareStore.FindRefundByExternalIdAsync(
+                action.ExternalRefundId, cancellationToken);
+            if (existingByExternal is not null)
+            {
+                refund = await aftercareStore.LockRefundAsync(existingByExternal.Id, cancellationToken);
+            }
+            else
+            {
+                await repository.LockMovementIdentityAsync(
+                    action.ProviderAccountId, $"refund:{action.ExternalRefundId}", cancellationToken);
+                existingByExternal = await aftercareStore.FindRefundByExternalIdAsync(
+                    action.ExternalRefundId, cancellationToken);
+                if (existingByExternal is not null)
+                    refund = await aftercareStore.LockRefundAsync(existingByExternal.Id, cancellationToken);
+            }
+        }
+
+        if (refund is not null)
+        {
+            if (refund.PurchaseId != action.PurchaseId || refund.ProviderAccountId != action.ProviderAccountId)
+            {
+                return Error.Conflict("Refund.PurchaseMismatch",
+                    "Refund notice does not match the linked Purchase or Provider Account.");
+            }
+
+            if (refund.Amount != amount.Value)
+            {
+                return Error.Conflict("Refund.AmountMismatch",
+                    $"Refund notice amount ({amount.Value.Amount} {amount.Value.Currency}) disagrees with reserved Refund ({refund.Amount.Amount} {refund.Amount.Currency}).");
+            }
+        }
+
+        var purchase = await aftercareStore.LockPurchaseAsync(action.PurchaseId, cancellationToken);
+        if (purchase is null)
+            return Error.NotFound("Purchase.NotFound", "Target Purchase was not found.");
+
+        if (purchase.ProviderAccountId != action.ProviderAccountId)
+        {
+            return Error.Conflict("Refund.ProviderAccountMismatch",
+                "Refund notice Provider Account does not match the target Purchase.");
+        }
+
+        if (purchase.SettlementAmount.Currency != amount.Value.Currency)
+        {
+            return Error.Conflict("Refund.CurrencyMismatch",
+                "Refund notice currency must match the Purchase settlement currency.");
+        }
+
+        if (action.Status == NormalizedRefundNoticeStatus.Pending)
+            return await ApplyPendingRefundNoticeAsync(refund, purchase, action, amount.Value, occurredAt, now, cancellationToken);
+
+        if (action.Status == NormalizedRefundNoticeStatus.Failed)
+            return await ApplyFailedRefundNoticeAsync(refund, purchase, action, amount.Value, occurredAt, now, cancellationToken);
+
+        return await ApplySucceededRefundNoticeAsync(
+            eventId, refund, purchase, action, amount.Value, returnedFee.Value, occurredAt, now, cancellationToken);
+    }
+
+    private async Task<ErrorOr<bool>> ApplyPendingRefundNoticeAsync(
+        Refund? refund,
+        Purchase purchase,
+        NormalizedWebhookAction.RefundNotice action,
+        Money amount,
+        DateTime occurredAt,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (refund is not null)
+        {
+            if (refund.Status != RefundStatus.Pending)
+                return false;
+
+            if (refund.ExternalRefundId is null)
+            {
+                var stamp = refund.StampExternalRefundId(action.ExternalRefundId);
+                if (stamp.IsError) return stamp.Errors;
+
+                await aftercareStore.UpdateRefundAsync(refund, cancellationToken);
+                await repository.AddAuditAsync(
+                    purchase.TenantId,
+                    refund.Id,
+                    "RefundProviderAccepted",
+                    JsonSerializer.Serialize(new
+                    {
+                        refundId = refund.Id,
+                        purchaseId = purchase.Id,
+                        externalRefundId = refund.ExternalRefundId
+                    }),
+                    now,
+                    cancellationToken);
+                await repository.FlushPendingRowsAsync(cancellationToken);
+                return true;
+            }
+
+            return string.Equals(refund.ExternalRefundId, action.ExternalRefundId, StringComparison.Ordinal)
+                ? false
+                : Error.Conflict("Refund.ExternalIdConflict",
+                    "Refund already carries a different ExternalRefundId.");
+        }
+
+        var preSnapshot = await aftercareStore.GetRefundabilitySnapshotAsync(purchase.Id, excludeRefundId: null, cancellationToken);
+        var pendingAndSucceeded = Money.Create(
+            preSnapshot.PendingAndSucceededRefunds, purchase.SettlementAmount.Currency, allowZero: true);
+        if (pendingAndSucceeded.IsError) return pendingAndSucceeded.Errors;
+
+        var disputeExposure = Money.Create(
+            preSnapshot.WithdrawnUnreinstatedDisputeExposure, purchase.SettlementAmount.Currency, allowZero: true);
+        if (disputeExposure.IsError) return disputeExposure.Errors;
+
+        var rawRemainingBefore = RefundabilityPolicy.ComputeRawRemainingAmount(
+            purchase.SettlementAmount, pendingAndSucceeded.Value, disputeExposure.Value);
+        if (rawRemainingBefore.IsError) return rawRemainingBefore.Errors;
+
+        var rawRemainingAfter = rawRemainingBefore.Value - amount.Amount;
+
+        var created = Refund.CreateFromProviderNotice(
+            Guid.CreateVersion7(),
+            purchase.Id,
+            purchase.TenantId,
+            purchase.ProviderAccountId,
+            action.ExternalRefundId,
+            amount,
+            action.ReasonCode,
+            revokeAccess: false,
+            action.Reason,
+            occurredAt);
+        if (created.IsError) return created.Errors;
+
+        await aftercareStore.AddRefundAsync(created.Value, cancellationToken);
+        await repository.AddAuditAsync(
+            purchase.TenantId,
+            created.Value.Id,
+            "ProviderRefundCreated",
+            JsonSerializer.Serialize(new
+            {
+                refundId = created.Value.Id,
+                purchaseId = purchase.Id,
+                externalRefundId = created.Value.ExternalRefundId,
+                amount = amount.Amount,
+                currency = amount.Currency,
+                rawRemainingAfter
+            }),
+            now,
+            cancellationToken);
+
+        if (rawRemainingAfter < 0m)
+        {
+            await repository.AddReconciliationFindingAsync(
+                action.ProviderAccountId,
+                "LedgerVsProvider",
+                "Critical",
+                "ProviderRefundOverCapacity",
+                created.Value.Id,
+                $"Provider-originated refund '{action.ExternalRefundId}' ({amount.Amount} {amount.Currency}) pushed Remaining Refundable negative ({rawRemainingAfter} {amount.Currency}).",
+                now,
+                cancellationToken);
+        }
+
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyFailedRefundNoticeAsync(
+        Refund? refund,
+        Purchase purchase,
+        NormalizedWebhookAction.RefundNotice action,
+        Money amount,
+        DateTime occurredAt,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (refund is not null)
+        {
+            if (refund.Status == RefundStatus.Failed)
+                return false;
+            if (refund.Status == RefundStatus.Succeeded)
+                return Error.Conflict("Refund.InvalidTransition", "Cannot fail an already succeeded Refund.");
+
+            var fail = refund.Fail(occurredAt, externalRefundId: action.ExternalRefundId);
+            if (fail.IsError) return fail.Errors;
+
+            await aftercareStore.UpdateRefundAsync(refund, cancellationToken);
+            await repository.AddAuditAsync(
+                purchase.TenantId,
+                refund.Id,
+                "RefundFailed",
+                JsonSerializer.Serialize(new
+                {
+                    refundId = refund.Id,
+                    purchaseId = purchase.Id,
+                    externalRefundId = refund.ExternalRefundId
+                }),
+                now,
+                cancellationToken);
+            await repository.FlushPendingRowsAsync(cancellationToken);
+            return true;
+        }
+
+        var created = Refund.CreateFromProviderNotice(
+            Guid.CreateVersion7(),
+            purchase.Id,
+            purchase.TenantId,
+            purchase.ProviderAccountId,
+            action.ExternalRefundId,
+            amount,
+            action.ReasonCode,
+            revokeAccess: false,
+            action.Reason,
+            occurredAt);
+        if (created.IsError) return created.Errors;
+
+        // TR_Refunds_InitialState requires INSERT as Pending + flush before transitioning to Failed.
+        await aftercareStore.AddRefundAsync(created.Value, cancellationToken);
+        await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+
+        var failCreated = created.Value.Fail(occurredAt, externalRefundId: action.ExternalRefundId);
+        if (failCreated.IsError) return failCreated.Errors;
+
+        await aftercareStore.UpdateRefundAsync(created.Value, cancellationToken);
+        await repository.AddAuditAsync(
+            purchase.TenantId,
+            created.Value.Id,
+            "ProviderRefundFailed",
+            JsonSerializer.Serialize(new
+            {
+                refundId = created.Value.Id,
+                purchaseId = purchase.Id,
+                externalRefundId = created.Value.ExternalRefundId
+            }),
+            now,
+            cancellationToken);
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplySucceededRefundNoticeAsync(
+        Guid? eventId,
+        Refund? refund,
+        Purchase purchase,
+        NormalizedWebhookAction.RefundNotice action,
+        Money amount,
+        Money returnedFee,
+        DateTime occurredAt,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (refund is not null && refund.Status == RefundStatus.Succeeded)
+        {
+            if (refund.ExternalRefundId is not null
+                && !string.Equals(refund.ExternalRefundId, action.ExternalRefundId, StringComparison.Ordinal))
+            {
+                return Error.Conflict("Refund.ExternalIdConflict",
+                    "Succeeded Refund already carries a different ExternalRefundId.");
+            }
+
+            return false;
+        }
+
+        if (refund is not null && refund.Status == RefundStatus.Failed)
+            return Error.Conflict("Refund.InvalidTransition", "Cannot succeed an already failed Refund.");
+
+        var recordedMovement = ProviderTransaction.Record(
+            Guid.CreateVersion7(),
+            action.ProviderAccountId,
+            eventId,
+            action.ExternalTransactionId!,
+            action.ExternalPaymentId,
+            action.ExternalObjectId,
+            ProviderTransactionType.Refund,
+            ProviderTransactionDirection.Outgoing,
+            amount,
+            returnedFee,
+            occurredAt,
+            now);
+        if (recordedMovement.IsError) return recordedMovement.Errors;
+
+        ProviderTransaction effectiveMovement;
+        var existingMovement = await repository.FindMovementAsync(
+            action.ProviderAccountId, action.ExternalTransactionId!, cancellationToken);
+        if (existingMovement is not null)
+        {
+            if (!PurchaseCaptureExecutor.MovementMatches(existingMovement, recordedMovement.Value))
+            {
+                return Error.Conflict("Webhook.MovementDisagrees",
+                    "A Provider Transaction with this identity has different immutable money facts.");
+            }
+
+            if (await repository.IsMovementLinkedToApprovedCaseOrSettlementAsync(existingMovement.Id, cancellationToken))
+            {
+                return Error.Conflict("Webhook.MovementAlreadyLinked",
+                    "This outgoing Provider Transaction is already linked to another reversal or settlement.");
+            }
+
+            effectiveMovement = existingMovement;
+        }
+        else
+        {
+            effectiveMovement = recordedMovement.Value;
+            await repository.AddMovementAsync(effectiveMovement, cancellationToken);
+            await repository.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        var isNewlyCreatedProviderRefund = refund is null;
+        var rawRemainingAfter = 0m;
+        if (isNewlyCreatedProviderRefund)
+        {
+            var preSnapshot = await aftercareStore.GetRefundabilitySnapshotAsync(purchase.Id, excludeRefundId: null, cancellationToken);
+            rawRemainingAfter = purchase.SettlementAmount.Amount
+                - (preSnapshot.PendingAndSucceededRefunds + preSnapshot.WithdrawnUnreinstatedDisputeExposure + amount.Amount);
+
+            var created = Refund.CreateFromProviderNotice(
+                Guid.CreateVersion7(),
+                purchase.Id,
+                purchase.TenantId,
+                purchase.ProviderAccountId,
+                action.ExternalRefundId,
+                amount,
+                action.ReasonCode,
+                revokeAccess: false,
+                action.Reason,
+                occurredAt);
+            if (created.IsError) return created.Errors;
+
+            refund = created.Value;
+            // TR_Refunds_InitialState requires INSERT as Pending + flush before updating to Succeeded.
+            await aftercareStore.AddRefundAsync(refund, cancellationToken);
+            await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        var succeed = refund!.Succeed(effectiveMovement.Id, occurredAt, action.ExternalRefundId, returnedFee);
+        if (succeed.IsError) return succeed.Errors;
+
+        var snapshot = await aftercareStore.GetRefundabilitySnapshotAsync(
+            purchase.Id, excludeRefundId: refund.Id, cancellationToken);
+        var confirmedReversalTotal = snapshot.SucceededRefundsExcludingCurrent
+            + snapshot.LostDisputeWithdrawnTotal
+            + refund.Amount.Amount;
+
+        var purchaseTransition = purchase.RecordConfirmedRefund(
+            refund.Amount, confirmedReversalTotal, effectiveMovement.OccurredAt);
+        if (purchaseTransition.IsError) return purchaseTransition.Errors;
+
+        await repository.EnsureAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, now, cancellationToken);
+        await aftercareStore.LockAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+
+        await aftercareStore.UpdateRefundAsync(refund, cancellationToken);
+        await aftercareStore.UpdatePurchaseAsync(purchase, cancellationToken);
+        await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+
+        var accounts = await aftercareStore.GetReversalAccountsAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+        if (!accounts.ContainsKey(LedgerAccountRole.ProviderAsset)
+            || !accounts.ContainsKey(LedgerAccountRole.AcademyPayable)
+            || !accounts.ContainsKey(LedgerAccountRole.PlatformRevenue)
+            || !accounts.ContainsKey(LedgerAccountRole.ProviderFees))
+        {
+            return Error.Conflict("Refund.StructuralAccountsMissing",
+                "Required structural Ledger accounts for RefundReversal are not provisioned.");
+        }
+
+        var posting = LedgerPostingFactory.RefundReversal(
+            Guid.CreateVersion7(),
+            purchase.TenantId,
+            purchase.ProviderAccountId,
+            effectiveMovement.Id,
+            purchase.Id,
+            refund.Id,
+            refund.Amount,
+            refund.ProviderFeeRefunded,
+            purchase.CommissionShare,
+            accounts[LedgerAccountRole.ProviderAsset],
+            accounts[LedgerAccountRole.AcademyPayable],
+            accounts[LedgerAccountRole.PlatformRevenue],
+            accounts[LedgerAccountRole.ProviderFees],
+            effectiveMovement.OccurredAt,
+            string.IsNullOrWhiteSpace(action.Reason)
+                ? $"Refund reversal {action.ExternalRefundId}"
+                : action.Reason);
+        if (posting.IsError) return posting.Errors;
+
+        var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
+
+        var shouldRevokeAccess = purchase.Status == PurchaseStatus.Refunded || refund.RevokeAccess;
+        var auditId = await repository.AddAuditAsync(
+            purchase.TenantId,
+            refund.Id,
+            "RefundSucceeded",
+            JsonSerializer.Serialize(new
+            {
+                refundId = refund.Id,
+                purchaseId = purchase.Id,
+                externalRefundId = refund.ExternalRefundId,
+                outgoingProviderTransactionId = effectiveMovement.Id,
+                ledgerEntryId,
+                amount = refund.Amount.Amount,
+                currency = refund.Amount.Currency,
+                providerFeeRefunded = refund.ProviderFeeRefunded.Amount,
+                purchaseStatus = purchase.Status.ToString(),
+                revokeAccess = shouldRevokeAccess,
+                source = refund.Source.ToString()
+            }),
+            now,
+            cancellationToken);
+
+        if (isNewlyCreatedProviderRefund && rawRemainingAfter < 0m)
+        {
+            await repository.AddReconciliationFindingAsync(
+                action.ProviderAccountId,
+                "LedgerVsProvider",
+                "Critical",
+                "ProviderRefundOverCapacity",
+                refund.Id,
+                $"Provider-originated refund '{action.ExternalRefundId}' ({refund.Amount.Amount} {refund.Amount.Currency}) exceeded local Q41 capacity (raw remaining {rawRemainingAfter} {refund.Amount.Currency}).",
+                now,
+                cancellationToken);
+        }
+
+        if (shouldRevokeAccess)
+        {
+            var productArn = await aftercareStore.GetPurchaseProductArnAsync(purchase.ProductId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(productArn))
+                return Error.NotFound("Product.NotFound", "Target Product mirror was not found.");
+
+            await publisher.Publish(
+                new PurchaseAccessRevocationRequestedIntegrationEvent(
+                    Guid.NewGuid(),
+                    purchase.TenantId,
+                    purchase.Id,
+                    purchase.UserId,
+                    productArn,
+                    "Refund",
+                    refund.Id,
+                    auditId),
+                cancellationToken);
+        }
+
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyDisputeOpenedAsync(
+        NormalizedWebhookAction.DisputeOpened action,
+        CancellationToken cancellationToken)
+    {
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, $"dispute:{action.ExternalDisputeId}", cancellationToken);
+
+        var existing = await aftercareStore.FindDisputeByExternalIdAsync(
+            action.ProviderAccountId, action.ExternalDisputeId, cancellationToken);
+        if (existing is not null)
+        {
+            var locked = await aftercareStore.LockDisputeAsync(existing.Id, cancellationToken);
+            if (locked is not null)
+            {
+                if (locked.PurchaseId != action.PurchaseId || locked.ProviderAccountId != action.ProviderAccountId)
+                    return Error.Conflict("Dispute.PurchaseMismatch", "Dispute does not match the target Purchase.");
+                if (locked.Amount != amount.Value)
+                    return Error.Conflict("Dispute.AmountMismatch", "Dispute amount disagrees with existing Dispute record.");
+            }
+            return false;
+        }
+
+        var purchase = await aftercareStore.LockPurchaseAsync(action.PurchaseId, cancellationToken);
+        if (purchase is null)
+            return Error.NotFound("Purchase.NotFound", "Target Purchase was not found.");
+        if (purchase.ProviderAccountId != action.ProviderAccountId)
+            return Error.Conflict("Dispute.ProviderAccountMismatch", "Dispute Provider Account does not match the Purchase.");
+        if (purchase.SettlementAmount.Currency != amount.Value.Currency)
+            return Error.Conflict("Dispute.CurrencyMismatch", "Dispute currency must match the Purchase settlement currency.");
+
+        var opened = Dispute.OpenFromProvider(
+            Guid.CreateVersion7(),
+            purchase.Id,
+            purchase.TenantId,
+            action.ProviderAccountId,
+            action.ExternalDisputeId,
+            action.Reason,
+            amount.Value,
+            action.OpenedAt);
+        if (opened.IsError) return opened.Errors;
+
+        await aftercareStore.AddDisputeAsync(opened.Value, cancellationToken);
+        await repository.AddAuditAsync(
+            purchase.TenantId,
+            opened.Value.Id,
+            "DisputeOpened",
+            JsonSerializer.Serialize(new
+            {
+                disputeId = opened.Value.Id,
+                purchaseId = purchase.Id,
+                externalDisputeId = opened.Value.ExternalDisputeId,
+                reason = opened.Value.Reason,
+                amount = opened.Value.Amount.Amount,
+                currency = opened.Value.Amount.Currency
+            }),
+            PaymentTimestamps.NormalizeUtc(clock.Now),
+            cancellationToken);
+        await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyDisputeFundsWithdrawnAsync(
+        Guid? eventId,
+        NormalizedWebhookAction.DisputeFundsWithdrawn action,
+        CancellationToken cancellationToken)
+    {
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+        var disputeFee = Money.Create(action.ProviderDisputeFee, action.Currency, allowZero: true);
+        if (disputeFee.IsError) return disputeFee.Errors;
+
+        var occurredAt = PaymentTimestamps.NormalizeUtc(action.OccurredAt);
+        var now = PaymentTimestamps.NormalizeUtc(clock.Now);
+
+        // Global lock order: MovementIdentity -> DisputeIdentity -> Dispute -> Purchase -> AcademyPayable
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, $"dispute:{action.ExternalDisputeId}", cancellationToken);
+
+        var existingDispute = await aftercareStore.FindDisputeByExternalIdAsync(
+            action.ProviderAccountId, action.ExternalDisputeId, cancellationToken);
+        var dispute = existingDispute is not null
+            ? await aftercareStore.LockDisputeAsync(existingDispute.Id, cancellationToken)
+            : null;
+
+        var recordedMovement = ProviderTransaction.Record(
+            Guid.CreateVersion7(),
+            action.ProviderAccountId,
+            eventId,
+            action.ExternalTransactionId,
+            action.ExternalPaymentId,
+            action.ExternalObjectId,
+            ProviderTransactionType.DisputeWithdrawal,
+            ProviderTransactionDirection.Outgoing,
+            amount.Value,
+            disputeFee.Value,
+            occurredAt,
+            now);
+        if (recordedMovement.IsError) return recordedMovement.Errors;
+
+        if (dispute is not null)
+        {
+            if (dispute.PurchaseId != action.PurchaseId || dispute.ProviderAccountId != action.ProviderAccountId)
+                return Error.Conflict("Dispute.PurchaseMismatch", "Dispute does not match the target Purchase.");
+            if (dispute.Amount != amount.Value)
+                return Error.Conflict("Dispute.AmountMismatch", "Dispute withdrawal amount disagrees with existing Dispute.");
+
+            var existingLossId = await aftercareStore.FindLedgerEntryIdByDisputeAndTypeAsync(
+                dispute.Id, LedgerEntryType.DisputeLoss, cancellationToken);
+            if (existingLossId is not null)
+            {
+                var dupMovement = await repository.FindMovementAsync(
+                    action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+                if (dupMovement is not null && !PurchaseCaptureExecutor.MovementMatches(dupMovement, recordedMovement.Value))
+                {
+                    return Error.Conflict("Webhook.MovementDisagrees",
+                        "A Provider Transaction with this identity has different immutable money facts.");
+                }
+
+                if (dispute.ProviderDisputeFee.Amount > 0m && dispute.ProviderDisputeFee != disputeFee.Value)
+                {
+                    return Error.Conflict("Dispute.FeeImmutable",
+                        "Dispute fee is already set with a different amount.");
+                }
+
+                return false;
+            }
+        }
+
+        var purchase = await aftercareStore.LockPurchaseAsync(action.PurchaseId, cancellationToken);
+        if (purchase is null)
+            return Error.NotFound("Purchase.NotFound", "Target Purchase was not found.");
+        if (purchase.ProviderAccountId != action.ProviderAccountId)
+            return Error.Conflict("Dispute.ProviderAccountMismatch", "Dispute Provider Account does not match the Purchase.");
+        if (purchase.SettlementAmount.Currency != amount.Value.Currency)
+            return Error.Conflict("Dispute.CurrencyMismatch", "Dispute currency must match the Purchase settlement currency.");
+
+        ProviderTransaction effectiveMovement;
+        var existingMovement = await repository.FindMovementAsync(
+            action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        if (existingMovement is not null)
+        {
+            if (!PurchaseCaptureExecutor.MovementMatches(existingMovement, recordedMovement.Value))
+            {
+                return Error.Conflict("Webhook.MovementDisagrees",
+                    "A Provider Transaction with this identity has different immutable money facts.");
+            }
+            effectiveMovement = existingMovement;
+        }
+        else
+        {
+            effectiveMovement = recordedMovement.Value;
+            await repository.AddMovementAsync(effectiveMovement, cancellationToken);
+            await repository.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        if (dispute is null)
+        {
+            var opened = Dispute.OpenFromProvider(
+                Guid.CreateVersion7(),
+                purchase.Id,
+                purchase.TenantId,
+                action.ProviderAccountId,
+                action.ExternalDisputeId,
+                action.Reason,
+                amount.Value,
+                action.OpenedAt);
+            if (opened.IsError) return opened.Errors;
+
+            dispute = opened.Value;
+            // TR_Disputes_InitialState requires INSERT as Open before stamping fee on UPDATE.
+            await aftercareStore.AddDisputeAsync(dispute, cancellationToken);
+            await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        var withdrawResult = dispute.RecordFundsWithdrawn(disputeFee.Value, occurredAt);
+        if (withdrawResult.IsError) return withdrawResult.Errors;
+        await aftercareStore.UpdateDisputeAsync(dispute, cancellationToken);
+
+        var preSnapshot = await aftercareStore.GetRefundabilitySnapshotAsync(
+            purchase.Id, excludeRefundId: null, cancellationToken);
+        var rawRemainingAfter = purchase.SettlementAmount.Amount
+            - (preSnapshot.PendingAndSucceededRefunds
+               + preSnapshot.WithdrawnUnreinstatedDisputeExposure
+               + dispute.Amount.Amount);
+
+        await repository.EnsureAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, now, cancellationToken);
+        await aftercareStore.LockAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+
+        if (dispute.Status == DisputeStatus.Lost)
+        {
+            var confirmedReversalTotal = preSnapshot.SucceededRefundsExcludingCurrent
+                + preSnapshot.LostDisputeWithdrawnTotal
+                + dispute.Amount.Amount;
+            var purchaseTransition = purchase.RecordLostDispute(
+                dispute.Amount, confirmedReversalTotal, effectiveMovement.OccurredAt);
+            if (purchaseTransition.IsError) return purchaseTransition.Errors;
+            await aftercareStore.UpdatePurchaseAsync(purchase, cancellationToken);
+        }
+
+        await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+
+        var accounts = await aftercareStore.GetReversalAccountsAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+        if (!accounts.ContainsKey(LedgerAccountRole.ProviderAsset)
+            || !accounts.ContainsKey(LedgerAccountRole.AcademyPayable)
+            || !accounts.ContainsKey(LedgerAccountRole.PlatformRevenue)
+            || !accounts.ContainsKey(LedgerAccountRole.ProviderFees))
+        {
+            return Error.Conflict("Dispute.StructuralAccountsMissing",
+                "Required structural Ledger accounts for DisputeLoss are not provisioned.");
+        }
+
+        var posting = LedgerPostingFactory.DisputeLoss(
+            Guid.CreateVersion7(),
+            purchase.TenantId,
+            purchase.ProviderAccountId,
+            effectiveMovement.Id,
+            purchase.Id,
+            dispute.Id,
+            dispute.Amount,
+            disputeFee.Value,
+            purchase.CommissionShare,
+            accounts[LedgerAccountRole.ProviderAsset],
+            accounts[LedgerAccountRole.AcademyPayable],
+            accounts[LedgerAccountRole.PlatformRevenue],
+            accounts[LedgerAccountRole.ProviderFees],
+            effectiveMovement.OccurredAt,
+            $"Dispute loss {dispute.ExternalDisputeId}");
+        if (posting.IsError) return posting.Errors;
+
+        var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
+
+        await repository.AddAuditAsync(
+            purchase.TenantId,
+            dispute.Id,
+            "DisputeFundsWithdrawn",
+            JsonSerializer.Serialize(new
+            {
+                disputeId = dispute.Id,
+                purchaseId = purchase.Id,
+                externalDisputeId = dispute.ExternalDisputeId,
+                outgoingProviderTransactionId = effectiveMovement.Id,
+                ledgerEntryId,
+                amount = dispute.Amount.Amount,
+                currency = dispute.Amount.Currency,
+                providerDisputeFee = disputeFee.Value.Amount,
+                disputeStatus = dispute.Status.ToString(),
+                purchaseStatus = purchase.Status.ToString(),
+                rawRemainingAfter
+            }),
+            now,
+            cancellationToken);
+
+        if (rawRemainingAfter < 0m)
+        {
+            await repository.AddReconciliationFindingAsync(
+                action.ProviderAccountId,
+                "LedgerVsProvider",
+                "Critical",
+                "DisputeOverCapacity",
+                dispute.Id,
+                $"Dispute withdrawal '{dispute.ExternalDisputeId}' ({dispute.Amount.Amount} {dispute.Amount.Currency}) pushed Remaining Refundable / Academy Payable negative ({rawRemainingAfter} {dispute.Amount.Currency}).",
+                now,
+                cancellationToken);
+        }
+
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyDisputeFundsReinstatedAsync(
+        Guid? eventId,
+        NormalizedWebhookAction.DisputeFundsReinstated action,
+        CancellationToken cancellationToken)
+    {
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+        var refundedFee = Money.Create(action.ProviderFeeRefunded, action.Currency, allowZero: true);
+        if (refundedFee.IsError) return refundedFee.Errors;
+
+        var occurredAt = PaymentTimestamps.NormalizeUtc(action.OccurredAt);
+        var now = PaymentTimestamps.NormalizeUtc(clock.Now);
+
+        // Global lock order: MovementIdentity -> DisputeIdentity -> Dispute -> Purchase -> AcademyPayable
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, $"dispute:{action.ExternalDisputeId}", cancellationToken);
+
+        var existingDispute = await aftercareStore.FindDisputeByExternalIdAsync(
+            action.ProviderAccountId, action.ExternalDisputeId, cancellationToken);
+        if (existingDispute is null)
+        {
+            return Error.Conflict("Dispute.WithdrawalNotYetProcessed",
+                $"Dispute '{action.ExternalDisputeId}' has not yet recorded funds_withdrawn.");
+        }
+
+        var dispute = await aftercareStore.LockDisputeAsync(existingDispute.Id, cancellationToken);
+        if (dispute is null)
+            return Error.Conflict("Dispute.WithdrawalNotYetProcessed", "Dispute was not found after lock.");
+
+        if (dispute.PurchaseId != action.PurchaseId || dispute.ProviderAccountId != action.ProviderAccountId)
+            return Error.Conflict("Dispute.PurchaseMismatch", "Dispute does not match the target Purchase.");
+        if (dispute.Amount != amount.Value)
+            return Error.Conflict("Dispute.AmountMismatch", "Dispute reinstatement amount disagrees with Dispute.");
+
+        var lossEntryId = await aftercareStore.FindLedgerEntryIdByDisputeAndTypeAsync(
+            dispute.Id, LedgerEntryType.DisputeLoss, cancellationToken);
+        if (lossEntryId is null)
+        {
+            return Error.Conflict("Dispute.WithdrawalNotYetProcessed",
+                $"Dispute '{dispute.Id}' does not have a DisputeLoss entry yet.");
+        }
+
+        var recordedMovement = ProviderTransaction.Record(
+            Guid.CreateVersion7(),
+            action.ProviderAccountId,
+            eventId,
+            action.ExternalTransactionId,
+            action.ExternalPaymentId,
+            action.ExternalObjectId,
+            ProviderTransactionType.DisputeReinstatement,
+            ProviderTransactionDirection.Incoming,
+            amount.Value,
+            refundedFee.Value,
+            occurredAt,
+            now);
+        if (recordedMovement.IsError) return recordedMovement.Errors;
+
+        var existingWonId = await aftercareStore.FindLedgerEntryIdByDisputeAndTypeAsync(
+            dispute.Id, LedgerEntryType.DisputeWon, cancellationToken);
+        if (existingWonId is not null)
+        {
+            var dupMovement = await repository.FindMovementAsync(
+                action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+            if (dupMovement is not null && !PurchaseCaptureExecutor.MovementMatches(dupMovement, recordedMovement.Value))
+            {
+                return Error.Conflict("Webhook.MovementDisagrees",
+                    "A Provider Transaction with this identity has different immutable money facts.");
+            }
+            return false;
+        }
+
+        var purchase = await aftercareStore.LockPurchaseAsync(action.PurchaseId, cancellationToken);
+        if (purchase is null)
+            return Error.NotFound("Purchase.NotFound", "Target Purchase was not found.");
+        if (purchase.ProviderAccountId != action.ProviderAccountId)
+            return Error.Conflict("Dispute.ProviderAccountMismatch", "Dispute Provider Account does not match the Purchase.");
+        if (purchase.SettlementAmount.Currency != amount.Value.Currency)
+            return Error.Conflict("Dispute.CurrencyMismatch", "Dispute currency must match the Purchase settlement currency.");
+
+        var reinstateResult = dispute.RecordFundsReinstated(occurredAt, refundedFee.Value);
+        if (reinstateResult.IsError) return reinstateResult.Errors;
+
+        ProviderTransaction effectiveMovement;
+        var existingMovement = await repository.FindMovementAsync(
+            action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        if (existingMovement is not null)
+        {
+            if (!PurchaseCaptureExecutor.MovementMatches(existingMovement, recordedMovement.Value))
+            {
+                return Error.Conflict("Webhook.MovementDisagrees",
+                    "A Provider Transaction with this identity has different immutable money facts.");
+            }
+            effectiveMovement = existingMovement;
+        }
+        else
+        {
+            effectiveMovement = recordedMovement.Value;
+            await repository.AddMovementAsync(effectiveMovement, cancellationToken);
+            await repository.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        await repository.EnsureAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, now, cancellationToken);
+        await aftercareStore.LockAcademyPayableAccountAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+
+        var accounts = await aftercareStore.GetReversalAccountsAsync(
+            purchase.TenantId, purchase.ProviderAccountId, purchase.SettlementAmount.Currency, cancellationToken);
+        if (!accounts.ContainsKey(LedgerAccountRole.ProviderAsset)
+            || !accounts.ContainsKey(LedgerAccountRole.AcademyPayable)
+            || !accounts.ContainsKey(LedgerAccountRole.PlatformRevenue)
+            || !accounts.ContainsKey(LedgerAccountRole.ProviderFees))
+        {
+            return Error.Conflict("Dispute.StructuralAccountsMissing",
+                "Required structural Ledger accounts for DisputeWon are not provisioned.");
+        }
+
+        var posting = LedgerPostingFactory.DisputeWon(
+            Guid.CreateVersion7(),
+            purchase.TenantId,
+            purchase.ProviderAccountId,
+            effectiveMovement.Id,
+            purchase.Id,
+            dispute.Id,
+            dispute.Amount,
+            refundedFee.Value,
+            purchase.CommissionShare,
+            accounts[LedgerAccountRole.ProviderAsset],
+            accounts[LedgerAccountRole.AcademyPayable],
+            accounts[LedgerAccountRole.PlatformRevenue],
+            accounts[LedgerAccountRole.ProviderFees],
+            effectiveMovement.OccurredAt,
+            $"Dispute won {dispute.ExternalDisputeId}");
+        if (posting.IsError) return posting.Errors;
+
+        var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
+
+        await repository.AddAuditAsync(
+            purchase.TenantId,
+            dispute.Id,
+            "DisputeFundsReinstated",
+            JsonSerializer.Serialize(new
+            {
+                disputeId = dispute.Id,
+                purchaseId = purchase.Id,
+                externalDisputeId = dispute.ExternalDisputeId,
+                incomingProviderTransactionId = effectiveMovement.Id,
+                ledgerEntryId,
+                amount = dispute.Amount.Amount,
+                currency = dispute.Amount.Currency,
+                providerFeeRefunded = refundedFee.Value.Amount
+            }),
+            now,
+            cancellationToken);
+
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyDisputeClosedAsync(
+        NormalizedWebhookAction.DisputeClosed action,
+        CancellationToken cancellationToken)
+    {
+        if (action.Outcome == DisputeStatus.Open)
+            return Error.Validation("Dispute.InvalidOutcome", "Closed dispute outcome must be Won or Lost.");
+
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+
+        var closedAt = PaymentTimestamps.NormalizeUtc(action.ClosedAt);
+        var now = PaymentTimestamps.NormalizeUtc(clock.Now);
+
+        // Global lock order: DisputeIdentity -> Dispute -> Purchase
+        await repository.LockMovementIdentityAsync(
+            action.ProviderAccountId, $"dispute:{action.ExternalDisputeId}", cancellationToken);
+
+        var existingDispute = await aftercareStore.FindDisputeByExternalIdAsync(
+            action.ProviderAccountId, action.ExternalDisputeId, cancellationToken);
+        var dispute = existingDispute is not null
+            ? await aftercareStore.LockDisputeAsync(existingDispute.Id, cancellationToken)
+            : null;
+
+        if (dispute is not null)
+        {
+            if (dispute.PurchaseId != action.PurchaseId || dispute.ProviderAccountId != action.ProviderAccountId)
+                return Error.Conflict("Dispute.PurchaseMismatch", "Dispute does not match the target Purchase.");
+            if (dispute.Amount != amount.Value)
+                return Error.Conflict("Dispute.AmountMismatch", "Dispute closed amount disagrees with existing Dispute.");
+
+            if (dispute.Status == action.Outcome)
+                return false;
+
+            if (dispute.Status != DisputeStatus.Open)
+            {
+                return Error.Conflict("Dispute.OutcomeConflict",
+                    $"Dispute '{dispute.Id}' is already resolved as '{dispute.Status}'.");
+            }
+        }
+
+        var purchase = await aftercareStore.LockPurchaseAsync(action.PurchaseId, cancellationToken);
+        if (purchase is null)
+            return Error.NotFound("Purchase.NotFound", "Target Purchase was not found.");
+        if (purchase.ProviderAccountId != action.ProviderAccountId)
+            return Error.Conflict("Dispute.ProviderAccountMismatch", "Dispute Provider Account does not match the Purchase.");
+        if (purchase.SettlementAmount.Currency != amount.Value.Currency)
+            return Error.Conflict("Dispute.CurrencyMismatch", "Dispute currency must match the Purchase settlement currency.");
+
+        if (dispute is null)
+        {
+            var opened = Dispute.OpenFromProvider(
+                Guid.CreateVersion7(),
+                purchase.Id,
+                purchase.TenantId,
+                action.ProviderAccountId,
+                action.ExternalDisputeId,
+                action.Reason,
+                amount.Value,
+                action.OpenedAt);
+            if (opened.IsError) return opened.Errors;
+
+            dispute = opened.Value;
+            // TR_Disputes_InitialState requires INSERT as Open + flush before transitioning to Won/Lost.
+            await aftercareStore.AddDisputeAsync(dispute, cancellationToken);
+            await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        var resolveResult = action.Outcome == DisputeStatus.Won
+            ? dispute.ResolveWon(closedAt, outcomeNotes: action.OutcomeNotes)
+            : dispute.ResolveLost(closedAt, outcomeNotes: action.OutcomeNotes);
+        if (resolveResult.IsError) return resolveResult.Errors;
+
+        await aftercareStore.UpdateDisputeAsync(dispute, cancellationToken);
+        await aftercareStore.FlushPendingRowsAsync(cancellationToken);
+
+        var auditId = await repository.AddAuditAsync(
+            purchase.TenantId,
+            dispute.Id,
+            action.Outcome == DisputeStatus.Lost ? "DisputeResolvedLost" : "DisputeResolvedWon",
+            JsonSerializer.Serialize(new
+            {
+                disputeId = dispute.Id,
+                purchaseId = purchase.Id,
+                externalDisputeId = dispute.ExternalDisputeId,
+                outcome = dispute.Status.ToString(),
+                amount = dispute.Amount.Amount,
+                currency = dispute.Amount.Currency,
+                closedAt
+            }),
+            now,
+            cancellationToken);
+
+        if (action.Outcome == DisputeStatus.Lost)
+        {
+            var hasDisputeLoss = await aftercareStore.FindLedgerEntryIdByDisputeAndTypeAsync(
+                dispute.Id, LedgerEntryType.DisputeLoss, cancellationToken) is not null;
+
+            if (hasDisputeLoss)
+            {
+                var snapshot = await aftercareStore.GetRefundabilitySnapshotAsync(
+                    purchase.Id, excludeRefundId: null, cancellationToken);
+                var confirmedReversalTotal = snapshot.SucceededRefundsExcludingCurrent
+                    + snapshot.LostDisputeWithdrawnTotal;
+
+                if (confirmedReversalTotal > 0m)
+                {
+                    var purchaseTransition = purchase.RecordLostDispute(
+                        dispute.Amount, confirmedReversalTotal, closedAt);
+                    if (purchaseTransition.IsError) return purchaseTransition.Errors;
+                    await aftercareStore.UpdatePurchaseAsync(purchase, cancellationToken);
+                }
+            }
+
+            var productArn = await aftercareStore.GetPurchaseProductArnAsync(purchase.ProductId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(productArn))
+                return Error.NotFound("Product.NotFound", "Target Product mirror was not found.");
+
+            await publisher.Publish(
+                new PurchaseAccessRevocationRequestedIntegrationEvent(
+                    Guid.NewGuid(),
+                    purchase.TenantId,
+                    purchase.Id,
+                    purchase.UserId,
+                    productArn,
+                    "Dispute",
+                    dispute.Id,
+                    auditId),
+                cancellationToken);
+        }
+
+        await repository.FlushPendingRowsAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<ErrorOr<bool>> ApplyProviderPayoutPaidAsync(
+        Guid? eventId,
+        NormalizedWebhookAction.ProviderPayoutPaid action,
+        CancellationToken cancellationToken)
+    {
+        var amount = Money.Create(action.Amount, action.Currency);
+        if (amount.IsError) return amount.Errors;
+        var fee = Money.Create(action.ProviderFee, action.Currency, allowZero: true);
+        if (fee.IsError) return fee.Errors;
+
+        var now = PaymentTimestamps.NormalizeUtc(clock.Now);
+        var occurredAt = PaymentTimestamps.NormalizeUtc(action.OccurredAt);
+
+        await repository.LockMovementIdentityAsync(action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+        var existing = await repository.FindMovementAsync(action.ProviderAccountId, action.ExternalTransactionId, cancellationToken);
+
+        ProviderTransaction movement;
+        if (existing is not null)
+        {
+            if (existing.Type != ProviderTransactionType.Payout
+                || existing.Direction != ProviderTransactionDirection.Outgoing
+                || existing.Amount != amount.Value
+                || existing.Fee != fee.Value
+                || !string.Equals(existing.ExternalObjectId, action.ExternalPayoutId, StringComparison.Ordinal))
+            {
+                await repository.AddReconciliationFindingAsync(
+                    action.ProviderAccountId,
+                    "LedgerVsProvider",
+                    "Critical",
+                    "ProviderPayoutFieldDisagreement",
+                    existing.Id,
+                    $"Payout '{action.ExternalPayoutId}' ({action.ExternalTransactionId}) disagrees with existing ProviderTransaction '{existing.Id}'.",
+                    now,
+                    cancellationToken);
+                await repository.FlushPendingRowsAsync(cancellationToken);
+                return Error.Conflict("Webhook.MovementDisagrees",
+                    "An existing Payout Provider Transaction disagrees on immutable fields.");
+            }
+
+            if (await repository.FindLedgerEntryIdByTransactionAndTypeAsync(
+                    existing.Id, LedgerEntryType.ProviderPayout, cancellationToken) is not null)
+            {
+                return false;
+            }
+
+            movement = existing;
+        }
+        else
+        {
+            var recorded = ProviderTransaction.Record(
+                Guid.CreateVersion7(),
+                action.ProviderAccountId,
+                eventId,
+                action.ExternalTransactionId,
+                externalPaymentId: null,
+                action.ExternalPayoutId,
+                ProviderTransactionType.Payout,
+                ProviderTransactionDirection.Outgoing,
+                amount.Value,
+                fee.Value,
+                occurredAt,
+                now);
+            if (recorded.IsError) return recorded.Errors;
+
+            movement = recorded.Value;
+            await repository.AddMovementAsync(movement, cancellationToken);
+            await repository.FlushPendingRowsAsync(cancellationToken);
+        }
+
+        await repository.EnsureBankLedgerAccountAsync(amount.Value.Currency, now, cancellationToken);
+        var accounts = await repository.GetPayoutAccountsAsync(action.ProviderAccountId, amount.Value.Currency, cancellationToken);
+
+        if (!accounts.TryGetValue(LedgerAccountRole.Bank, out var bankAccountId)
+            || !accounts.TryGetValue(LedgerAccountRole.ProviderAsset, out var assetAccountId))
+        {
+            return Error.Conflict("Ledger.AccountsMissing",
+                $"Bank or ProviderAsset ledger account for '{amount.Value.Currency}' was not found.");
+        }
+
+        accounts.TryGetValue(LedgerAccountRole.ProviderFees, out var feeAccountId);
+        if (fee.Value.Amount > 0 && feeAccountId == Guid.Empty)
+        {
+            return Error.Conflict("Ledger.AccountsMissing",
+                $"ProviderFees ledger account for '{amount.Value.Currency}' was not found.");
+        }
+
+        var posting = LedgerPostingFactory.ProviderPayout(
+            Guid.CreateVersion7(),
+            action.ProviderAccountId,
+            movement.Id,
+            amount.Value,
+            fee.Value,
+            bankAccountId,
+            assetAccountId,
+            feeAccountId,
+            occurredAt,
+            action.Description ?? $"Stripe payout {action.ExternalPayoutId}");
+        if (posting.IsError) return posting.Errors;
+
+        var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
+        await repository.AddAuditAsync(
+            null,
+            movement.Id,
+            "ProviderPayoutRecorded",
+            JsonSerializer.Serialize(new
+            {
+                providerAccountId = action.ProviderAccountId,
+                externalPayoutId = action.ExternalPayoutId,
+                externalTransactionId = action.ExternalTransactionId,
+                amount = amount.Value.Amount,
+                fee = fee.Value.Amount,
+                currency = amount.Value.Currency,
+                ledgerEntryId
+            }),
+            occurredAt,
+            cancellationToken);
         await repository.FlushPendingRowsAsync(cancellationToken);
         return true;
     }

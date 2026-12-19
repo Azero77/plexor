@@ -198,6 +198,76 @@ public sealed class RequestRefundValidator : AbstractValidator<RequestRefund>
     }
 }
 
+public sealed class CancelRefundRequestValidator : AbstractValidator<CancelRefundRequest>
+{
+    public CancelRefundRequestValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.RefundRequestId).NotEmpty();
+    }
+}
+
+public sealed class ListStudentPurchaseRefundRequestsValidator : AbstractValidator<ListStudentPurchaseRefundRequests>
+{
+    public ListStudentPurchaseRefundRequestsValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.PurchaseId).NotEmpty();
+    }
+}
+
+public sealed class ListStudentRefundRequestsValidator : AbstractValidator<ListStudentRefundRequests>
+{
+    public ListStudentRefundRequestsValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.Limit).InclusiveBetween(1, 200);
+    }
+}
+
+public sealed class ListPlatformRefundRequestsValidator : AbstractValidator<ListPlatformRefundRequests>
+{
+    public ListPlatformRefundRequestsValidator()
+    {
+        RuleFor(x => x.Limit).InclusiveBetween(1, 200);
+    }
+}
+
+public sealed class DecideRefundRequestValidator : AbstractValidator<DecideRefundRequest>
+{
+    public DecideRefundRequestValidator()
+    {
+        RuleFor(x => x.RefundRequestId).NotEmpty();
+        RuleFor(x => x.DecidedByUserId).NotEmpty();
+        RuleFor(x => x.Amount).GreaterThan(0).When(x => x.Amount.HasValue);
+        RuleFor(x => x.ReasonCode).MaximumLength(32).When(x => x.ReasonCode is not null);
+        RuleFor(x => x.DecisionNotes).MaximumLength(1024).When(x => x.DecisionNotes is not null);
+    }
+}
+
+public sealed class IssuePlatformRefundValidator : AbstractValidator<IssuePlatformRefund>
+{
+    public IssuePlatformRefundValidator()
+    {
+        RuleFor(x => x.PurchaseId).NotEmpty();
+        RuleFor(x => x.IssuedByUserId).NotEmpty();
+        RuleFor(x => x.Amount).GreaterThan(0).When(x => x.Amount.HasValue);
+        RuleFor(x => x.ReasonCode).MaximumLength(32).When(x => x.ReasonCode is not null);
+        RuleFor(x => x.Reason).MaximumLength(512).When(x => x.Reason is not null);
+    }
+}
+
+public sealed class RetryRefundValidator : AbstractValidator<RetryRefund>
+{
+    public RetryRefundValidator()
+    {
+        RuleFor(x => x.RefundId).NotEmpty();
+    }
+}
+
 public sealed class ReversePurchaseFromSupportValidator : AbstractValidator<ReversePurchaseFromSupport>
 {
     public ReversePurchaseFromSupportValidator()

@@ -7,6 +7,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Payments.UnitTests" />
+    <InternalsVisibleTo Include="Payments.Tests.Integration" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Persistence\Migrations\*.sql" />
   </ItemGroup>
 
@@ -25,6 +30,7 @@
     </PackageReference>
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Stripe.net" />
   </ItemGroup>
 
 </Project>

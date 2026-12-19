@@ -1,3 +1,5 @@
+using AlphaZero.Modules.Payments.Domain.Finance;
+using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Domain.Reconciliation;
 
 namespace AlphaZero.Modules.Payments.Application.Reconciliation;
@@ -47,6 +49,22 @@ public sealed record ReconciliationFindingPage(
 public sealed record ReconciliationAccountTarget(
     Guid ProviderAccountId,
     string ProviderName);
+
+public sealed record StoredMovementSnapshot(
+    Guid Id,
+    string ExternalTransactionId,
+    ProviderTransactionType Type,
+    ProviderTransactionDirection Direction,
+    decimal Amount,
+    string Currency,
+    decimal FeeAmount,
+    string? ExternalObjectId,
+    string? ExternalPaymentId);
+
+public sealed record StalePendingCheckoutSnapshot(
+    Guid SessionId,
+    string? ExternalCheckoutId,
+    DateTime CreatedAt);
 
 public interface IReconciliationStore
 {
@@ -117,5 +135,20 @@ public interface IReconciliationStore
         Guid findingId,
         Guid resolvedByUserId,
         DateTime resolvedAt,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyDictionary<string, StoredMovementSnapshot>> FindMovementsByExternalIdsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<string> externalTransactionIds,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<StalePendingCheckoutSnapshot>> ListPendingCheckoutSessionsForProviderAsync(
+        Guid providerAccountId,
+        DateTime createdBeforeUtc,
+        int limit,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(
+        Guid providerAccountId,
         CancellationToken cancellationToken);
 }

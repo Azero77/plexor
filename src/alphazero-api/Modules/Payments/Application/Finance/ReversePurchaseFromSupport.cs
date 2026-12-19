@@ -173,7 +173,7 @@ public sealed class ReversePurchaseFromSupportHandler(
         var refundability = await aftercareStore.GetRefundabilitySnapshotAsync(
             purchase.Id, excludeRefundId: refund.Id, cancellationToken);
         var confirmedReversalTotal = refundability.SucceededRefundsExcludingCurrent
-            + refundability.WithdrawnUnreinstatedDisputeExposure
+            + refundability.LostDisputeWithdrawnTotal
             + refund.Amount.Amount;
 
         var purchaseTransition = purchase.RecordConfirmedRefund(

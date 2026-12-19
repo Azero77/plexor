@@ -205,6 +205,19 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         evidenceReference = "ev-perm-rev"
                     }),
                 "payments:ApproveReview", "app", "app"),
+            ("GET /payments/refund-requests", await _client.GetAsync("/payments/refund-requests"),
+                "payments:IssueRefund", "app", "app"),
+            ("POST /payments/refund-requests/{id}/decide", await _client.PostAsJsonAsync(
+                    $"/payments/refund-requests/{randomId}/decide",
+                    new { approve = false, decisionNotes = "nope" }),
+                "payments:IssueRefund", "app", "app"),
+            ("POST /payments/purchases/{id}/refunds", await _client.PostAsJsonAsync(
+                    $"/payments/purchases/{randomId}/refunds",
+                    new { reasonCode = "Other", reason = "direct" }),
+                "payments:IssueRefund", "app", "app"),
+            ("POST /payments/refunds/{id}/retry", await _client.PostAsJsonAsync(
+                    $"/payments/refunds/{randomId}/retry", new { }),
+                "payments:IssueRefund", "app", "app"),
         };
 
         foreach (var (route, response, _, _, _) in responses)
@@ -250,6 +263,12 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             new { externalTransactionId = "out-missing", occurredAt = DateTime.UtcNow, evidenceReference = "ev" });
         var resolveReversal = await _client.PostAsJsonAsync($"/payments/review-cases/{missingId}/resolve-reversal",
             new { externalTransactionId = "out-missing-rev", occurredAt = DateTime.UtcNow, evidenceReference = "ev" });
+        var listRefundRequests = await _client.GetAsync("/payments/refund-requests");
+        var decideRefundRequest = await _client.PostAsJsonAsync($"/payments/refund-requests/{missingId}/decide",
+            new { approve = false, decisionNotes = "missing" });
+        var issuePlatformRefund = await _client.PostAsJsonAsync($"/payments/purchases/{missingId}/refunds",
+            new { reasonCode = "Other", reason = "missing" });
+        var retryRefund = await _client.PostAsJsonAsync($"/payments/refunds/{missingId}/retry", new { });
 
         products.StatusCode.Should().Be(HttpStatusCode.OK);
         createPrice.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -267,6 +286,10 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
         resolveApply.StatusCode.Should().Be(HttpStatusCode.NotFound);
         resolveReturn.StatusCode.Should().Be(HttpStatusCode.NotFound);
         resolveReversal.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        listRefundRequests.StatusCode.Should().Be(HttpStatusCode.OK);
+        decideRefundRequest.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        issuePlatformRefund.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        retryRefund.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -287,6 +310,12 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await anonClient.PostAsJsonAsync($"/payments/purchases/{Guid.NewGuid()}/refund-requests",
                 new { reason = "Changed my mind" }))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await anonClient.PostAsJsonAsync($"/payments/refund-requests/{Guid.NewGuid()}/cancel", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await anonClient.GetAsync("/payments/refund-requests/me"))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await anonClient.GetAsync($"/payments/purchases/{Guid.NewGuid()}/refund-requests"))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 }

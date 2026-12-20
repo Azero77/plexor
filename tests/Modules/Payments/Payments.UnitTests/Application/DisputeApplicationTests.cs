@@ -280,7 +280,7 @@ public sealed class DisputeApplicationTests
         public Task<Refund?> LockRefundByReviewCaseAsync(Guid reviewCaseId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
         public Task<Refund?> LockRefundAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult(Refunds.GetValueOrDefault(refundId));
         public Task<Refund?> FindRefundByIdAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult(Refunds.GetValueOrDefault(refundId));
-        public Task<Refund?> FindRefundByExternalIdAsync(string externalRefundId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
+        public Task<Refund?> FindRefundByExternalIdAsync(Guid providerAccountId, string externalRefundId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
         public Task AddRefundAsync(Refund refund, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task UpdateRefundAsync(Refund refund, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<ProviderAccountRefundSnapshot?> GetProviderAccountForRefundAsync(Guid providerAccountId, CancellationToken cancellationToken) => Task.FromResult<ProviderAccountRefundSnapshot?>(null);

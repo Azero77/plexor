@@ -287,6 +287,69 @@ public sealed class StripePayoutsAndReconciliationTests : IClassFixture<StripePa
             ("pa", env.AccountId))).Should().Be("Active");
     }
 
+    [Fact]
+    public async Task Payout_paid_with_disagreeing_immutable_fields_commits_ProviderPayoutFieldDisagreement_finding_and_audit()
+    {
+        var env = await SetupStripePurchaseAsync(priceAmount: 100.00m);
+        using var webhookClient = _factory.CreateClient();
+
+        var poId = $"po_disagree_{Guid.NewGuid():N}";
+        var btPoId = $"txn_po_disagree_{Guid.NewGuid():N}";
+
+        // First payout.paid: 60.00 USD, fee 1.50 USD
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == $"/v1/balance_transactions/{btPoId}")
+            {
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""
+                    {"id":"{{btPoId}}","object":"balance_transaction","amount":-6000,"currency":"usd","fee":150,"net":-6150,"created":1797595400}
+                    """);
+            }
+            return StripeTestHttpHandler.Json(HttpStatusCode.NotFound, "{}");
+        };
+
+        var initialPayload = $$"""
+            {"id":"evt_po_ok_{{Guid.NewGuid():N}}","object":"event","created":1797595400,"livemode":false,"type":"payout.paid","data":{"object":{"id":"{{poId}}","object":"payout","status":"paid","amount":6000,"currency":"usd","balance_transaction":"{{btPoId}}","arrival_date":1797595400} } }
+            """;
+        (await SendAndAwaitWebhookAsync(webhookClient, initialPayload)).Should().Be("Processed");
+
+        // Second payout.paid with the SAME BalanceTransaction ID but disagreeing immutable amount (55.00 USD vs stored 60.00 USD)
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == $"/v1/balance_transactions/{btPoId}")
+            {
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""
+                    {"id":"{{btPoId}}","object":"balance_transaction","amount":-5500,"currency":"usd","fee":150,"net":-5650,"created":1797595400}
+                    """);
+            }
+            return StripeTestHttpHandler.Json(HttpStatusCode.NotFound, "{}");
+        };
+
+        var disagreePayload = $$"""
+            {"id":"evt_po_bad_{{Guid.NewGuid():N}}","object":"event","created":1797595410,"livemode":false,"type":"payout.paid","data":{"object":{"id":"{{poId}}","object":"payout","status":"paid","amount":5500,"currency":"usd","balance_transaction":"{{btPoId}}","arrival_date":1797595400} } }
+            """;
+        (await SendAndAwaitWebhookAsync(webhookClient, disagreePayload)).Should().Be("Processed");
+
+        // Verify the Critical ProviderPayoutFieldDisagreement finding persisted (was NOT rolled back by TransactionalBehavior)
+        (await ScalarSqlAsync<long>(
+            """
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId" = @pa
+              AND f."Severity" = 'Critical'
+              AND f."Kind" = 'ProviderPayoutFieldDisagreement';
+            """, ("pa", env.AccountId))).Should().Be(1);
+
+        // Verify original ProviderTransaction remained immutable at 60.00 USD and only one LedgerEntry exists
+        (await ScalarSqlAsync<decimal>(
+            """SELECT "Amount" FROM "Payments"."ProviderTransactions" WHERE "ProviderAccountId" = @pa AND "ExternalTransactionId" = @tx;""",
+            ("pa", env.AccountId), ("tx", btPoId))).Should().Be(60.00m);
+
+        (await ScalarSqlAsync<long>(
+            """SELECT count(*) FROM "Payments"."LedgerEntries" WHERE "ProviderAccountId" = @pa AND "Type" = 'ProviderPayout';""",
+            ("pa", env.AccountId))).Should().Be(1);
+    }
+
     private async Task<StripeEnv> SetupStripePurchaseAsync(decimal priceAmount)
     {
         var tenantId = Guid.NewGuid();

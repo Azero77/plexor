@@ -26,7 +26,12 @@ internal sealed class StripeRefundProvider(
             bypassCache: false,
             cancellationToken: cancellationToken);
         if (apiKey.IsError)
-            return Error.Conflict("Refund.ProviderAmbiguous", apiKey.FirstError.Description);
+        {
+            logger.LogWarning(
+                "Unable to resolve Stripe API credential secret '{SecretName}' for RefundId {RefundId}: {Code} - {Description}",
+                request.CredentialSecretName, request.RefundId, apiKey.FirstError.Code, apiKey.FirstError.Description);
+            return Error.Conflict("Refund.ProviderAmbiguous", "Stripe API credential is unavailable.");
+        }
 
         var client = clientFactory.Create(apiKey.Value);
         var refundService = new RefundService(client);
@@ -76,14 +81,14 @@ internal sealed class StripeRefundProvider(
             logger.LogWarning(ex,
                 "Stripe definitively rejected refund {RefundId} ({Code}): {Message}",
                 request.RefundId, codeSuffix, ex.Message);
-            return Error.Validation($"Refund.ProviderRejected.{codeSuffix}", ex.Message);
+            return Error.Validation($"Refund.ProviderRejected.{codeSuffix}", "Stripe rejected the refund request.");
         }
         catch (StripeException ex)
         {
             logger.LogWarning(ex,
                 "Stripe refund call ambiguous/transient for RefundId {RefundId} (Status {StatusCode}).",
                 request.RefundId, ex.HttpStatusCode);
-            return Error.Conflict("Refund.ProviderAmbiguous", ex.Message);
+            return Error.Conflict("Refund.ProviderAmbiguous", "Stripe refund request failed transiently or had an ambiguous outcome.");
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {

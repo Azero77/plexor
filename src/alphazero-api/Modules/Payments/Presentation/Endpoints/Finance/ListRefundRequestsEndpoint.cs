@@ -24,6 +24,7 @@ public sealed class ListRefundRequestsEndpointSummary : Summary<ListRefundReques
         Description = "Lists refund requests across tenants or scoped by tenant, purchase, and status for platform finance operators.";
         Response<IReadOnlyList<RefundRequestItem>>(StatusCodes.Status200OK, "Refund requests returned.");
         Response<ProblemDetails>(StatusCodes.Status400BadRequest, "Invalid filter or limit.");
+        Response<ProblemDetails>(StatusCodes.Status401Unauthorized, "Missing or invalid authentication credentials.");
         Response<ProblemDetails>(StatusCodes.Status403Forbidden, "Missing payments:IssueRefund permission or invalid tenant scope.");
     }
 }

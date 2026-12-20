@@ -423,8 +423,8 @@ public sealed class RefundApplicationTests
             Task.FromResult(Refunds.GetValueOrDefault(refundId));
         public Task<Refund?> FindRefundByIdAsync(Guid refundId, CancellationToken cancellationToken) =>
             Task.FromResult(Refunds.GetValueOrDefault(refundId));
-        public Task<Refund?> FindRefundByExternalIdAsync(string externalRefundId, CancellationToken cancellationToken) =>
-            Task.FromResult(Refunds.Values.FirstOrDefault(r => r.ExternalRefundId == externalRefundId));
+        public Task<Refund?> FindRefundByExternalIdAsync(Guid providerAccountId, string externalRefundId, CancellationToken cancellationToken) =>
+            Task.FromResult(Refunds.Values.FirstOrDefault(r => r.ProviderAccountId == providerAccountId && r.ExternalRefundId == externalRefundId));
         public Task AddRefundAsync(Refund refund, CancellationToken cancellationToken)
         {
             Refunds[refund.Id] = refund;

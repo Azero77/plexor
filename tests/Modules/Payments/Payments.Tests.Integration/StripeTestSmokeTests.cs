@@ -3,10 +3,12 @@ using System.Text;
 using AlphaZero.API;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Providers;
+using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Domain.Aftercare;
 using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Domain.Providers;
+using AlphaZero.Modules.Payments.Domain.Reconciliation;
 using AlphaZero.Modules.Payments.Infrastructure.Providers.Stripe;
 using AlphaZero.Shared.Domain;
 using ErrorOr;
@@ -174,6 +176,44 @@ public sealed class StripeTestSmokeTests(ITestOutputHelper output)
         verified.IsError.Should().BeFalse();
         verified.Value.Livemode.Should().BeFalse();
         verified.Value.ProviderAccountId.Should().Be(lookup.AccountId);
+
+        // Normalize the verified payment_intent.succeeded event -> Ignored
+        var storedWebhook = new StoredProviderWebhook(
+            Guid.CreateVersion7(),
+            "stripe",
+            verified.Value.ProviderAccountId,
+            verified.Value.ExternalEventId,
+            verified.Value.EventType,
+            verified.Value.ExternalObjectId,
+            verified.Value.Environment,
+            verified.Value.Livemode,
+            DeliveryCount: 1,
+            ReceivedAt: DateTime.UtcNow,
+            ProcessedAt: null,
+            ProcessingOutcome: null,
+            PayloadJson: testEventJson);
+        var normalized = await normalizer.NormalizeAsync(storedWebhook, CancellationToken.None);
+        normalized.IsError.Should().BeFalse();
+        normalized.Value.Should().ContainSingle()
+            .Which.Should().BeOfType<NormalizedWebhookAction.Ignored>();
+        output.WriteLine($"Verified NormalizeAsync returned Ignored for {verified.Value.EventType}");
+
+        // 5. Live StripeReconciler ProviderHealth check against Stripe Test Mode
+        var reconciler = new StripeReconciler(
+            lookup,
+            secrets,
+            clientFactory,
+            normalizer,
+            new SmokeReconciliationStore(),
+            opts,
+            clock,
+            NullLogger<StripeReconciler>.Instance);
+        var healthResult = await reconciler.ReconcileAsync(
+            lookup.AccountId, ReconciliationRunKind.ProviderHealth, CancellationToken.None);
+        healthResult.IsError.Should().BeFalse();
+        healthResult.Value.Status.Should().Be(ReconciliationRunStatus.Completed);
+        healthResult.Value.AccountHealthy.Should().BeTrue();
+        output.WriteLine($"Verified StripeReconciler ProviderHealth status={healthResult.Value.Status}, healthy={healthResult.Value.AccountHealthy}");
     }
 
     private static string SignStripePayload(string payload, string secret, DateTimeOffset timestamp)
@@ -223,6 +263,27 @@ public sealed class StripeTestSmokeTests(ITestOutputHelper output)
     private sealed class SystemClock : IClock
     {
         public DateTime Now => DateTime.UtcNow;
+    }
+
+    private sealed class SmokeReconciliationStore : IReconciliationStore
+    {
+        public Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(Guid providerAccountId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>(["USD"]);
+
+        public Task<IReadOnlyList<ReconciliationAccountTarget>> ListActiveOrDegradedAccountsAsync(string? providerName, Guid? providerAccountId, CancellationToken ct) => throw new NotImplementedException();
+        public Task CreateRunAsync(Guid runId, Guid? providerAccountId, ReconciliationRunKind kind, DateTime startedAt, string triggeredBy, CancellationToken ct) => throw new NotImplementedException();
+        public Task CompleteRunAsync(Guid runId, ReconciliationRunStatus status, DateTime finishedAt, string? countsJson, CancellationToken ct) => throw new NotImplementedException();
+        public Task AddFindingsAsync(Guid runId, IReadOnlyList<NewReconciliationFinding> findings, CancellationToken ct) => throw new NotImplementedException();
+        public Task<Guid> RecordAnomalyRunAsync(Guid providerAccountId, ReconciliationRunKind kind, string triggeredBy, IReadOnlyList<NewReconciliationFinding> findings, DateTime now, CancellationToken ct) => throw new NotImplementedException();
+        public Task<bool> HasUnresolvedCriticalHealthOrDriftFindingsAsync(Guid providerAccountId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<DateTime?> GetLastSyncedUntilAsync(Guid providerAccountId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<IReadOnlyDictionary<string, decimal>> GetLedgerProviderAssetBalancesAsync(Guid providerAccountId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<IReadOnlyDictionary<string, StoredMovementSnapshot>> FindMovementsByExternalIdsAsync(Guid providerAccountId, IReadOnlyCollection<string> externalTransactionIds, CancellationToken ct) => throw new NotImplementedException();
+        public Task<IReadOnlyList<StalePendingCheckoutSnapshot>> ListPendingCheckoutSessionsForProviderAsync(Guid providerAccountId, DateTime createdBeforeUtc, int limit, CancellationToken ct) => throw new NotImplementedException();
+        public Task<ReconciliationRunDto?> GetRunAsync(Guid runId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<ReconciliationRunPage> ListRunsAsync(Guid? providerAccountId, ReconciliationRunKind? kind, int page, int pageSize, CancellationToken ct) => throw new NotImplementedException();
+        public Task<ReconciliationFindingPage> ListFindingsAsync(Guid? runId, Guid? providerAccountId, ReconciliationFindingSeverity? severity, bool? unresolvedOnly, int page, int pageSize, CancellationToken ct) => throw new NotImplementedException();
+        public Task<ReconciliationFindingDto?> ResolveFindingAsync(Guid findingId, Guid resolvedByUserId, DateTime resolvedAt, CancellationToken ct) => throw new NotImplementedException();
     }
 }
 

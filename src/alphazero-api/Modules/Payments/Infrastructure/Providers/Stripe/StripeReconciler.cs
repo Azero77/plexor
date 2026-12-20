@@ -28,6 +28,7 @@ internal sealed class StripeReconciler(
     IClock clock,
     ILogger<StripeReconciler> logger) : IProviderReconciler
 {
+    private const int MaxReconciliationPages = 20;
     private static readonly string[] FailedOrCanceledPayoutStatuses = ["failed", "canceled"];
 
     public string ProviderName => "stripe";
@@ -171,48 +172,81 @@ internal sealed class StripeReconciler(
         var startAtUtc = PaymentTimestamps.NormalizeUtc(anchor).Subtract(overlap);
         var pageLimit = Math.Clamp(options.ReconciliationPageLimit, 1, 100);
 
-        StripeList<BalanceTransaction> btList;
-        StripeList<Session> sessionList;
-        StripeList<StripeRefund> refundList;
-        StripeList<StripeDispute> disputeList;
-        StripeList<StripePayout> payoutList;
+        List<BalanceTransaction> btList;
+        List<Session> sessionList;
+        List<StripeRefund> refundList;
+        List<StripeDispute> disputeList;
+        List<StripePayout> payoutList;
         IReadOnlyList<StalePendingCheckoutSnapshot> staleCandidates;
 
         try
         {
             var dateFilter = new DateRangeOptions { GreaterThanOrEqual = startAtUtc };
-            btList = await new BalanceTransactionService(client).ListAsync(
-                new BalanceTransactionListOptions { Created = dateFilter, Limit = pageLimit }, cancellationToken: cancellationToken);
-            sessionList = await new SessionService(client).ListAsync(
-                new SessionListOptions
-                {
-                    Created = dateFilter,
-                    Limit = pageLimit,
-                    Expand = ["data.payment_intent.latest_charge.balance_transaction"]
-                }, cancellationToken: cancellationToken);
-            refundList = await new RefundService(client).ListAsync(
-                new RefundListOptions
-                {
-                    Created = dateFilter,
-                    Limit = pageLimit,
-                    Expand = ["data.balance_transaction"]
-                }, cancellationToken: cancellationToken);
-            disputeList = await new DisputeService(client).ListAsync(
-                new DisputeListOptions { Created = dateFilter, Limit = pageLimit }, cancellationToken: cancellationToken);
-            payoutList = await new PayoutService(client).ListAsync(
-                new PayoutListOptions
-                {
-                    Created = dateFilter,
-                    Limit = pageLimit,
-                    Expand = ["data.balance_transaction"]
-                }, cancellationToken: cancellationToken);
+            var btService = new BalanceTransactionService(client);
+            btList = await ListAllAsync(
+                startingAfter => btService.ListAsync(
+                    new BalanceTransactionListOptions
+                    {
+                        Created = dateFilter,
+                        Limit = pageLimit,
+                        StartingAfter = startingAfter
+                    }, cancellationToken: cancellationToken),
+                cancellationToken);
+
+            var sessionServiceList = new SessionService(client);
+            sessionList = await ListAllAsync(
+                startingAfter => sessionServiceList.ListAsync(
+                    new SessionListOptions
+                    {
+                        Created = dateFilter,
+                        Limit = pageLimit,
+                        StartingAfter = startingAfter,
+                        Expand = ["data.payment_intent.latest_charge.balance_transaction"]
+                    }, cancellationToken: cancellationToken),
+                cancellationToken);
+
+            var refundService = new RefundService(client);
+            refundList = await ListAllAsync(
+                startingAfter => refundService.ListAsync(
+                    new RefundListOptions
+                    {
+                        Created = dateFilter,
+                        Limit = pageLimit,
+                        StartingAfter = startingAfter,
+                        Expand = ["data.balance_transaction"]
+                    }, cancellationToken: cancellationToken),
+                cancellationToken);
+
+            var disputeServiceList = new DisputeService(client);
+            disputeList = await ListAllAsync(
+                startingAfter => disputeServiceList.ListAsync(
+                    new DisputeListOptions
+                    {
+                        Created = dateFilter,
+                        Limit = pageLimit,
+                        StartingAfter = startingAfter
+                    }, cancellationToken: cancellationToken),
+                cancellationToken);
+
+            var payoutServiceList = new PayoutService(client);
+            payoutList = await ListAllAsync(
+                startingAfter => payoutServiceList.ListAsync(
+                    new PayoutListOptions
+                    {
+                        Created = dateFilter,
+                        Limit = pageLimit,
+                        StartingAfter = startingAfter,
+                        Expand = ["data.balance_transaction"]
+                    }, cancellationToken: cancellationToken),
+                cancellationToken);
+
             staleCandidates = await reconciliationStore.ListPendingCheckoutSessionsForProviderAsync(
                 account.ProviderAccountId,
                 utcNow.AddMinutes(-30),
                 options.MaxStaleSessionChecks,
                 cancellationToken);
         }
-        catch (Exception ex) when (IsStripeUpstreamException(ex))
+        catch (Exception ex) when (IsStripeUpstreamException(ex, cancellationToken))
         {
             return MapUpstreamFailureOutcome(account.ProviderAccountId, ex);
         }
@@ -222,17 +256,15 @@ internal sealed class StripeReconciler(
         var staleExpiredSessionIds = new List<Guid>();
         var discoveredTxIds = new HashSet<string>(StringComparer.Ordinal);
         var coveredBtIds = new HashSet<string>(StringComparer.Ordinal);
-        var hydratedDisputes = new List<StripeDispute>(disputeList.Data?.Count ?? 0);
+        var hydratedDisputes = new List<StripeDispute>(disputeList.Count);
 
-        // Pre-fetch disputes needing balance_transactions if status indicates money movement and list payload lacked them.
-        if (disputeList.Data is { Count: > 0 })
+        // Pre-fetch disputes needing balance_transactions whenever the list payload lacked them.
+        if (disputeList.Count > 0)
         {
             var disputeService = new DisputeService(client);
-            foreach (var d in disputeList.Data)
+            foreach (var d in disputeList)
             {
-                if ((d.BalanceTransactions is null || d.BalanceTransactions.Count == 0)
-                    && btList.Data?.Any(bt => string.Equals(bt.ReportingCategory, "dispute", StringComparison.OrdinalIgnoreCase)
-                                            || string.Equals(bt.ReportingCategory, "dispute_reversal", StringComparison.OrdinalIgnoreCase)) == true)
+                if (d.BalanceTransactions is null || d.BalanceTransactions.Count == 0)
                 {
                     try
                     {
@@ -243,7 +275,7 @@ internal sealed class StripeReconciler(
                         hydratedDisputes.Add(hydrated);
                         continue;
                     }
-                    catch (Exception ex) when (IsStripeUpstreamException(ex))
+                    catch (Exception ex) when (IsStripeUpstreamException(ex, cancellationToken))
                     {
                         return MapUpstreamFailureOutcome(account.ProviderAccountId, ex);
                     }
@@ -253,23 +285,17 @@ internal sealed class StripeReconciler(
         }
 
         var allCandidateBtIds = new HashSet<string>(StringComparer.Ordinal);
-        if (btList.Data is not null)
+        foreach (var bt in btList)
         {
-            foreach (var bt in btList.Data)
-            {
-                if (!string.IsNullOrWhiteSpace(bt.Id))
-                    allCandidateBtIds.Add(bt.Id);
-            }
+            if (!string.IsNullOrWhiteSpace(bt.Id))
+                allCandidateBtIds.Add(bt.Id);
         }
-        if (refundList.Data is not null)
+        foreach (var r in refundList)
         {
-            foreach (var r in refundList.Data)
-            {
-                if (!string.IsNullOrWhiteSpace(r.BalanceTransactionId))
-                    allCandidateBtIds.Add(r.BalanceTransactionId);
-                if (r.BalanceTransaction is { Id: not null } rbt)
-                    allCandidateBtIds.Add(rbt.Id);
-            }
+            if (!string.IsNullOrWhiteSpace(r.BalanceTransactionId))
+                allCandidateBtIds.Add(r.BalanceTransactionId);
+            if (r.BalanceTransaction is { Id: not null } rbt)
+                allCandidateBtIds.Add(rbt.Id);
         }
         foreach (var d in hydratedDisputes)
         {
@@ -280,15 +306,12 @@ internal sealed class StripeReconciler(
                     allCandidateBtIds.Add(bt.Id);
             }
         }
-        if (payoutList.Data is not null)
+        foreach (var p in payoutList)
         {
-            foreach (var p in payoutList.Data)
-            {
-                if (!string.IsNullOrWhiteSpace(p.BalanceTransactionId))
-                    allCandidateBtIds.Add(p.BalanceTransactionId);
-                if (p.BalanceTransaction is { Id: not null } pbt)
-                    allCandidateBtIds.Add(pbt.Id);
-            }
+            if (!string.IsNullOrWhiteSpace(p.BalanceTransactionId))
+                allCandidateBtIds.Add(p.BalanceTransactionId);
+            if (p.BalanceTransaction is { Id: not null } pbt)
+                allCandidateBtIds.Add(pbt.Id);
         }
 
         var existingMovements = await reconciliationStore.FindMovementsByExternalIdsAsync(
@@ -297,7 +320,7 @@ internal sealed class StripeReconciler(
             cancellationToken);
 
         // 1. Check BalanceTransactions against existing ProviderTransactions for immutable field disagreements.
-        var btById = (btList.Data ?? [])
+        var btById = btList
             .Where(bt => !string.IsNullOrWhiteSpace(bt.Id))
             .GroupBy(bt => bt.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -330,10 +353,8 @@ internal sealed class StripeReconciler(
 
         // 2. Reconcile paid Checkout Sessions.
         var handledSessionIds = new HashSet<string>(StringComparer.Ordinal);
-        if (sessionList.Data is not null)
+        foreach (var session in sessionList)
         {
-            foreach (var session in sessionList.Data)
-            {
                 if (!string.IsNullOrWhiteSpace(session.Id))
                     handledSessionIds.Add(session.Id);
 
@@ -366,14 +387,11 @@ internal sealed class StripeReconciler(
                 }
 
                 TrackDiscoveredBtAction(actionResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
-            }
         }
 
         // 3. Reconcile Refunds.
-        if (refundList.Data is not null)
+        foreach (var refund in refundList)
         {
-            foreach (var refund in refundList.Data)
-            {
                 var statusLower = refund.Status?.Trim().ToLowerInvariant();
                 if (statusLower is not ("succeeded" or "failed" or "canceled"))
                     continue;
@@ -398,7 +416,6 @@ internal sealed class StripeReconciler(
                 }
 
                 TrackDiscoveredBtAction(actionResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
-            }
         }
 
         // 4. Reconcile Disputes.
@@ -454,10 +471,8 @@ internal sealed class StripeReconciler(
         }
 
         // 5. Reconcile Payouts.
-        if (payoutList.Data is not null)
+        foreach (var payout in payoutList)
         {
-            foreach (var payout in payoutList.Data)
-            {
                 if (string.Equals(payout.Status, "paid", StringComparison.OrdinalIgnoreCase))
                 {
                     var payoutResult = await normalizer.NormalizePaidPayoutAsync(
@@ -491,7 +506,6 @@ internal sealed class StripeReconciler(
                             pa.Detail));
                     }
                 }
-            }
         }
 
         // 6. Check any remaining Charge/Payment BalanceTransactions not covered by Checkout Sessions -> UnappliedReceipt.
@@ -572,7 +586,7 @@ internal sealed class StripeReconciler(
             {
                 staleExpiredSessionIds.Add(candidate.SessionId);
             }
-            catch (Exception ex) when (IsStripeUpstreamException(ex))
+            catch (Exception ex) when (IsStripeUpstreamException(ex, cancellationToken))
             {
                 findings.Add(new NewReconciliationFinding(
                     ReconciliationFindingSeverity.Warning,
@@ -588,7 +602,7 @@ internal sealed class StripeReconciler(
                 ? ProviderAccountHealthAction.TryRecover
                 : ProviderAccountHealthAction.None;
 
-        var transactionsChecked = btList.Data?.Count ?? 0;
+        var transactionsChecked = btList.Count;
 
         return new ProviderReconciliationOutcome(
             ReconciliationRunStatus.Completed,
@@ -617,9 +631,9 @@ internal sealed class StripeReconciler(
         {
             NormalizedWebhookAction.ExactCapture cap => (TxId: cap.ExternalTransactionId, Type: ProviderTransactionType.Capture, Direction: ProviderTransactionDirection.Incoming, Amount: cap.SettlementGross, Currency: cap.SettlementCurrency, Fee: cap.ProviderFee, ObjectId: cap.ExternalObjectId),
             NormalizedWebhookAction.UnappliedReceipt un => (TxId: un.ExternalTransactionId, Type: un.TransactionType, Direction: ProviderTransactionDirection.Incoming, Amount: un.Amount, Currency: un.Currency, Fee: un.ProviderFee, ObjectId: un.ExternalObjectId),
-            NormalizedWebhookAction.RefundNotice rn when !string.IsNullOrWhiteSpace(rn.ExternalTransactionId) => (TxId: rn.ExternalTransactionId!, Type: ProviderTransactionType.Refund, Direction: ProviderTransactionDirection.Outgoing, Amount: rn.Amount, Currency: rn.Currency, Fee: 0m, ObjectId: rn.ExternalObjectId),
+            NormalizedWebhookAction.RefundNotice rn when !string.IsNullOrWhiteSpace(rn.ExternalTransactionId) => (TxId: rn.ExternalTransactionId!, Type: ProviderTransactionType.Refund, Direction: ProviderTransactionDirection.Outgoing, Amount: rn.Amount, Currency: rn.Currency, Fee: rn.ProviderFeeRefunded, ObjectId: rn.ExternalObjectId),
             NormalizedWebhookAction.DisputeFundsWithdrawn dw => (TxId: dw.ExternalTransactionId, Type: ProviderTransactionType.DisputeWithdrawal, Direction: ProviderTransactionDirection.Outgoing, Amount: dw.Amount, Currency: dw.Currency, Fee: dw.ProviderDisputeFee, ObjectId: dw.ExternalObjectId),
-            NormalizedWebhookAction.DisputeFundsReinstated dr => (TxId: dr.ExternalTransactionId, Type: ProviderTransactionType.DisputeReinstatement, Direction: ProviderTransactionDirection.Incoming, Amount: dr.Amount, Currency: dr.Currency, Fee: 0m, ObjectId: dr.ExternalObjectId),
+            NormalizedWebhookAction.DisputeFundsReinstated dr => (TxId: dr.ExternalTransactionId, Type: ProviderTransactionType.DisputeReinstatement, Direction: ProviderTransactionDirection.Incoming, Amount: dr.Amount, Currency: dr.Currency, Fee: dr.ProviderFeeRefunded, ObjectId: dr.ExternalObjectId),
             NormalizedWebhookAction.ProviderPayoutPaid pp => (TxId: pp.ExternalTransactionId, Type: ProviderTransactionType.Payout, Direction: ProviderTransactionDirection.Outgoing, Amount: pp.Amount, Currency: pp.Currency, Fee: pp.ProviderFee, ObjectId: (string?)pp.ExternalPayoutId),
             _ => default
         };
@@ -679,7 +693,7 @@ internal sealed class StripeReconciler(
                         .GetAsync(cancellationToken: cancellationToken);
                     return (retryBalance, null);
                 }
-                catch (Exception retryEx) when (IsStripeUpstreamException(retryEx))
+                catch (Exception retryEx) when (IsStripeUpstreamException(retryEx, cancellationToken))
                 {
                     return (null, MapUpstreamFailureOutcome(account.ProviderAccountId, retryEx));
                 }
@@ -687,7 +701,7 @@ internal sealed class StripeReconciler(
 
             return (null, MapUpstreamFailureOutcome(account.ProviderAccountId, ex));
         }
-        catch (Exception ex) when (IsStripeUpstreamException(ex))
+        catch (Exception ex) when (IsStripeUpstreamException(ex, cancellationToken))
         {
             return (null, MapUpstreamFailureOutcome(account.ProviderAccountId, ex));
         }
@@ -705,22 +719,26 @@ internal sealed class StripeReconciler(
 
         foreach (var status in new[] { "pending", "in_transit" })
         {
-            StripeList<StripePayout> list;
+            List<StripePayout> payouts;
             try
             {
-                list = await payoutService.ListAsync(
-                    new PayoutListOptions { Status = status, Limit = limit },
-                    cancellationToken: cancellationToken);
+                payouts = await ListAllAsync(
+                    startingAfter => payoutService.ListAsync(
+                        new PayoutListOptions
+                        {
+                            Status = status,
+                            Limit = limit,
+                            StartingAfter = startingAfter
+                        },
+                        cancellationToken: cancellationToken),
+                    cancellationToken);
             }
-            catch (Exception ex) when (IsStripeUpstreamException(ex))
+            catch (Exception ex) when (IsStripeUpstreamException(ex, cancellationToken))
             {
                 return (totals, MapUpstreamFailureOutcome(providerAccountId, ex));
             }
 
-            if (list.Data is null)
-                continue;
-
-            foreach (var payout in list.Data)
+            foreach (var payout in payouts)
             {
                 if (payout.Amount <= 0 || string.IsNullOrWhiteSpace(payout.Currency))
                     continue;
@@ -774,8 +792,38 @@ internal sealed class StripeReconciler(
             .ToArray();
     }
 
-    private static bool IsStripeUpstreamException(Exception ex) =>
-        ex is StripeException or HttpRequestException or TaskCanceledException;
+    private static async Task<List<T>> ListAllAsync<T>(
+        Func<string?, Task<StripeList<T>>> fetchPage,
+        CancellationToken cancellationToken) where T : IHasId
+    {
+        var results = new List<T>();
+        string? startingAfter = null;
+
+        for (var pageIndex = 0; pageIndex < MaxReconciliationPages; pageIndex++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var page = await fetchPage(startingAfter);
+            if (page.Data is null || page.Data.Count == 0)
+                break;
+
+            results.AddRange(page.Data);
+
+            if (!page.HasMore)
+                break;
+
+            var lastId = page.Data[^1].Id;
+            if (string.IsNullOrWhiteSpace(lastId) || string.Equals(lastId, startingAfter, StringComparison.Ordinal))
+                break;
+
+            startingAfter = lastId;
+        }
+
+        return results;
+    }
+
+    private static bool IsStripeUpstreamException(Exception ex, CancellationToken cancellationToken) =>
+        ex is StripeException or HttpRequestException
+        || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested);
 
     private static ProviderReconciliationOutcome MapUpstreamFailureOutcome(Guid providerAccountId, Exception ex)
     {

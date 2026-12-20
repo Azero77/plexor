@@ -80,7 +80,10 @@ public interface IAftercareStore
     Task<Refund?> LockRefundByReviewCaseAsync(Guid reviewCaseId, CancellationToken cancellationToken);
     Task<Refund?> LockRefundAsync(Guid refundId, CancellationToken cancellationToken);
     Task<Refund?> FindRefundByIdAsync(Guid refundId, CancellationToken cancellationToken);
-    Task<Refund?> FindRefundByExternalIdAsync(string externalRefundId, CancellationToken cancellationToken);
+    Task<Refund?> FindRefundByExternalIdAsync(
+        Guid providerAccountId,
+        string externalRefundId,
+        CancellationToken cancellationToken);
     Task AddRefundAsync(Refund refund, CancellationToken cancellationToken);
     Task UpdateRefundAsync(Refund refund, CancellationToken cancellationToken);
 

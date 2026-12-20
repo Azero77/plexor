@@ -23,6 +23,8 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
     - `Webhook.InvalidSignature` ("Stripe webhook signature verification failed.")
   - `404 Not Found` (`ProblemDetails`):
     - Stripe webhook normalizer capability unavailable.
+  - `413 Payload Too Large` (`ProblemDetails`):
+    - Request body exceeds the 2 MB limit.
 
 ---
 
@@ -45,7 +47,7 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
     - `RefundRequest.ProviderRefundUnsupported` (provider does not implement `IRefundProvider`, e.g., ShamCash)
     - `RefundRequest.SelfServiceDisabled` (Academy `RefundWindowDays` is null or <= 0)
     - `RefundRequest.WindowExpired` (Academy `RefundWindowDays` elapsed since capture)
-    - `RefundRequest.DisputeOpen` / `RefundRequest.AlreadyOpen` / `RefundRequest.PendingRefundExists` / `RefundRequest.NoRemainingCapacity`
+    - `RefundRequest.OpenDisputeExists` / `RefundRequest.AlreadyOpen` / `RefundRequest.PendingRefundExists` / `RefundRequest.NoRemainingCapacity`
 
 ---
 
@@ -62,8 +64,8 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
 - **Error Codes & Status Mappings:**
   - `400 Bad Request` (`ProblemDetails`): Validation failures
   - `401 Unauthorized` (`ProblemDetails`): Missing student or tenant context
-  - `403 Forbidden` (`ProblemDetails`): `RefundRequest.NotOwner` (request belongs to a different student or tenant)
-  - `404 Not Found` (`ProblemDetails`): `RefundRequest.NotFound`
+  - `403 Forbidden` (`ProblemDetails`): `RefundRequest.NotOwner` (same-tenant request belongs to a different student)
+  - `404 Not Found` (`ProblemDetails`): `RefundRequest.NotFound` (missing or tenant mismatch)
   - `409 Conflict` (`ProblemDetails`): `RefundRequest.InvalidTransition` (already Approved, Rejected, or Cancelled)
 
 ---
@@ -113,6 +115,7 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
   - `Limit`: InclusiveBetween(1, 200)
 - **Error Codes & Status Mappings:**
   - `400 Bad Request` (`ProblemDetails`): Validation failures or invalid status filter
+  - `401 Unauthorized` (`ProblemDetails`): Missing or invalid authentication credentials
   - `403 Forbidden` (`ProblemDetails`): Missing `payments:IssueRefund` permission or invalid tenant scope
 
 ---
@@ -122,7 +125,7 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
 - **Class:** `DecideRefundRequestEndpoint`
 - **Command:** `DecideRefundRequest(Guid RefundRequestId, bool Approve, Guid DecidedByUserId, decimal? Amount, string? ReasonCode, bool RevokeAccess, string? DecisionNotes)`
 - **Request DTO:** `DecideRefundRequestHttpRequest { Guid RefundRequestId, bool Approve, decimal? Amount, string? ReasonCode, bool RevokeAccess, string? DecisionNotes }`
-- **Response DTO:** `DecideRefundRequestResult(Guid RefundRequestId, Guid PurchaseId, string RefundRequestStatus, Guid? RefundId, string? RefundStatus, string? ExternalRefundId, string? FailureCode)`
+- **Response DTO:** `DecideRefundRequestResult(Guid RefundRequestId, Guid PurchaseId, string RefundRequestStatus, Guid? RefundId, string? RefundStatus, string? ExternalRefundId, string? FailureCode, string? FailureReason)`
 - **Success Status:** `200 OK`
 - **Authorization:** `payments:IssueRefund` on `ResourceArn.AppUrn`
 - **FluentValidation Rules (`DecideRefundRequestValidator`):**
@@ -135,20 +138,20 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
   - `401 Unauthorized` (`ProblemDetails`): Missing actor identity
   - `403 Forbidden` (`ProblemDetails`): Missing `payments:IssueRefund` permission or `RefundRequest.MakerChecker`
   - `404 Not Found` (`ProblemDetails`): `RefundRequest.NotFound` or `Purchase.NotFound`
-  - `409 Conflict` (`ProblemDetails`): `RefundRequest.InvalidTransition`, `Refund.DisputeOpen`, `Refund.PendingRefundExists`, `Refundability.NegativeCapacity`, or `Refundability.ExceedsRemaining`
+  - `409 Conflict` (`ProblemDetails`): `RefundRequest.InvalidTransition`, `Refund.OpenDisputeExists`, `Refund.PendingRefundExists`, or `Refundability.ExceedsRemaining`
 
 ---
 
 ### 8. `POST /payments/purchases/{PurchaseId:guid}/refunds`
 - **File:** `src/alphazero-api/Modules/Payments/Presentation/Endpoints/Finance/IssuePlatformRefundEndpoint.cs`
 - **Class:** `IssuePlatformRefundEndpoint`
-- **Command:** `IssuePlatformRefund(Guid PurchaseId, Guid ActorUserId, decimal? Amount, string? ReasonCode, bool RevokeAccess, string? Reason)`
+- **Command:** `IssuePlatformRefund(Guid PurchaseId, Guid IssuedByUserId, decimal? Amount, string? ReasonCode, bool RevokeAccess, string? Reason)`
 - **Request DTO:** `IssuePlatformRefundHttpRequest { Guid PurchaseId, decimal? Amount, string? ReasonCode, bool RevokeAccess, string? Reason }`
-- **Response DTO:** `IssueRefundResult(Guid RefundId, Guid PurchaseId, string Status, string? ExternalRefundId, string? FailureCode)`
+- **Response DTO:** `IssueRefundResult(Guid RefundId, Guid PurchaseId, string Status, string? ExternalRefundId, string? FailureCode, string? FailureReason)`
 - **Success Status:** `200 OK`
 - **Authorization:** `payments:IssueRefund` on `ResourceArn.AppUrn`
 - **FluentValidation Rules (`IssuePlatformRefundValidator`):**
-  - `PurchaseId`, `ActorUserId`: NotEmpty
+  - `PurchaseId`, `IssuedByUserId`: NotEmpty
   - `Amount`: GreaterThan(0) when specified
   - `ReasonCode`: MaximumLength(32) when specified
   - `Reason`: MaximumLength(512) when specified
@@ -157,7 +160,7 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
   - `401 Unauthorized` (`ProblemDetails`): Missing actor identity
   - `403 Forbidden` (`ProblemDetails`): Missing `payments:IssueRefund` permission
   - `404 Not Found` (`ProblemDetails`): `Purchase.NotFound`
-  - `409 Conflict` (`ProblemDetails`): `Refund.OpenRequestExists`, `Refund.DisputeOpen`, `Refund.PendingRefundExists`, unsupported provider refund capability, `Refundability.NegativeCapacity`, or `Refundability.ExceedsRemaining`
+  - `409 Conflict` (`ProblemDetails`): `Refund.OpenRefundRequestExists`, `Refund.OpenDisputeExists`, `Refund.PendingRefundExists`, unsupported provider refund capability, or `Refundability.ExceedsRemaining`
 
 ---
 
@@ -166,13 +169,14 @@ This file documents the new and updated FastEndpoints added in Payments Slice 4,
 - **Class:** `RetryRefundEndpoint`
 - **Command:** `RetryRefund(Guid RefundId)`
 - **Request DTO:** `RetryRefundHttpRequest { Guid RefundId }`
-- **Response DTO:** `IssueRefundResult(Guid RefundId, Guid PurchaseId, string Status, string? ExternalRefundId, string? FailureCode)`
+- **Response DTO:** `IssueRefundResult(Guid RefundId, Guid PurchaseId, string Status, string? ExternalRefundId, string? FailureCode, string? FailureReason)`
 - **Success Status:** `200 OK`
 - **Authorization:** `payments:IssueRefund` on `ResourceArn.AppUrn`
 - **FluentValidation Rules (`RetryRefundValidator`):**
   - `RefundId`: NotEmpty
 - **Error Codes & Status Mappings:**
   - `400 Bad Request` (`ProblemDetails`): Validation failures
+  - `401 Unauthorized` (`ProblemDetails`): Missing or invalid authentication credentials
   - `403 Forbidden` (`ProblemDetails`): Missing `payments:IssueRefund` permission
   - `404 Not Found` (`ProblemDetails`): `Refund.NotFound`
-  - `409 Conflict` (`ProblemDetails`): `Refund.InvalidTransition` (e.g., Refund already Failed)
+  - `409 Conflict` (`ProblemDetails`): `Refund.AlreadyFailed` (Refund already Failed)

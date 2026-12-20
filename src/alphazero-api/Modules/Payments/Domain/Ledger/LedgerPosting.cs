@@ -298,7 +298,8 @@ public static class LedgerPostingFactory
         if (tenantId == Guid.Empty || providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty
             || purchaseId == Guid.Empty || disputeId == Guid.Empty || disputeAmount.Amount <= 0
             || providerDisputeFee.Amount < 0 || disputeAmount.Currency != providerDisputeFee.Currency
-            || commissionShare is < 0 or > 1)
+            || commissionShare is < 0 or > 1
+            || (providerDisputeFee.Amount > 0 && feeAccountId == Guid.Empty))
         {
             return Error.Validation("LedgerPosting.DisputeLossInputs",
                 "Dispute loss inputs, currency, and Commission Share are inconsistent.");
@@ -344,7 +345,8 @@ public static class LedgerPostingFactory
         if (tenantId == Guid.Empty || providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty
             || purchaseId == Guid.Empty || disputeId == Guid.Empty || reinstatedAmount.Amount <= 0
             || providerFeeRefunded.Amount < 0 || reinstatedAmount.Currency != providerFeeRefunded.Currency
-            || commissionShare is < 0 or > 1)
+            || commissionShare is < 0 or > 1
+            || (providerFeeRefunded.Amount > 0 && feeAccountId == Guid.Empty))
         {
             return Error.Validation("LedgerPosting.DisputeWonInputs",
                 "Dispute won inputs, currency, and Commission Share are inconsistent.");

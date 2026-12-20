@@ -192,5 +192,20 @@ public sealed class DisputeDomainTests
             .Amount.Amount.Should().Be(15.00m);
         wonWithFee.Value.Lines.Where(l => l.Direction == LedgerDirection.Debit).Sum(l => l.Amount.Amount)
             .Should().Be(48.33m);
+
+        // Missing feeAccountId when fee > 0 is rejected cleanly
+        var lossMissingFeeAccount = LedgerPostingFactory.DisputeLoss(
+            Guid.NewGuid(), tenantId, providerAccountId, txWithdraw, purchaseId, disputeId,
+            Money.Create(33.33m, "USD").Value, Money.Create(15.00m, "USD").Value, 0.25m,
+            assetId, payableId, revenueId, Guid.Empty, now);
+        lossMissingFeeAccount.IsError.Should().BeTrue();
+        lossMissingFeeAccount.FirstError.Code.Should().Be("LedgerPosting.DisputeLossInputs");
+
+        var wonMissingFeeAccount = LedgerPostingFactory.DisputeWon(
+            Guid.NewGuid(), tenantId, providerAccountId, txReinstate, purchaseId, disputeId,
+            Money.Create(33.33m, "USD").Value, Money.Create(15.00m, "USD").Value, 0.25m,
+            assetId, payableId, revenueId, Guid.Empty, now);
+        wonMissingFeeAccount.IsError.Should().BeTrue();
+        wonMissingFeeAccount.FirstError.Code.Should().Be("LedgerPosting.DisputeWonInputs");
     }
 }

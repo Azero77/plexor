@@ -21,6 +21,7 @@ public sealed class RetryRefundEndpointSummary : Summary<RetryRefundEndpoint>
         Description = "Re-dispatches a Pending Refund using its RefundId idempotency key.";
         Response<IssueRefundResult>(StatusCodes.Status200OK, "Refund call dispatched or already settled.");
         Response<ProblemDetails>(StatusCodes.Status400BadRequest, "Validation failed.");
+        Response<ProblemDetails>(StatusCodes.Status401Unauthorized, "Missing or invalid authentication credentials.");
         Response<ProblemDetails>(StatusCodes.Status403Forbidden, "Missing payments:IssueRefund permission.");
         Response<ProblemDetails>(StatusCodes.Status404NotFound, "Refund not found.");
         Response<ProblemDetails>(StatusCodes.Status409Conflict, "Refund already failed.");

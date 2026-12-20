@@ -101,7 +101,7 @@ public sealed class AftercareStore(AppDbContext context) : IAftercareStore
             .Select(s => s.RefundWindowDays)
             .SingleOrDefaultAsync(cancellationToken);
 
-        return days.HasValue ? days.Value : null;
+        return days;
     }
 
     public Task<bool> HasOpenDisputeAsync(Guid purchaseId, CancellationToken cancellationToken) =>
@@ -269,10 +269,15 @@ public sealed class AftercareStore(AppDbContext context) : IAftercareStore
         return row is null ? null : ToDomain(row);
     }
 
-    public async Task<Refund?> FindRefundByExternalIdAsync(string externalRefundId, CancellationToken cancellationToken)
+    public async Task<Refund?> FindRefundByExternalIdAsync(
+        Guid providerAccountId,
+        string externalRefundId,
+        CancellationToken cancellationToken)
     {
         var row = await context.Refunds.AsNoTracking()
-            .FirstOrDefaultAsync(r => r.ExternalRefundId == externalRefundId, cancellationToken);
+            .FirstOrDefaultAsync(
+                r => r.ProviderAccountId == providerAccountId && r.ExternalRefundId == externalRefundId,
+                cancellationToken);
         return row is null ? null : ToDomain(row);
     }
 

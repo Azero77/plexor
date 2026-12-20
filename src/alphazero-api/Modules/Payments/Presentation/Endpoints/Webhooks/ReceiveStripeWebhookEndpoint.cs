@@ -15,12 +15,15 @@ public sealed class ReceiveStripeWebhookEndpointSummary : Summary<ReceiveStripeW
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(StatusCodes.Status400BadRequest, "Malformed JSON payload or invalid webhook envelope.");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(StatusCodes.Status401Unauthorized, "Missing, stale, or invalid Stripe-Signature header.");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(StatusCodes.Status404NotFound, "Stripe webhook normalizer capability unavailable.");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(StatusCodes.Status413PayloadTooLarge, "Webhook payload exceeds the 2 MB limit.");
     }
 }
 
 public sealed class ReceiveStripeWebhookEndpoint(PaymentsModule module)
     : EndpointWithoutRequest<WebhookIngestResponse>
 {
+    private const int MaxBodyBytes = 2 * 1024 * 1024;
+
     public override void Configure()
     {
         Post("/payments/webhooks/stripe");
@@ -31,8 +34,27 @@ public sealed class ReceiveStripeWebhookEndpoint(PaymentsModule module)
 
     public override async Task HandleAsync(CancellationToken ct)
     {
+        if (HttpContext.Request.ContentLength is > MaxBodyBytes)
+        {
+            await SendPayloadTooLargeAsync(ct);
+            return;
+        }
+
         using var buffer = new MemoryStream();
-        await HttpContext.Request.Body.CopyToAsync(buffer, ct);
+        var chunk = new byte[81920];
+        var totalBytes = 0;
+        int bytesRead;
+        while ((bytesRead = await HttpContext.Request.Body.ReadAsync(chunk, ct)) > 0)
+        {
+            totalBytes += bytesRead;
+            if (totalBytes > MaxBodyBytes)
+            {
+                await SendPayloadTooLargeAsync(ct);
+                return;
+            }
+            buffer.Write(chunk, 0, bytesRead);
+        }
+
         var rawBody = buffer.ToArray();
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -54,4 +76,15 @@ public sealed class ReceiveStripeWebhookEndpoint(PaymentsModule module)
             StatusCodes.Status200OK,
             cancellation: ct);
     }
+
+    private Task SendPayloadTooLargeAsync(CancellationToken ct) =>
+        HttpContext.Response.SendAsync(
+            new Microsoft.AspNetCore.Mvc.ProblemDetails
+            {
+                Status = StatusCodes.Status413PayloadTooLarge,
+                Title = "Payload Too Large",
+                Detail = $"Stripe webhook payload exceeds the maximum allowed size of {MaxBodyBytes} bytes."
+            },
+            StatusCodes.Status413PayloadTooLarge,
+            cancellation: ct);
 }

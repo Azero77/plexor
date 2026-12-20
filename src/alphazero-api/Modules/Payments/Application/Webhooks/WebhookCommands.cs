@@ -952,7 +952,7 @@ internal sealed class NormalizedActionExecutor(
         if (refund is null)
         {
             var existingByExternal = await aftercareStore.FindRefundByExternalIdAsync(
-                action.ExternalRefundId, cancellationToken);
+                action.ProviderAccountId, action.ExternalRefundId, cancellationToken);
             if (existingByExternal is not null)
             {
                 refund = await aftercareStore.LockRefundAsync(existingByExternal.Id, cancellationToken);
@@ -962,7 +962,7 @@ internal sealed class NormalizedActionExecutor(
                 await repository.LockMovementIdentityAsync(
                     action.ProviderAccountId, $"refund:{action.ExternalRefundId}", cancellationToken);
                 existingByExternal = await aftercareStore.FindRefundByExternalIdAsync(
-                    action.ExternalRefundId, cancellationToken);
+                    action.ProviderAccountId, action.ExternalRefundId, cancellationToken);
                 if (existingByExternal is not null)
                     refund = await aftercareStore.LockRefundAsync(existingByExternal.Id, cancellationToken);
             }
@@ -1990,18 +1990,35 @@ internal sealed class NormalizedActionExecutor(
                 || existing.Fee != fee.Value
                 || !string.Equals(existing.ExternalObjectId, action.ExternalPayoutId, StringComparison.Ordinal))
             {
+                var detail = $"Payout '{action.ExternalPayoutId}' ({action.ExternalTransactionId}) disagrees with existing ProviderTransaction '{existing.Id}'.";
                 await repository.AddReconciliationFindingAsync(
                     action.ProviderAccountId,
                     "LedgerVsProvider",
                     "Critical",
                     "ProviderPayoutFieldDisagreement",
                     existing.Id,
-                    $"Payout '{action.ExternalPayoutId}' ({action.ExternalTransactionId}) disagrees with existing ProviderTransaction '{existing.Id}'.",
+                    detail,
+                    now,
+                    cancellationToken);
+                await repository.AddAuditAsync(
+                    null,
+                    existing.Id,
+                    "ProviderPayoutFieldDisagreement",
+                    JsonSerializer.Serialize(new
+                    {
+                        providerAccountId = action.ProviderAccountId,
+                        externalPayoutId = action.ExternalPayoutId,
+                        externalTransactionId = action.ExternalTransactionId,
+                        severity = "Critical",
+                        detail
+                    }),
                     now,
                     cancellationToken);
                 await repository.FlushPendingRowsAsync(cancellationToken);
-                return Error.Conflict("Webhook.MovementDisagrees",
-                    "An existing Payout Provider Transaction disagrees on immutable fields.");
+                // Commit the Critical finding & audit entry instead of returning Error.Conflict,
+                // which would trigger TransactionalBehavior.RollbackAsync() and lose the finding
+                // (matching the ProviderAnomaly branch in ExecuteBatchAsync).
+                return true;
             }
 
             if (await repository.FindLedgerEntryIdByTransactionAndTypeAsync(

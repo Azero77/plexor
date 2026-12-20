@@ -184,12 +184,192 @@ public sealed class StripeReconcilerTests
         recoverOutcome.HealthAction.Should().Be(ProviderAccountHealthAction.TryRecover);
     }
 
+    [Fact]
+    public async Task ReconcileAsync_refund_and_dispute_reinstatement_with_returned_fee_produce_zero_immutable_field_disagreements()
+    {
+        var now = new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc);
+        var accountId = Guid.NewGuid();
+        var purchaseId = Guid.NewGuid();
+        var account = new StripeAccountSnapshot(
+            accountId, ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active,
+            "stripe/test/webhook-secret", "stripe/test/api-key");
+
+        var store = new StubReconciliationStore
+        {
+            LastSyncedUntil = now.AddMinutes(-30),
+            RouteCurrencies = ["USD"],
+            ExistingMovements = new Dictionary<string, StoredMovementSnapshot>(StringComparer.Ordinal)
+            {
+                ["txn_ref_fee"] = new(
+                    Guid.NewGuid(),
+                    "txn_ref_fee",
+                    ProviderTransactionType.Refund,
+                    ProviderTransactionDirection.Outgoing,
+                    25.00m,
+                    "USD",
+                    0.75m,
+                    "re_fee_1",
+                    "pi_fee_1"),
+                ["txn_dp_reinstate_fee"] = new(
+                    Guid.NewGuid(),
+                    "txn_dp_reinstate_fee",
+                    ProviderTransactionType.DisputeReinstatement,
+                    ProviderTransactionDirection.Incoming,
+                    40.00m,
+                    "USD",
+                    15.00m,
+                    "dp_fee_1",
+                    "pi_fee_1")
+            }
+        };
+
+        var httpHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+
+            if (path == "/v1/balance")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[],"pending":[]}""");
+            if (path == "/v1/payouts")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","data":[]}""");
+            if (path == "/v1/balance_transactions")
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {"object":"list","data":[
+                        {"id":"txn_ref_fee","object":"balance_transaction","amount":-2500,"currency":"usd","fee":-75,"type":"refund","created":1797595200},
+                        {"id":"txn_dp_reinstate_fee","object":"balance_transaction","amount":4000,"currency":"usd","fee":-1500,"type":"adjustment","reporting_category":"dispute_reversal","created":1797595210}
+                    ]}
+                    """);
+            }
+            if (path == "/v1/refunds")
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {"object":"list","data":[
+                        {"id":"re_fee_1","object":"refund","status":"succeeded","amount":2500,"currency":"usd","payment_intent":"pi_fee_1","charge":"ch_fee_1","created":1797595200,
+                         "balance_transaction":{"id":"txn_ref_fee","object":"balance_transaction","amount":-2500,"currency":"usd","fee":-75,"created":1797595200}}
+                    ]}
+                    """);
+            }
+            if (path == "/v1/disputes")
+            {
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                    {"object":"list","data":[
+                        {"id":"dp_fee_1","object":"dispute","status":"won","amount":4000,"currency":"usd","reason":"fraudulent","payment_intent":"pi_fee_1","charge":"ch_fee_1","created":1797595100,
+                         "balance_transactions":[
+                            {"id":"txn_dp_reinstate_fee","object":"balance_transaction","amount":4000,"currency":"usd","fee":-1500,"reporting_category":"dispute_reversal","created":1797595210}
+                         ]}
+                    ]}
+                    """);
+            }
+            if (path == "/v1/checkout/sessions")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","data":[]}""");
+
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var reconciler = CreateReconciler(
+            [account],
+            store,
+            new StubSecretResolver("sk_test_123"),
+            httpHandler,
+            now,
+            (_, pi, ch) => pi == "pi_fee_1" || ch == "ch_fee_1"
+                ? new StripePurchaseLookupResult(purchaseId, "USD")
+                : null);
+
+        var outcomeResult = await reconciler.ReconcileAsync(accountId, ReconciliationRunKind.LedgerVsProvider, CancellationToken.None);
+
+        outcomeResult.IsError.Should().BeFalse();
+        var outcome = outcomeResult.Value;
+        outcome.Status.Should().Be(ReconciliationRunStatus.Completed);
+        outcome.Findings.Should().NotContain(f => f.Kind == "ImmutableFieldDisagreement");
+        outcome.HealthAction.Should().NotBe(ProviderAccountHealthAction.AutoDegrade);
+        outcome.AccountHealthy.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_paginates_across_multiple_pages_using_starting_after()
+    {
+        var now = new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc);
+        var accountId = Guid.NewGuid();
+        var account = new StripeAccountSnapshot(
+            accountId, ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active,
+            "stripe/test/webhook-secret", "stripe/test/api-key");
+
+        var seenBtCursors = new List<string?>();
+        var httpHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = req.RequestUri.Query;
+
+            if (path == "/v1/balance")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[],"pending":[]}""");
+            if (path == "/v1/balance_transactions")
+            {
+                if (!query.Contains("starting_after=", StringComparison.Ordinal))
+                {
+                    seenBtCursors.Add(null);
+                    return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                        {"object":"list","has_more":true,"data":[{"id":"txn_page_1","object":"balance_transaction","amount":1000,"currency":"usd","fee":30,"type":"charge","created":1797595200}]}
+                        """);
+                }
+
+                if (query.Contains("starting_after=txn_page_1", StringComparison.Ordinal))
+                {
+                    seenBtCursors.Add("txn_page_1");
+                    return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                        {"object":"list","has_more":false,"data":[{"id":"txn_page_2","object":"balance_transaction","amount":2000,"currency":"usd","fee":60,"type":"charge","created":1797595210}]}
+                        """);
+                }
+            }
+            if (path == "/v1/payouts" || path == "/v1/checkout/sessions" || path == "/v1/refunds" || path == "/v1/disputes")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+
+        var reconciler = CreateReconciler([account], new StubReconciliationStore { LastSyncedUntil = now.AddMinutes(-30) }, new StubSecretResolver("sk_test_123"), httpHandler, now);
+        var outcomeResult = await reconciler.ReconcileAsync(accountId, ReconciliationRunKind.LedgerVsProvider, CancellationToken.None);
+
+        outcomeResult.IsError.Should().BeFalse();
+        seenBtCursors.Should().Equal([null, "txn_page_1"]);
+        outcomeResult.Value.TransactionsChecked.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_propagates_caller_cancellation_token_without_swallowing_into_provider_unavailable()
+    {
+        var now = new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc);
+        var accountId = Guid.NewGuid();
+        var account = new StripeAccountSnapshot(
+            accountId, ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active,
+            "stripe/test/webhook-secret", "stripe/test/api-key");
+
+        using var cts = new CancellationTokenSource();
+        var httpHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/balance")
+            {
+                cts.Cancel();
+                throw new TaskCanceledException("Caller canceled.", null, cts.Token);
+            }
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","data":[]}""");
+        });
+
+        var reconciler = CreateReconciler([account], new StubReconciliationStore(), new StubSecretResolver("sk_test_123"), httpHandler, now);
+
+        var act = async () => await reconciler.ReconcileAsync(accountId, ReconciliationRunKind.ProviderHealth, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     private static StripeReconciler CreateReconciler(
         IReadOnlyList<StripeAccountSnapshot> accounts,
         IReconciliationStore store,
         IPaymentSecretResolver secrets,
         HttpMessageHandler handler,
-        DateTime utcNow)
+        DateTime utcNow,
+        Func<Guid, string?, string?, StripePurchaseLookupResult?>? findPurchase = null)
     {
         var opts = new StripeOptions
         {
@@ -198,7 +378,7 @@ public sealed class StripeReconcilerTests
             MaxNetworkRetries = 0
         };
         var clientFactory = new StripeClientFactory(new StubHttpClientFactory(handler), opts);
-        var lookup = new StubLookup(accounts);
+        var lookup = new StubLookup(accounts, findPurchase);
         var clock = new FixedClock(utcNow);
         var normalizer = new StripeEventNormalizer(
             lookup, secrets, clientFactory, opts, clock, NullLogger<StripeEventNormalizer>.Instance);
@@ -206,14 +386,16 @@ public sealed class StripeReconcilerTests
             lookup, secrets, clientFactory, normalizer, store, opts, clock, NullLogger<StripeReconciler>.Instance);
     }
 
-    private sealed class StubLookup(IReadOnlyList<StripeAccountSnapshot> accounts) : IStripeWebhookLookup
+    private sealed class StubLookup(
+        IReadOnlyList<StripeAccountSnapshot> accounts,
+        Func<Guid, string?, string?, StripePurchaseLookupResult?>? findPurchase = null) : IStripeWebhookLookup
     {
         public Task<IReadOnlyList<StripeAccountSnapshot>> GetStripeAccountsAsync(CancellationToken ct) =>
             Task.FromResult(accounts);
         public Task<StripeSessionExpectation?> GetSessionExpectationAsync(Guid? checkoutSessionId, Guid providerAccountId, string? externalCheckoutId, CancellationToken ct) =>
             Task.FromResult<StripeSessionExpectation?>(null);
         public Task<StripePurchaseLookupResult?> FindPurchaseByPaymentIntentOrChargeAsync(Guid providerAccountId, string? paymentIntentId, string? chargeId, CancellationToken ct) =>
-            Task.FromResult<StripePurchaseLookupResult?>(null);
+            Task.FromResult(findPurchase?.Invoke(providerAccountId, paymentIntentId, chargeId));
     }
 
     private sealed class StubReconciliationStore : IReconciliationStore

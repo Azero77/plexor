@@ -284,6 +284,9 @@ public sealed class StripeTestSmokeTests(ITestOutputHelper output)
         public Task<ReconciliationRunPage> ListRunsAsync(Guid? providerAccountId, ReconciliationRunKind? kind, int page, int pageSize, CancellationToken ct) => throw new NotImplementedException();
         public Task<ReconciliationFindingPage> ListFindingsAsync(Guid? runId, Guid? providerAccountId, ReconciliationFindingSeverity? severity, bool? unresolvedOnly, int page, int pageSize, CancellationToken ct) => throw new NotImplementedException();
         public Task<ReconciliationFindingDto?> ResolveFindingAsync(Guid findingId, Guid resolvedByUserId, DateTime resolvedAt, CancellationToken ct) => throw new NotImplementedException();
+        public Task<IReadOnlySet<string>> ListUnresolvedUnappliedCaptureDisputeIdsAsync(Guid providerAccountId, CancellationToken ct) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+        public Task<int> AutoResolveUnappliedCaptureDisputeFindingsAsync(Guid providerAccountId, IReadOnlyCollection<string> disputeIds, DateTime resolvedAt, CancellationToken ct) => Task.FromResult(0);
+        public Task<int> EscalateStaleUnappliedCaptureDisputeFindingsAsync(Guid providerAccountId, Guid currentRunId, DateTime cycleStartedAtUtc, DateTime escalatedAtUtc, CancellationToken ct) => Task.FromResult(0);
     }
 }
 

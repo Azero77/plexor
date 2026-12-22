@@ -543,7 +543,7 @@ public sealed class StripeEventNormalizerTests
         dcurRes.Value.Should().ContainSingle().Which.Should().BeOfType<NormalizedWebhookAction.ProviderAnomaly>()
             .Which.FindingKind.Should().Be("DisputeCurrencyMismatch");
 
-        // 7. Unapplied capture dispute -> Critical ProviderAnomaly (prevents sweeper infinite loop)
+        // 7. Unapplied capture dispute -> Warning ProviderAnomaly with structured disputeId (prevents sweeper infinite loop)
         var unappliedNormalizer = new StripeEventNormalizer(
             new StubWebhookLookup([account], null, purchase: null),
             new StubSecretResolver("sk_test", "sk_test"),
@@ -554,8 +554,9 @@ public sealed class StripeEventNormalizerTests
         var unappliedRes = await unappliedNormalizer.NormalizeAsync(new StoredProviderWebhook(Guid.NewGuid(), "stripe", accountId, "evt_dc_unapp",
             "charge.dispute.created", "dp_1", ProviderEnvironment.Test, false, 1, now, null, null, createdJson), CancellationToken.None);
         var anomaly = unappliedRes.Value.Should().ContainSingle().Which.Should().BeOfType<NormalizedWebhookAction.ProviderAnomaly>().Subject;
-        anomaly.Severity.Should().Be("Critical");
+        anomaly.Severity.Should().Be("Warning");
         anomaly.FindingKind.Should().Be("UnappliedCaptureDispute");
+        anomaly.Detail.Should().StartWith("[disputeId=dp_1]");
     }
 
     private static StripeEventNormalizer CreateNormalizer(

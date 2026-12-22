@@ -419,6 +419,23 @@ internal sealed class StripeReconciler(
         }
 
         // 4. Reconcile Disputes.
+        HashSet<string>? knownUnappliedDisputeIds = null;
+        async Task AddDisputeActionAsync(NormalizedWebhookAction action)
+        {
+            if (action is NormalizedWebhookAction.ProviderAnomaly anomaly
+                && string.Equals(anomaly.FindingKind, UnappliedCaptureDisputeFinding.Kind, StringComparison.Ordinal)
+                && UnappliedCaptureDisputeFinding.TryExtractDisputeId(anomaly.Detail, out var disputeId))
+            {
+                knownUnappliedDisputeIds ??= new HashSet<string>(
+                    await reconciliationStore.ListUnresolvedUnappliedCaptureDisputeIdsAsync(account.ProviderAccountId, cancellationToken),
+                    StringComparer.Ordinal);
+                if (!knownUnappliedDisputeIds.Add(disputeId))
+                    return;
+            }
+
+            discoveredActions.Add(action);
+        }
+
         foreach (var dispute in hydratedDisputes)
         {
             var openResult = await normalizer.NormalizeDisputeObjectAsync(
@@ -428,7 +445,7 @@ internal sealed class StripeReconciler(
                 dispute.Created != default ? dispute.Created : utcNow,
                 cancellationToken);
             if (!openResult.IsError)
-                discoveredActions.Add(openResult.Value);
+                await AddDisputeActionAsync(openResult.Value);
 
             if (dispute.BalanceTransactions is not null)
             {
@@ -441,7 +458,12 @@ internal sealed class StripeReconciler(
                     var wResult = await normalizer.NormalizeDisputeObjectAsync(
                         account, dispute, "charge.dispute.funds_withdrawn", withdrawalBt.Created, cancellationToken);
                     if (!wResult.IsError)
-                        TrackDiscoveredBtAction(wResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
+                    {
+                        if (wResult.Value is NormalizedWebhookAction.ProviderAnomaly)
+                            await AddDisputeActionAsync(wResult.Value);
+                        else
+                            TrackDiscoveredBtAction(wResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
+                    }
                 }
 
                 var reinstatementBt = dispute.BalanceTransactions.FirstOrDefault(bt =>
@@ -453,7 +475,12 @@ internal sealed class StripeReconciler(
                     var rResult = await normalizer.NormalizeDisputeObjectAsync(
                         account, dispute, "charge.dispute.funds_reinstated", reinstatementBt.Created, cancellationToken);
                     if (!rResult.IsError)
-                        TrackDiscoveredBtAction(rResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
+                    {
+                        if (rResult.Value is NormalizedWebhookAction.ProviderAnomaly)
+                            await AddDisputeActionAsync(rResult.Value);
+                        else
+                            TrackDiscoveredBtAction(rResult.Value, existingMovements, coveredBtIds, discoveredTxIds, discoveredActions, findings);
+                    }
                 }
             }
 
@@ -466,7 +493,7 @@ internal sealed class StripeReconciler(
                     dispute.Created != default ? dispute.Created : utcNow,
                     cancellationToken);
                 if (!closeResult.IsError)
-                    discoveredActions.Add(closeResult.Value);
+                    await AddDisputeActionAsync(closeResult.Value);
             }
         }
 

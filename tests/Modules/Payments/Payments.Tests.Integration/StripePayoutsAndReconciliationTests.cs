@@ -350,6 +350,102 @@ public sealed class StripePayoutsAndReconciliationTests : IClassFixture<StripePa
             ("pa", env.AccountId))).Should().Be(1);
     }
 
+    [Fact]
+    public async Task GetLastSyncedUntilAsync_ignores_anomaly_burst_and_returns_null_when_no_syncedUntil_exists_even_with_provider_transactions()
+    {
+        var env = await SetupStripePurchaseAsync(priceAmount: 100.00m);
+
+        // Sanity: Purchase setup created a ProviderTransaction row, yet no Completed LedgerVsProvider run with syncedUntil exists.
+        (await ScalarSqlAsync<long>(
+            """SELECT count(*) FROM "Payments"."ProviderTransactions" WHERE "ProviderAccountId" = @pa;""",
+            ("pa", env.AccountId))).Should().BeGreaterThanOrEqualTo(1);
+
+        // Insert a newer webhook anomaly run (no syncedUntil) AND a failed run to prove neither produces a watermark.
+        await ExecuteSqlAsync("""
+            INSERT INTO "Payments"."ReconciliationRuns" ("Id","ProviderAccountId","Kind","StartedAt","FinishedAt","Status","Counts","TriggeredBy")
+            VALUES
+              (@id1, @pa, 'LedgerVsProvider', @t1, @t1, 'Completed', '{"findings": 1}'::jsonb, 'webhook'),
+              (@id2, @pa, 'LedgerVsProvider', @t2, @t2, 'Failed', '{"upstreamFailed": true}'::jsonb, 'manual');
+            """,
+            ("id1", Guid.CreateVersion7()),
+            ("id2", Guid.CreateVersion7()),
+            ("pa", env.AccountId),
+            ("t1", DateTime.UtcNow.AddMinutes(-2)),
+            ("t2", DateTime.UtcNow.AddMinutes(-1)));
+
+        // Resolve via the actual HTTP reconciliation endpoint so we test the real public seam & store together.
+        long? observedBtGte = null;
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = WebUtility.UrlDecode(req.RequestUri.Query);
+            if (path == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[{"amount":9680,"currency":"usd"}],"pending":[]}""");
+            if (path == "/v1/balance_transactions")
+            {
+                var marker = "created[gte]=";
+                var idx = query.IndexOf(marker, StringComparison.Ordinal);
+                if (idx >= 0)
+                {
+                    var s = idx + marker.Length;
+                    var e = query.IndexOf('&', s);
+                    observedBtGte = long.Parse(e >= 0 ? query[s..e] : query[s..]);
+                }
+            }
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        using var adminClient = CreateClient(env.AdminUserId, env.TenantId, "Principal");
+        var beforeRunUtc = DateTime.UtcNow;
+        var run1Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        run1Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // No syncedUntil existed -> must query from utcNow - 24h - 15m (NOT from ProviderTransactions.OccurredAt!)
+        var expectedInitialGte = new DateTimeOffset(beforeRunUtc.AddHours(-24).AddMinutes(-15)).ToUnixTimeSeconds();
+        observedBtGte.Should().NotBeNull();
+        Math.Abs(observedBtGte!.Value - expectedInitialGte).Should().BeLessThanOrEqualTo(60);
+
+        // Capture the syncedUntil persisted by run1.
+        var syncedUntilStr = await ScalarSqlAsync<string>("""
+            SELECT "Counts"->>'syncedUntil'
+            FROM "Payments"."ReconciliationRuns"
+            WHERE "ProviderAccountId" = @pa AND "Kind" = 'LedgerVsProvider' AND "Status" = 'Completed' AND "Counts" ? 'syncedUntil'
+            ORDER BY "FinishedAt" DESC
+            LIMIT 1;
+            """, ("pa", env.AccountId));
+        var expectedWatermark = DateTimeOffset.Parse(syncedUntilStr).UtcDateTime;
+
+        // Now write an anomaly burst of 60 completed LedgerVsProvider anomaly-only runs AFTER the watermark.
+        for (var i = 0; i < 60; i++)
+        {
+            var ts = expectedWatermark.AddSeconds(i + 1);
+            await ExecuteSqlAsync("""
+                INSERT INTO "Payments"."ReconciliationRuns" ("Id","ProviderAccountId","Kind","StartedAt","FinishedAt","Status","Counts","TriggeredBy")
+                VALUES (@id, @pa, 'LedgerVsProvider', @t, @t, 'Completed', '{"findingsCount": 1, "anomalyOnly": true}'::jsonb, 'webhook');
+                """,
+                ("id", Guid.CreateVersion7()),
+                ("pa", env.AccountId),
+                ("t", ts));
+        }
+
+        observedBtGte = null;
+        var run2Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        run2Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Anomaly burst must NOT hide the watermark: query anchor must be expectedWatermark - 15m overlap.
+        var expectedRun2Gte = new DateTimeOffset(expectedWatermark.AddMinutes(-15)).ToUnixTimeSeconds();
+        observedBtGte.Should().NotBeNull();
+        Math.Abs(observedBtGte!.Value - expectedRun2Gte).Should().BeLessThanOrEqualTo(5);
+    }
+
     private async Task<StripeEnv> SetupStripePurchaseAsync(decimal priceAmount)
     {
         var tenantId = Guid.NewGuid();

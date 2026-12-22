@@ -47,6 +47,10 @@ public static class DependencyInjection
         });
         services.AddHostedService<PaymentsStartupValidationHostedService>();
         services.AddHostedService<WebhookSweeperWorker>();
+        var webhookArchiveOptions = new WebhookArchiveOptions();
+        configuration.GetSection(WebhookArchiveOptions.SectionName).Bind(webhookArchiveOptions);
+        services.TryAddSingleton(webhookArchiveOptions);
+        services.AddHostedService<WebhookArchiveWorker>();
         services.TryAddSingleton<ShamCashSyncWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<ShamCashSyncWorker>());
         services.TryAddSingleton<IClock, Clock>();
@@ -122,6 +126,9 @@ public static class DependencyInjection
         services.AddScoped<ICourseCatalogSnapshotProvider, CourseCatalogSnapshotProvider>();
         services.AddScoped<IPaymentsReadStore, PaymentsReadStore>();
         services.AddScoped<IWebhookStore, WebhookStore>();
+        services.AddScoped<IWebhookArchiveStore, WebhookArchiveStore>();
+        services.AddScoped<IWebhookArchiveStorage, S3WebhookArchiveStorage>();
+        services.AddScoped<IWebhookArchiveReader, WebhookArchiveReader>();
         services.AddScoped<IReconciliationStore, ReconciliationStore>();
         services.AddScoped<ISettlementStore, SettlementStore>();
         services.AddScoped<INonProviderReconciliationStore, NonProviderReconciliationStore>();

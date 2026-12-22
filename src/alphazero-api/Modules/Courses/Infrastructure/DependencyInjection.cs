@@ -98,6 +98,7 @@ public static class DependencyInjection
         moduleServices.AddScoped<AlphaZero.Modules.Courses.Application.Queries.ISubjectQueryService, AlphaZero.Modules.Courses.Infrastructure.Queries.SubjectQueryService>();
         moduleServices.Decorate<AlphaZero.Modules.Courses.Application.Queries.ISubjectQueryService, AlphaZero.Modules.Courses.Infrastructure.Caching.CachedSubjectQueryService>();
         moduleServices.AddScoped<AlphaZero.Modules.Courses.Application.Queries.IEnrollmentQueryService, AlphaZero.Modules.Courses.Infrastructure.Queries.EnrollmentQueryService>();
+        moduleServices.AddScoped<AlphaZero.Modules.Courses.Application.Queries.ICourseCatalogSnapshotQueryService, AlphaZero.Modules.Courses.Infrastructure.Queries.CourseCatalogSnapshotQueryService>();
         moduleServices.AddScoped<AlphaZero.Modules.Courses.Application.Queries.ICourseAnalyticsQueryService, AlphaZero.Modules.Courses.Infrastructure.Queries.CourseAnalyticsQueryService>();
 
         // Enrollment expiry scan (issue #34): resolved in the module's own container so the

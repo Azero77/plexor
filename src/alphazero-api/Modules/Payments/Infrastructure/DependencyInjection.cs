@@ -16,6 +16,7 @@ using AlphaZero.Modules.Payments.Infrastructure.Persistence;
 using AlphaZero.Modules.Payments.Infrastructure.Providers;
 using AlphaZero.Modules.Payments.Infrastructure.Providers.ShamCash;
 using AlphaZero.Modules.Payments.Infrastructure.Providers.Stripe;
+using AlphaZero.Modules.Payments.Infrastructure.Reconciliation;
 using AlphaZero.Modules.Payments.Infrastructure.Webhooks;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
@@ -92,6 +93,12 @@ public static class DependencyInjection
         services.TryAddSingleton<StripeSyncWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<StripeSyncWorker>());
 
+        var schedulerOptions = new ReconciliationSchedulerOptions();
+        configuration.GetSection(ReconciliationSchedulerOptions.SectionName).Bind(schedulerOptions);
+        services.TryAddSingleton(schedulerOptions);
+        services.TryAddSingleton<ReconciliationSchedulerWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<ReconciliationSchedulerWorker>());
+
         return services;
     }
 
@@ -111,9 +118,11 @@ public static class DependencyInjection
         services.AddScoped<ICheckoutRepository>(sp => sp.GetRequiredService<CheckoutRepository>());
         services.AddScoped<ICheckoutSessionLifecycleRepository>(sp => sp.GetRequiredService<CheckoutRepository>());
         services.AddScoped<IPayableEligibilityChecker, PayableEligibilityChecker>();
+        services.AddScoped<ICourseCatalogSnapshotProvider, CourseCatalogSnapshotProvider>();
         services.AddScoped<IPaymentsReadStore, PaymentsReadStore>();
         services.AddScoped<IWebhookStore, WebhookStore>();
         services.AddScoped<IReconciliationStore, ReconciliationStore>();
+        services.AddScoped<INonProviderReconciliationStore, NonProviderReconciliationStore>();
         services.AddScoped<IProviderCapabilityRegistry, ProviderCapabilityRegistry>();
 
         // Register MediatR handlers and validators from the Application assembly

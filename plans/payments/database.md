@@ -811,13 +811,16 @@ A new locally initiated Refund (including an approved request or support reversa
 
 Approval and the last pre-transfer revalidation lock the exact PayableAccount `FOR NO KEY UPDATE` and require `Amount ≤ Settleable Balance`. Confirmation locks it again. If facts changed but no external transfer is confirmed, the transfer is rejected/re-approved. Once immutable transfer evidence proves cash moved, the result transaction must insert Settlement + `Dr Academy Payable / Cr SourceAccount` exactly once even when current Settleable Balance is lower; it records a Critical stale-settlement finding and allows a negative payable rather than hiding real money. The in-flight-case unique prevents a second settlement intent on the same payable.
 
-> **Settleable Balance** = Ledger balance (Σ credits − Σ debits on the payable)
+> **Settleable Balance** = MAX(0, Ledger balance (Σ credits − Σ debits on the payable)
 > − Σ the Academy-payable leg of live Refunds (`Status = 'Pending'`): `Refund.Amount − ROUND(Refund.Amount × Purchase.CommissionShare, minor-unit)`
-> − the active ProviderCurrencyRoute/Academy override's short-hold amount
-> − its rolling reserve amount through DisputeHoldDays
-> − Σ (the **remaining Academy-payable leg** of every Purchase with an open `RefundRequest`: `Remaining Refundable − ROUND(Remaining × CommissionShare, minor-unit)` — the money that would leave the payable if the pending request is approved in full; Q41)
+> − the active ProviderCurrencyRoute/Academy override's non-overlapping holds applied to each capture's **net remaining (unrefunded/undisputed) Academy-payable leg**:
+>   - `100%` while inside `ShortHoldDays` (or, for ShamCash captures with `PaidAt > lastSyncedUntil`, `100%` withheld as uncovered)
+>   - `ReserveRate` % past `ShortHoldDays` and within `DisputeHoldDays` (with `DisputeHoldDays >= ShortHoldDays`)
+>   - `0%` past `DisputeHoldDays`
+> − Σ (the **remaining Academy-payable leg** of every Purchase with an open `RefundRequest`: `Remaining Refundable − ROUND(Remaining × CommissionShare, minor-unit)` — the money that would leave the payable if the pending request is approved in full; Q41))
 >
-> **Provider defaults:** Stripe keeps the approved 14-day 100% hold, then 10% reserve through day 120; stricter Academy overrides are allowed. ShamCash requires one successful daily reconciliation after capture and then has 0 rolling reserve because ordinary refunds/disputes are unsupported. Open disputes already reduce Stripe balances when funds are withdrawn. Pending refunds and open RefundRequests apply only to refund-capable Purchases. Unresolved Unapplied Funds never enter Academy Payable and therefore are never settleable.
+> **Provider defaults:** Stripe keeps the approved 14-day 100% hold, then 10% reserve through day 120; stricter Academy overrides are allowed (`COALESCE(override.DisputeHoldDays, route.DisputeHoldDays) >= COALESCE(override.ShortHoldDays, route.ShortHoldDays)`). ShamCash withholds only **uncovered** captures (`PaidAt > lastSyncedUntil`) at 100% rather than zeroing the entire payable on every new sale, and has 0 rolling reserve once covered; a full ShamCash payable block (`SettleableBalance = 0`) is reserved strictly for account-level failures (`Degraded` account, unresolved critical `BalanceDrift`, or no successful `LedgerVsProvider` run within the staleness SLA, default **48h**). Open disputes already reduce Stripe balances when funds are withdrawn. Pending refunds and open RefundRequests apply only to refund-capable Purchases. Unresolved Unapplied Funds never enter Academy Payable and therefore are never settleable.
+> **Single-use wallet linkage:** `Settlements.ProviderTransactionId` enforces partial `UNIQUE ("ProviderTransactionId") WHERE "ProviderTransactionId" IS NOT NULL`. `ProviderAsset` source accounts require a confirmed, unlinked outgoing `ProviderTransactionId` matching `(ProviderAccountId, Amount, Currency)`; `Bank`/`Cash` source accounts forbid `ProviderTransactionId` (`NULL`).
 **Offboarding:** apply independently to every Academy/provider/currency payable; an account deactivates only at zero. Non-zero or negative balances remain reconciliation findings. **Indexes:** `(TenantId, ProviderAccountId, Currency, RecordedAt) INCLUDE (Amount)`, unique `(SourceAccountId, ExternalReference)`, plus all FK indexes. **Tenancy:** marker + global filter.
 
 ### 3.14 ProductDailyPurchases — analytics projection
@@ -831,7 +834,7 @@ Approval and the last pre-transfer revalidation lock the exact PayableAccount `F
 | SettlementCurrency | varchar(3) | no | provider-account ledger currency; never presentment currency |
 | PurchaseCount / RefundCount | int | no | `RefundCount` includes lost disputes (documented cash-view conflation — second review P1-D) |
 | GrossAmount / CommissionAmount / NetAcademyAmount | numeric(18,4) | no | capture-time split, from Ledger joins |
-| RefundedGrossAmount / RefundedCommissionAmount / RefundedNetAcademyAmount | numeric(18,4) | no | refunded split sourced from the reversal entry's **own lines** — `CommissionShare` may have changed since the purchase day, so it cannot be derived from the gross alone (second review P1-D); partial refunds sum here proportionally (Q31) |
+| RefundedGrossAmount / RefundedCommissionAmount / RefundedNetAcademyAmount | numeric(18,4) | no | refunded split sourced from the reversal entry's **own lines** (AcademyPayable + PlatformRevenue legs only, excluding ProviderFees) — `CommissionShare` may have changed since the purchase day, so it cannot be derived from the gross alone (second review P1-D); partial refunds sum here proportionally (Q31). **`DisputeWon` reinstatement entries net as negative amounts on the reinstatement UTC day**, so daily `Refunded*Amount` values may be negative while cumulative `Gross − Refunded*` across days reconciles exactly to the Ledger without mutating closed past days (Slice 5 ADR/spec). `RefundCount` stays non-negative and unchanged on reinstatement. |
 | RefreshedAt | timestamptz | no | per-row watermark stamped by the refresh worker (third review Low) — freshness is queryable, staleness alertable |
 
 **Constraints:** `UNIQUE (TenantId, ProviderAccountId, ProductId, Day, SettlementCurrency)`. **Indexes:** `(TenantId, ProviderAccountId, Day)`.
@@ -870,7 +873,8 @@ Approval and the last pre-transfer revalidation lock the exact PayableAccount `F
 | EventId | uuid | no | PK **and** FK → `WebhookEvents` (1:1); written in the same ingest transaction |
 | Payload | jsonb | yes | hot provider delivery; NULL only after a verified cold upload or approved redaction transition |
 | ArchiveObjectKey | varchar(512) | yes | deterministic immutable object-store key; required once Archived |
-| ContentHash | varchar(64) | yes | lowercase SHA-256 of canonical raw delivery bytes; required once Archived |
+| ContentHash | varchar(64) | yes | lowercase SHA-256 of the uploaded **scrubbed** UTF-8 JSON bytes; required once Archived (used for S3 `ChecksumSHA256` and read-back verification — ADR-0015) |
+| RawContentHash | varchar(64) | yes | nullable lowercase SHA-256 of the pre-scrub raw provider payload recorded at archive time; immutable once set (Slice 5 additive migration, ADR-0015) |
 | ArchiveState | varchar(16) | no | `Hot` \| `Uploading` \| `Archived` \| `Redacted`; default `Hot` |
 | ArchivedAt | timestamptz | yes | verified cold-upload completion time, not ingest time |
 | RedactedAt | timestamptz | yes | completed PII-redaction/tombstone time |
@@ -880,7 +884,7 @@ Approval and the last pre-transfer revalidation lock the exact PayableAccount `F
 
 **Why separate:** `WebhookEvents` is the narrow hot dedupe table; payloads are wide replay/forensics data. Stripe payloads can contain email/billing/card details and ShamCash payloads can contain sender names/addresses/payment notes. The retained manifest bounds hot JSON while preserving replay, hash verification, and erasure evidence without touching immutable ProviderTransactions or Ledger money facts.
 
-**Controlled transitions:** `deny_webhook_payload_amend` denies arbitrary mutation/DELETE/TRUNCATE and permits only `Hot → Uploading → Archived` (retry may return `Uploading → Hot`) and an audited transition to `Redacted`. The archive worker uploads by deterministic key, verifies object hash/readability, then clears Payload and stamps the manifest in one transaction. Upload or verification failure leaves hot JSON available. One archive reader returns hot JSON or downloads and hash-verifies the cold object.
+**Controlled transitions:** `deny_webhook_payload_amend` denies arbitrary mutation/DELETE/TRUNCATE and permits only `Hot → Uploading → Archived` (retry may return `Uploading → Hot`) and an audited hot-only transition to `Redacted`. Per [ADR-0015](../../docs/adr/0015-pre-scrubbed-90-day-webhook-archive.md), the archive worker scrubs PII **before** uploading to S3, computes both `RawContentHash` (pre-scrub) and `ContentHash` (scrubbed UTF-8 bytes passed as `ChecksumSHA256`), verifies upload/read-back, then clears `Payload` and stamps the manifest in one transaction. Upload or verification failure leaves hot JSON available. `ArchiveReader` returns hot JSON or downloads and hash-verifies the cold object; `NoSuchKey` **past** the 90-day retention window returns `410 Gone` (`WebhookPayload.ArchiveExpired`) with the preserved manifest (`ArchiveState` stays `'Archived'`), while `NoSuchKey` **inside** the 90-day window logs `Critical` and returns `500`.
 
 PII redaction runs only through the `payments_migration`-owned hardened `SECURITY DEFINER` procedure `"Payments".redact_webhook_pii(p_user_id uuid, p_actor_id uuid)` (§16.3), with fixed `search_path`, `PUBLIC` execute revoked, and transaction-local authorization checked by the transition trigger.
 
@@ -991,6 +995,7 @@ PII redaction runs only through the `payments_migration`-owned hardened `SECURIT
 | DestinationSnapshot | jsonb | yes | required only for Settlement; immutable reviewed destination |
 | ReasonCode | varchar(32) | yes | required only for ProviderReversal; Refund reason vocabulary |
 | RevokeAccess | boolean | yes | required only for ProviderReversal; set before approval and copied to Refund |
+| AdjustmentLines | jsonb | yes | required iff `Type = 'ManualCorrection'`; immutable proposed balanced Ledger lines (`LedgerAccountId`, `Direction`, `Amount`) (Slice 5 additive migration) |
 | Type | varchar(32) | no | `UnappliedReturn` \| `ApplyUnappliedFunds` \| `ProviderReversal` \| `ManualCorrection` \| `Settlement`; CHECK |
 | Status | varchar(16) | no | `Open` \| `Approved` \| `Rejected` \| `Resolved`; CHECK |
 | OpenedByUserId | uuid | no | maker authorized for the case type; Settlement makers are Platform finance |
@@ -1355,7 +1360,7 @@ Rejected: none — every finding landed either as an engineering fix, a ratified
 
 ### 16.2 Retention & archival
 - **ProviderTransactions, PaymentReviewCases, Ledger, Purchases, Refunds, Disputes, Settlements, PaymentsAuditLogs**: keep hot ≥ 7 years (financial-record horizon), then archive to cold storage. Append-only money rows never delete.
-- **WebhookEventPayloads**: target 90 days hot, then archive to cold storage. Retain the database manifest (`EventId`, object key, SHA-256, state, archive/redaction times). Clear hot JSON only after upload, read-back and hash verification; failed archive attempts keep Payload intact and alert.
+- **WebhookEventPayloads** (updated per [ADR-0015](../../docs/adr/0015-pre-scrubbed-90-day-webhook-archive.md)): default **`30 days` hot** (configurable via `Payments:Archive:ArchiveAfterDays`), then **PII-scrubbed before upload** to a dedicated private S3 archive bucket with **Object Lock Governance mode (90 days)** + **90-day lifecycle expiration** (`NoncurrentVersionExpiration` + `ExpiredObjectDeleteMarker = true`), for ~120 days total default retention. Retain the database manifest (`EventId`, object key, `ContentHash`, `RawContentHash`, state, archive/redaction times) permanently. Clear hot JSON only after upload, `ChecksumSHA256`/read-back verification; failed archive attempts keep `Payload` intact and alert.
 - **CheckoutSessions / analytics caches**: operational data; 2-year hot retention sufficient (sessions expire, caches rebuild).
 
 ### 16.3 PII erasure procedure (Q34 — non-locking, zero-DDL)
@@ -1365,7 +1370,7 @@ Rejected: none — every finding landed either as an engineering fix, a ratified
    - Inside its transaction, the procedure sets `SET LOCAL payments.allow_pii_redaction = 'true';` (scoped strictly to the current transaction and automatically reset on commit/rollback).
    - The `deny_webhook_payload_amend` trigger checks `COALESCE(current_setting('payments.allow_pii_redaction', true), 'false') = 'true'` ONLY on the approved lifecycle transition (never `DELETE` or `TRUNCATE`) and keeps EventId/object identity immutable.
    - The SQL procedure handles **hot database payloads only**. It redacts Student-PII keys (`email`, `name`, `billing_details`, `shipping_details`, `phone`, `card.last4`, ShamCash `sender_name`, `sender_address`/`peer_address`) while retaining financial IDs/amount/currency/time. It does not read, rewrite, or tombstone cold-storage objects and does not transition an `Archived` manifest.
-3. Archived cold payloads require a separate authorized archive-erasure workflow: fetch the object, redact PII, replace/tombstone it at the deterministic object key, and verify the resulting object and hash. Only after that proof may a migration-owned, audited manifest transition set `ArchiveState = 'Redacted'`, update the redacted content hash as appropriate, and stamp `RedactedAt`. The current SQL migration provides no cold-object worker or verified manifest-finalization operation; the database procedure does not prove an object-store rewrite. This external workflow and its guarded database finalization operation must be implemented and tested before cold-archive PII erasure is considered supported.
+3. Per [ADR-0015](../../docs/adr/0015-pre-scrubbed-90-day-webhook-archive.md), **cold S3 archives are PII-scrubbed prior to upload** (stripping `email`, `name`, `billing_details`, `shipping_details`, `phone`, `card.last4`, `sender_name`, `sender_address`/`peer_address`, and IP fields). Cold storage therefore holds zero PII and S3 Object Lock Governance (90d) + lifecycle expiration purges objects automatically without requiring a cold-object rewrite/tombstone erasure workflow. User erasure requests only need to invoke `"Payments".redact_webhook_pii(p_user_id, p_actor_id)` against `Hot` PostgreSQL payloads.
 4. `PaymentsAuditLogs` is untouched by design (no Student PII, §3.15); `Purchases` keep `UserId` (financial-record retention lawful basis — documented in the ADR).
 5. Within the same transaction, `redact_webhook_pii` inserts a completed `ReconciliationRuns` row (kind `PiiErasure`, triggered by `p_actor_id`) for immutable compliance evidence.
 

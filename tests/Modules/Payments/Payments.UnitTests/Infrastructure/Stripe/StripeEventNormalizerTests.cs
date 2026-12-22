@@ -407,11 +407,12 @@ public sealed class StripeEventNormalizerTests
         notice.ExternalTransactionId.Should().Be("txn_re_1");
 
         // 2. refund.failed
-        var refundFailedJson = $$"""{"id":"evt_rf_1","object":"event","created":1797595310,"livemode":false,"type":"refund.failed","data":{"object":{"id":"re_fail_1","object":"refund","amount":4000,"currency":"usd","payment_intent":"pi_refund_1","status":"failed","metadata":{"refund_id":"{{refundId:D}}"} } } }""";
+        var refundFailedJson = $$"""{"id":"evt_rf_1","object":"event","created":1797595310,"livemode":false,"type":"refund.failed","data":{"object":{"id":"re_fail_1","object":"refund","amount":4000,"currency":"usd","payment_intent":"pi_refund_1","status":"failed","failure_reason":"expired_or_canceled_card","metadata":{"refund_id":"{{refundId:D}}"} } } }""";
         var rfRes = await normalizer.NormalizeAsync(new StoredProviderWebhook(Guid.NewGuid(), "stripe", accountId, "evt_rf_1",
             "refund.failed", "re_fail_1", ProviderEnvironment.Test, false, 1, now, null, null, refundFailedJson), CancellationToken.None);
         var failedNotice = rfRes.Value.Should().ContainSingle().Which.Should().BeOfType<NormalizedWebhookAction.RefundNotice>().Subject;
         failedNotice.Status.Should().Be(NormalizedRefundNoticeStatus.Failed);
+        failedNotice.FailureReason.Should().Be("expired_or_canceled_card");
 
         // 3. legacy charge.refunded
         var chargeRefundedJson = """{"id":"evt_cr_1","object":"event","created":1797595320,"livemode":false,"type":"charge.refunded","data":{"object":{"id":"ch_1","object":"charge","payment_intent":"pi_refund_1","refunds":{"object":"list","data":[{"id":"re_ok_1","object":"refund","amount":4000,"currency":"usd","payment_intent":"pi_refund_1","status":"succeeded","reason":"duplicate"}]}}}}""";

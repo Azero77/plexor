@@ -106,7 +106,7 @@ public sealed class PurchaseCaptureRepository(AppDbContext context) : IPurchaseC
                 && account.IsActive
                 && account.ProviderAccountId == providerAccountId
                 && account.TenantId == null
-                && (account.Role == "ProviderAsset" || account.Role == "UnappliedFunds"))
+                && (account.Role == "ProviderAsset" || account.Role == "UnappliedFunds" || account.Role == "ProviderFees"))
             .ToListAsync(cancellationToken);
 
         var result = new Dictionary<LedgerAccountRole, Guid>();

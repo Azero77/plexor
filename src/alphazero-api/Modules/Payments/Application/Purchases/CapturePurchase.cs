@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Ledger;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Domain.Catalog;
@@ -215,8 +216,17 @@ internal static class PurchaseCaptureExecutor
         if (posting.IsError) return posting.Errors;
 
         var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
-        await repository.AddAuditAsync(purchase.Value.TenantId, purchase.Value.Id, ledgerEntryId,
-            "PurchaseCaptured", request.OccurredAt, cancellationToken);
+        await repository.AddAuditAsync(
+            purchase.Value.TenantId,
+            purchase.Value.Id,
+            "PurchaseCaptured",
+            JsonSerializer.Serialize(new
+            {
+                ledgerEntryId,
+                verifiedLatePayment = request.VerifiedLatePayment
+            }),
+            request.OccurredAt,
+            cancellationToken);
         await repository.UpdateCheckoutSessionAsync(session, cancellationToken);
 
         var metadata = new PurchaseActivationMetadata(product.ItemId, product.ItemType, purchase.Value.ItemTitle);

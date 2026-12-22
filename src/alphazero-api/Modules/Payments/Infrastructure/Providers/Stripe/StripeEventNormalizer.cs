@@ -591,7 +591,8 @@ internal sealed class StripeEventNormalizer(
             0m,
             reasonCode,
             refund.Reason,
-            PaymentTimestamps.NormalizeUtc(occurredAt));
+            PaymentTimestamps.NormalizeUtc(occurredAt),
+            FailureReason: status == NormalizedRefundNoticeStatus.Failed ? refund.FailureReason : null);
     }
 
     private async Task<ErrorOr<BalanceTransaction>> FetchRefundBalanceTransactionAsync(

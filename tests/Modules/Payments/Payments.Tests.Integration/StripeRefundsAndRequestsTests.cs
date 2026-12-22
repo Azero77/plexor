@@ -496,6 +496,7 @@ public sealed class StripeRefundsAndRequestsTests : IClassFixture<StripePayments
                   "status": "failed",
                   "amount": 3000,
                   "currency": "usd",
+                  "failure_reason": "expired_or_canceled_card",
                   "payment_intent": "{{env.ExternalPaymentId}}",
                   "metadata": { "refund_id": "{{failedRefundId:D}}" }
                 }
@@ -508,6 +509,11 @@ public sealed class StripeRefundsAndRequestsTests : IClassFixture<StripePayments
 
         (await ScalarSqlAsync<string>("""SELECT "Status" FROM "Payments"."Refunds" WHERE "Id" = @id;""", ("id", failedRefundId)))
             .Should().Be("Failed");
+        var failAuditPayload = await ScalarSqlAsync<string>(
+            """SELECT "Payload"::text FROM "Payments"."PaymentsAuditLogs" WHERE "AggregateId" = @id AND "Action" = 'RefundFailed';""",
+            ("id", failedRefundId));
+        using (var failDoc = JsonDocument.Parse(failAuditPayload))
+            failDoc.RootElement.GetProperty("failureReason").GetString().Should().Be("expired_or_canceled_card");
         (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."LedgerEntries" WHERE "RefundId" = @r;""", ("r", failedRefundId)))
             .Should().Be(0);
 

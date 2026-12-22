@@ -162,7 +162,8 @@ public static class LedgerPostingFactory
 
     public static ErrorOr<LedgerPosting> UnappliedReceipt(Guid entryId, Guid providerAccountId,
         Guid providerTransactionId, Money amount, Guid providerAssetAccountId, Guid unappliedFundsAccountId,
-        DateTime effectiveAt, string description, string? externalObjectId = null)
+        DateTime effectiveAt, string description, string? externalObjectId = null,
+        Money? providerFee = null, Guid? feeAccountId = null)
     {
         if (providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty || amount.Amount <= 0)
             return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
@@ -170,17 +171,34 @@ public static class LedgerPostingFactory
         if (string.IsNullOrWhiteSpace(description))
             return Error.Validation("LedgerPosting.Description",
                 "Unapplied receipt postings require a non-empty description.");
+        if (providerFee is not null && (providerFee.Currency != amount.Currency || providerFee.Amount < 0))
+            return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
+                "Unapplied receipt fee must match currency and be non-negative.");
+        if (providerFee is { Amount: > 0 } && (feeAccountId is null || feeAccountId == Guid.Empty))
+            return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
+                "Unapplied receipt with a positive fee requires a ProviderFees account.");
 
         var normalizedAmount = Money.Create(amount.Amount, amount.Currency);
         if (normalizedAmount.IsError) return normalizedAmount.Errors;
 
-        LedgerLine[] lines =
-        [
+        var lines = new List<LedgerLine>
+        {
             new(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
                 LedgerDirection.Debit, normalizedAmount.Value),
             new(Guid.CreateVersion7(), unappliedFundsAccountId, LedgerAccountRole.UnappliedFunds,
                 LedgerDirection.Credit, normalizedAmount.Value)
-        ];
+        };
+
+        if (providerFee is { Amount: > 0 })
+        {
+            var normalizedFee = Money.Create(providerFee.Amount, providerFee.Currency);
+            if (normalizedFee.IsError) return normalizedFee.Errors;
+
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), feeAccountId!.Value, LedgerAccountRole.ProviderFees,
+                LedgerDirection.Debit, normalizedFee.Value));
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Credit, normalizedFee.Value));
+        }
 
         return LedgerPosting.Create(entryId, LedgerEntryType.UnappliedReceipt, null, providerAccountId,
             providerTransactionId, null, null, null, null, null, externalObjectId, effectiveAt, lines,

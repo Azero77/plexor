@@ -115,7 +115,8 @@ public abstract record NormalizedWebhookAction
         decimal ProviderFeeRefunded,
         RefundReasonCode ReasonCode,
         string? Reason,
-        DateTime OccurredAt) : NormalizedWebhookAction;
+        DateTime OccurredAt,
+        string? FailureReason = null) : NormalizedWebhookAction;
 
     public sealed record DisputeOpened(
         Guid ProviderAccountId,
@@ -740,13 +741,16 @@ internal sealed class NormalizedActionExecutor(
         }
 
         var accounts = await repository.GetUnappliedAccountsAsync(action.ProviderAccountId, amount.Value.Currency, cancellationToken);
-        if (!accounts.ContainsKey(LedgerAccountRole.ProviderAsset) || !accounts.ContainsKey(LedgerAccountRole.UnappliedFunds))
+        if (!accounts.ContainsKey(LedgerAccountRole.ProviderAsset)
+            || !accounts.ContainsKey(LedgerAccountRole.UnappliedFunds)
+            || (fee.Value.Amount > 0 && !accounts.ContainsKey(LedgerAccountRole.ProviderFees)))
             return Error.Conflict("Webhook.StructuralAccountsMissing",
                 "Required structural Ledger accounts for UnappliedReceipt are not provisioned.");
 
         await repository.AddMovementAsync(movement.Value, cancellationToken);
         await repository.FlushPendingRowsAsync(cancellationToken);
 
+        accounts.TryGetValue(LedgerAccountRole.ProviderFees, out var feeAccountId);
         var posting = LedgerPostingFactory.UnappliedReceipt(
             Guid.CreateVersion7(),
             action.ProviderAccountId,
@@ -756,7 +760,9 @@ internal sealed class NormalizedActionExecutor(
             accounts[LedgerAccountRole.UnappliedFunds],
             action.OccurredAt,
             action.Description,
-            action.ExternalObjectId);
+            action.ExternalObjectId,
+            fee.Value,
+            fee.Value.Amount > 0 ? feeAccountId : null);
         if (posting.IsError) return posting.Errors;
 
         var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
@@ -1141,7 +1147,8 @@ internal sealed class NormalizedActionExecutor(
                 {
                     refundId = refund.Id,
                     purchaseId = purchase.Id,
-                    externalRefundId = refund.ExternalRefundId
+                    externalRefundId = refund.ExternalRefundId,
+                    failureReason = action.FailureReason
                 }),
                 now,
                 cancellationToken);
@@ -1178,7 +1185,8 @@ internal sealed class NormalizedActionExecutor(
             {
                 refundId = created.Value.Id,
                 purchaseId = purchase.Id,
-                externalRefundId = created.Value.ExternalRefundId
+                externalRefundId = created.Value.ExternalRefundId,
+                failureReason = action.FailureReason
             }),
             now,
             cancellationToken);

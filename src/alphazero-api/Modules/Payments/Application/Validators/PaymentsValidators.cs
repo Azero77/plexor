@@ -40,6 +40,19 @@ public sealed class UpdateAcademyPaymentSettingsValidator : AbstractValidator<Up
     }
 }
 
+public sealed class UpsertAcademyProviderRiskOverrideValidator : AbstractValidator<UpsertAcademyProviderRiskOverride>
+{
+    public UpsertAcademyProviderRiskOverrideValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.RouteId).NotEmpty();
+        RuleFor(x => x.ShortHoldDays).GreaterThanOrEqualTo((short)0).When(x => x.ShortHoldDays.HasValue);
+        RuleFor(x => x.DisputeHoldDays).GreaterThanOrEqualTo((short)0).When(x => x.DisputeHoldDays.HasValue);
+        RuleFor(x => x.ReserveRate).InclusiveBetween(0m, 1m).When(x => x.ReserveRate.HasValue);
+        RuleFor(x => x.ActorUserId).NotEmpty();
+    }
+}
+
 public sealed class ConfigureProviderAccountValidator : AbstractValidator<ConfigureProviderAccount>
 {
     public ConfigureProviderAccountValidator()

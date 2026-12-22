@@ -102,6 +102,7 @@ public static class DependencyInjection
         services.AddScoped<ICatalogProductRepository, CatalogProductRepository>();
         services.AddScoped<IPriceRepository, CatalogPriceRepository>();
         services.AddScoped<IPaymentConfigurationRepository, PaymentConfigurationRepository>();
+        services.AddScoped<IAcademyRiskOverrideRepository, AcademyRiskOverrideRepository>();
         services.AddScoped<IPurchaseCaptureRepository, PurchaseCaptureRepository>();
         services.AddScoped<IFinanceReviewStore, FinanceReviewStore>();
         services.AddScoped<IAftercareStore, AftercareStore>();

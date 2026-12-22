@@ -414,6 +414,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Currency).HasMaxLength(3);
             entity.Property(e => e.DestinationSnapshot).HasColumnType("jsonb");
             entity.Property(e => e.EvidenceReference).HasMaxLength(512);
+            entity.Property(e => e.AdjustmentLines).HasColumnType("jsonb");
             entity.Property(e => e.ProviderSupportReference).HasMaxLength(255);
             entity.Property(e => e.ReasonCode).HasMaxLength(32);
             entity.Property(e => e.Resolution).HasMaxLength(1024);
@@ -1022,6 +1023,7 @@ public partial class AppDbContext : DbContext
                 .HasMaxLength(16)
                 .HasDefaultValueSql("'Hot'::character varying");
             entity.Property(e => e.ContentHash).HasMaxLength(64);
+            entity.Property(e => e.RawContentHash).HasMaxLength(64);
             entity.Property(e => e.Payload).HasColumnType("jsonb");
 
             entity.HasOne(d => d.Event).WithOne(p => p.WebhookEventPayload)

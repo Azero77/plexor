@@ -475,6 +475,9 @@ namespace AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations.EF
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AdjustmentLines")
+                        .HasColumnType("jsonb");
+
                     b.Property<decimal>("Amount")
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)");
@@ -1554,6 +1557,10 @@ namespace AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations.EF
 
                     b.Property<string>("Payload")
                         .HasColumnType("jsonb");
+
+                    b.Property<string>("RawContentHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<DateTime?>("RedactedAt")
                         .HasColumnType("timestamp with time zone");

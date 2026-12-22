@@ -14,10 +14,12 @@ public static class PaymentsSqlMigrationRunner
     public const string Slice3MigrationId = "20261130000000_Slice3ShamCashRefinements";
     public const string Slice3ApplyUnappliedTargetIntentMigrationId = "20261130010000_Slice3ApplyUnappliedTargetIntent";
     public const string Slice4MigrationId = "20261218000000_Slice4StripeRefinements";
+    public const string Slice5MigrationId = "20261223000000_Slice5OperationsAndReporting";
     private const string InitialResourceSuffix = ".20261120000000_InitialPayments.sql";
     private const string Slice3ResourceSuffix = ".20261130000000_Slice3ShamCashRefinements.sql";
     private const string Slice3ApplyUnappliedTargetIntentResourceSuffix = ".20261130010000_Slice3ApplyUnappliedTargetIntent.sql";
     private const string Slice4ResourceSuffix = ".20261218000000_Slice4StripeRefinements.sql";
+    private const string Slice5ResourceSuffix = ".20261223000000_Slice5OperationsAndReporting.sql";
 
     public static async Task ApplyConfiguredAsync(
         IConfiguration configuration,
@@ -120,6 +122,11 @@ public static class PaymentsSqlMigrationRunner
         if (!await IsAppliedAsync(connection, transaction, Slice4MigrationId, cancellationToken))
         {
             await ExecuteEmbeddedMigrationAsync(connection, transaction, Slice4ResourceSuffix, cancellationToken);
+        }
+
+        if (!await IsAppliedAsync(connection, transaction, Slice5MigrationId, cancellationToken))
+        {
+            await ExecuteEmbeddedMigrationAsync(connection, transaction, Slice5ResourceSuffix, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);

@@ -13,6 +13,8 @@ public partial class WebhookEventPayloadDataModel
 
     public string? ContentHash { get; set; }
 
+    public string? RawContentHash { get; set; }
+
     public string ArchiveState { get; set; } = null!;
 
     public DateTime? ArchivedAt { get; set; }

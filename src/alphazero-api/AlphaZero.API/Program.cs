@@ -2,6 +2,7 @@ using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure;
 using AlphaZero.Shared.Infrastructure.Messaging;
+using AlphaZero.Shared.Presentation.Middlewares;
 using AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
@@ -38,6 +39,8 @@ public class Program
         var moduleTypes = moduleInstances.Select(m => m.GetType()).ToList();
 
         InitializeModules(app, moduleInstances);
+        
+        app.UseExceptionHandler();
         
         if (app.Environment.IsDevelopment())
         {
@@ -147,6 +150,8 @@ public class Program
         
         builder.Services.AddSharedInfrastructure(builder.Configuration, builder.Environment); 
         builder.Services.AddDatabaseSettings(builder.Configuration);
+        builder.Services.AddProblemDetails();
+        builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddCors();

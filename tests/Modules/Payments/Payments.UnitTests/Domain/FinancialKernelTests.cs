@@ -35,6 +35,46 @@ public sealed class FinancialKernelTests
         account.Routes.Single().IsEnabled.Should().BeFalse();
     }
 
+    [Fact]
+    public void Provider_route_rejects_identity_mutation_and_duplicate_integration_currency()
+    {
+        var now = DateTime.UtcNow;
+        var account = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active, "vault/payments", "vault/hook", now).Value;
+        var routeId = Guid.NewGuid();
+        var created = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Adaptive, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        created.IsError.Should().BeFalse();
+
+        // Changing PresentmentMode on the same route id must fail as immutable
+        var immutableUpdate = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Exact, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        immutableUpdate.IsError.Should().BeTrue();
+        immutableUpdate.FirstError.Type.Should().Be(ErrorType.Conflict);
+        immutableUpdate.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+
+        // Changing IntegrationCurrency on the same route id must fail as immutable
+        var immutableCurrencyUpdate = account.ConfigureCurrencyRoute(routeId, "EUR", "EUR", PresentmentMode.Adaptive, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        immutableCurrencyUpdate.IsError.Should().BeTrue();
+        immutableCurrencyUpdate.FirstError.Type.Should().Be(ErrorType.Conflict);
+        immutableCurrencyUpdate.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+
+        // Adding a different route id for an already-configured IntegrationCurrency must fail as duplicate
+        var duplicateCurrency = account.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Exact, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        duplicateCurrency.IsError.Should().BeTrue();
+        duplicateCurrency.FirstError.Type.Should().Be(ErrorType.Conflict);
+        duplicateCurrency.FirstError.Code.Should().Be("ProviderCurrencyRoute.AlreadyExists");
+
+        // Updating mutable settings on the same route id with identical identity stays allowed
+        var mutableUpdate = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Adaptive, false,
+            21, 0.15m, 180, false, adapterSupportsRoute: true, now);
+        mutableUpdate.IsError.Should().BeFalse();
+        mutableUpdate.Value.IsEnabled.Should().BeFalse();
+        mutableUpdate.Value.ShortHoldDays.Should().Be(21);
+    }
+
     [Theory]
     [InlineData(1, 0, 0)]
     [InlineData(0, 0.05, 0)]
@@ -218,6 +258,80 @@ public sealed class FinancialKernelTests
     }
 
     [Fact]
+    public void Unapplied_receipt_posting_books_provider_fees_matching_capture_convention_and_downstream_clears_gross_without_double_booking()
+    {
+        var now = DateTime.UtcNow;
+        var tenantId = Guid.NewGuid();
+        var providerAccountId = Guid.NewGuid();
+        var txId = Guid.NewGuid();
+        var outgoingTxId = Guid.NewGuid();
+        var purchaseId = Guid.NewGuid();
+        var caseId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var unappliedId = Guid.NewGuid();
+        var feeAccountId = Guid.NewGuid();
+        var payableId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var gross = Money.Create(25.58m, "USD").Value;
+        var fee = Money.Create(1.30m, "USD").Value;
+        var zeroFee = Money.Create(0m, "USD", allowZero: true).Value;
+
+        // Positive fee -> Dr ProviderAsset 25.58 / Cr UnappliedFunds 25.58 + Dr ProviderFees 1.30 / Cr ProviderAsset 1.30 (net ProviderAsset = 24.28)
+        var withFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Gross mismatch Stripe capture", "cs_mismatch_1", fee, feeAccountId).Value;
+
+        withFee.Lines.Should().HaveCount(4);
+        withFee.Lines.Where(l => l.Direction == LedgerDirection.Debit).Sum(l => l.Amount.Amount).Should().Be(26.88m);
+        withFee.Lines.Where(l => l.Direction == LedgerDirection.Credit).Sum(l => l.Amount.Amount).Should().Be(26.88m);
+        withFee.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Credit)
+            .Amount.Amount.Should().Be(25.58m);
+        withFee.Lines.Single(l => l.AccountRole == LedgerAccountRole.ProviderFees && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(1.30m);
+        var netAsset = withFee.Lines.Where(l => l.AccountRole == LedgerAccountRole.ProviderAsset)
+            .Sum(l => l.Direction == LedgerDirection.Debit ? l.Amount.Amount : -l.Amount.Amount);
+        netAsset.Should().Be(24.28m);
+        withFee.Lines.Should().OnlyContain(l => l.TenantId == null);
+
+        // Zero fee -> omits fee lines (gross lines only)
+        var withoutFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Zero fee unapplied receipt", "cs_zero_1", zeroFee, feeAccountId).Value;
+        withoutFee.Lines.Should().HaveCount(2);
+        withoutFee.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+
+        // Positive fee without feeAccountId -> validation error
+        var missingFeeAccount = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Missing fee account", "cs_bad_1", fee, null);
+        missingFeeAccount.IsError.Should().BeTrue();
+
+        // Currency mismatch on fee -> validation error
+        var wrongCurrencyFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Wrong currency fee", "cs_bad_2", Money.Create(1.30m, "EUR").Value, feeAccountId);
+        wrongCurrencyFee.IsError.Should().BeTrue();
+
+        // Downstream ApplyUnappliedFunds clears gross UnappliedFunds without touching ProviderFees
+        var applied = LedgerPostingFactory.ApplyUnappliedFunds(
+            Guid.NewGuid(), tenantId, providerAccountId, txId, purchaseId, caseId,
+            gross, 0.25m, unappliedId, payableId, revenueId, now).Value;
+        applied.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(25.58m);
+        applied.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+
+        // Downstream ReturnUnappliedFunds clears gross UnappliedFunds without touching ProviderFees
+        var returned = LedgerPostingFactory.ReturnUnappliedFunds(
+            Guid.NewGuid(), providerAccountId, outgoingTxId, caseId,
+            gross, unappliedId, assetId, now).Value;
+        returned.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(25.58m);
+        returned.Lines.Single(l => l.AccountRole == LedgerAccountRole.ProviderAsset && l.Direction == LedgerDirection.Credit)
+            .Amount.Amount.Should().Be(25.58m);
+        returned.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+    }
+
+    [Fact]
     public void Apply_unapplied_funds_posting_splits_expected_amount_by_commission_with_exact_remainder()
     {
         var now = DateTime.UtcNow;
@@ -326,6 +440,46 @@ public sealed class FinancialKernelTests
             null, null, null, null, caseId, null, null, [debit, credit], "Fee correction", actorId);
         valid.IsError.Should().BeFalse();
         valid.Value.CreatedByUserId.Should().Be(actorId);
+    }
+
+    [Fact]
+    public void LedgerPostingFactory_ProviderPayout_builds_balanced_Bank_and_ProviderAsset_entries_with_optional_fee()
+    {
+        var now = DateTime.UtcNow;
+        var providerAccountId = Guid.NewGuid();
+        var txId = Guid.NewGuid();
+        var bankId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var feeId = Guid.NewGuid();
+
+        var noFee = LedgerPostingFactory.ProviderPayout(
+            Guid.NewGuid(), providerAccountId, txId,
+            Money.Create(150.00m, "USD").Value,
+            Money.Create(0m, "USD", allowZero: true).Value,
+            bankId, assetId, feeId, now);
+        noFee.IsError.Should().BeFalse();
+        noFee.Value.Type.Should().Be(LedgerEntryType.ProviderPayout);
+        noFee.Value.TenantId.Should().BeNull();
+        noFee.Value.Lines.Should().HaveCount(2);
+        noFee.Value.Lines.Should().ContainSingle(l => l.AccountId == bankId && l.AccountRole == LedgerAccountRole.Bank && l.Direction == LedgerDirection.Debit && l.Amount.Amount == 150.00m);
+        noFee.Value.Lines.Should().ContainSingle(l => l.AccountId == assetId && l.AccountRole == LedgerAccountRole.ProviderAsset && l.Direction == LedgerDirection.Credit && l.Amount.Amount == 150.00m);
+
+        var withFee = LedgerPostingFactory.ProviderPayout(
+            Guid.NewGuid(), providerAccountId, txId,
+            Money.Create(150.00m, "USD").Value,
+            Money.Create(2.50m, "USD").Value,
+            bankId, assetId, feeId, now);
+        withFee.IsError.Should().BeFalse();
+        withFee.Value.Lines.Should().HaveCount(4);
+        withFee.Value.Lines.Where(l => l.Direction == LedgerDirection.Debit).Sum(l => l.Amount.Amount).Should().Be(152.50m);
+        withFee.Value.Lines.Where(l => l.Direction == LedgerDirection.Credit).Sum(l => l.Amount.Amount).Should().Be(152.50m);
+        withFee.Value.Lines.Should().ContainSingle(l => l.AccountId == feeId && l.AccountRole == LedgerAccountRole.ProviderFees && l.Direction == LedgerDirection.Debit && l.Amount.Amount == 2.50m);
+
+        LedgerPostingFactory.ProviderPayout(
+            Guid.NewGuid(), providerAccountId, txId,
+            Money.Create(150.00m, "USD").Value,
+            Money.Create(0m, "EUR", allowZero: true).Value,
+            bankId, assetId, feeId, now).IsError.Should().BeTrue();
     }
 
     [Fact]
@@ -467,5 +621,84 @@ public sealed class FinancialKernelTests
         (tx.RecordedAt.Ticks % TimeSpan.TicksPerMicrosecond).Should().Be(0);
         (posting.EffectiveAt!.Value.Ticks % TimeSpan.TicksPerMicrosecond).Should().Be(0);
         tx.OccurredAt.Should().Be(posting.EffectiveAt.Value);
+    }
+
+    [Theory]
+    [InlineData(13, 0.10, 120)]
+    [InlineData(14, 0.09, 120)]
+    [InlineData(14, 0.10, 119)]
+    public void Stripe_route_rejects_risk_floors_below_minimums_while_reconstitute_preserves_legacy_rows(
+        short shortHoldDays, decimal reserveRate, short disputeHoldDays)
+    {
+        var stripe = ProviderName.Create("stripe").Value;
+        var account = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), stripe,
+            ProviderEnvironment.Test, "acct_stripe", ProviderAccountStatus.Active, "stripe/test/api-key",
+            "stripe/test/webhook-secret", DateTime.UtcNow).Value;
+
+        var createResult = account.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Adaptive,
+            true, shortHoldDays, reserveRate, disputeHoldDays, false, adapterSupportsRoute: true, DateTime.UtcNow);
+
+        createResult.IsError.Should().BeTrue();
+        createResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.StripeRisk");
+
+        var legacyRoute = ProviderCurrencyRoute.Reconstitute(Guid.NewGuid(), account.Id, "USD", "USD",
+            PresentmentMode.Exact, true, shortHoldDays, reserveRate, disputeHoldDays, false);
+        legacyRoute.ShortHoldDays.Should().Be(shortHoldDays);
+        legacyRoute.ReserveRate.Should().Be(reserveRate);
+        legacyRoute.DisputeHoldDays.Should().Be(disputeHoldDays);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stripe_route_rejects_Exact_presentment_mode_while_ShamCash_allows_Exact(bool enabled)
+    {
+        var now = DateTime.UtcNow;
+        var stripeAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Test, "acct_stripe", ProviderAccountStatus.Active, "stripe/test/api-key",
+            "stripe/test/webhook-secret", now).Value;
+
+        var stripeExact = stripeAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Exact,
+            enabled, 14, 0.10m, 120, false, adapterSupportsRoute: false, now);
+        stripeExact.IsError.Should().BeTrue();
+        stripeExact.FirstError.Type.Should().Be(ErrorType.Conflict);
+        stripeExact.FirstError.Code.Should().Be("ProviderCurrencyRoute.PresentmentModeUnsupported");
+
+        var stripeMismatch = stripeAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "EUR", PresentmentMode.Adaptive,
+            enabled, 14, 0.10m, 120, false, adapterSupportsRoute: false, now);
+        stripeMismatch.IsError.Should().BeTrue();
+        stripeMismatch.FirstError.Code.Should().Be("ProviderCurrencyRoute.SettlementCurrency");
+
+        var shamCashAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("sham-cash").Value,
+            ProviderEnvironment.Test, "acct_sham", ProviderAccountStatus.Active, "shamcash/test/api-key",
+            "shamcash/test/webhook-secret", now).Value;
+
+        var shamCashExact = shamCashAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "SYP", "SYP", PresentmentMode.Exact,
+            enabled, 0, 0m, 0, false, adapterSupportsRoute: true, now);
+        shamCashExact.IsError.Should().BeFalse();
+        shamCashExact.Value.PresentmentMode.Should().Be(PresentmentMode.Exact);
+    }
+
+    [Theory]
+    [InlineData("CAD", 14.99, 2, true)]
+    [InlineData("AED", 55.25, 2, true)]
+    [InlineData("SAR", 100.00, 2, true)]
+    [InlineData("EGP", 499.50, 2, true)]
+    [InlineData("KRW", 15000, 0, true)]
+    [InlineData("KRW", 15000.5, 0, false)]
+    [InlineData("VND", 250000, 0, true)]
+    [InlineData("JOD", 12.345, 3, true)]
+    [InlineData("JOD", 12.3456, 3, false)]
+    [InlineData("TND", 25.125, 3, true)]
+    public void Money_supports_Stripe_Adaptive_Pricing_currencies_and_enforces_iso_exponents(
+        string currency, decimal amount, int expectedExponent, bool shouldSucceed)
+    {
+        var result = Money.Create(amount, currency);
+        result.IsError.Should().Be(!shouldSucceed);
+        if (shouldSucceed)
+        {
+            result.Value.Exponent.Should().Be(expectedExponent);
+            result.Value.Currency.Should().Be(currency);
+        }
     }
 }

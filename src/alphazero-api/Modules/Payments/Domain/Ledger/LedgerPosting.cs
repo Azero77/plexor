@@ -162,7 +162,8 @@ public static class LedgerPostingFactory
 
     public static ErrorOr<LedgerPosting> UnappliedReceipt(Guid entryId, Guid providerAccountId,
         Guid providerTransactionId, Money amount, Guid providerAssetAccountId, Guid unappliedFundsAccountId,
-        DateTime effectiveAt, string description, string? externalObjectId = null)
+        DateTime effectiveAt, string description, string? externalObjectId = null,
+        Money? providerFee = null, Guid? feeAccountId = null)
     {
         if (providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty || amount.Amount <= 0)
             return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
@@ -170,17 +171,34 @@ public static class LedgerPostingFactory
         if (string.IsNullOrWhiteSpace(description))
             return Error.Validation("LedgerPosting.Description",
                 "Unapplied receipt postings require a non-empty description.");
+        if (providerFee is not null && (providerFee.Currency != amount.Currency || providerFee.Amount < 0))
+            return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
+                "Unapplied receipt fee must match currency and be non-negative.");
+        if (providerFee is { Amount: > 0 } && (feeAccountId is null || feeAccountId == Guid.Empty))
+            return Error.Validation("LedgerPosting.UnappliedReceiptInputs",
+                "Unapplied receipt with a positive fee requires a ProviderFees account.");
 
         var normalizedAmount = Money.Create(amount.Amount, amount.Currency);
         if (normalizedAmount.IsError) return normalizedAmount.Errors;
 
-        LedgerLine[] lines =
-        [
+        var lines = new List<LedgerLine>
+        {
             new(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
                 LedgerDirection.Debit, normalizedAmount.Value),
             new(Guid.CreateVersion7(), unappliedFundsAccountId, LedgerAccountRole.UnappliedFunds,
                 LedgerDirection.Credit, normalizedAmount.Value)
-        ];
+        };
+
+        if (providerFee is { Amount: > 0 })
+        {
+            var normalizedFee = Money.Create(providerFee.Amount, providerFee.Currency);
+            if (normalizedFee.IsError) return normalizedFee.Errors;
+
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), feeAccountId!.Value, LedgerAccountRole.ProviderFees,
+                LedgerDirection.Debit, normalizedFee.Value));
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Credit, normalizedFee.Value));
+        }
 
         return LedgerPosting.Create(entryId, LedgerEntryType.UnappliedReceipt, null, providerAccountId,
             providerTransactionId, null, null, null, null, null, externalObjectId, effectiveAt, lines,
@@ -288,5 +306,139 @@ public static class LedgerPostingFactory
         return LedgerPosting.Create(entryId, LedgerEntryType.RefundReversal, tenantId, providerAccountId,
             providerTransactionId, purchaseId, refundId, null, null, null, null, effectiveAt, lines,
             string.IsNullOrWhiteSpace(description) ? "Refund reversal" : description.Trim());
+    }
+
+    public static ErrorOr<LedgerPosting> DisputeLoss(Guid entryId, Guid tenantId, Guid providerAccountId,
+        Guid providerTransactionId, Guid purchaseId, Guid disputeId, Money disputeAmount, Money providerDisputeFee,
+        decimal commissionShare, Guid providerAssetAccountId, Guid payableAccountId, Guid revenueAccountId,
+        Guid feeAccountId, DateTime effectiveAt, string? description = null)
+    {
+        if (tenantId == Guid.Empty || providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty
+            || purchaseId == Guid.Empty || disputeId == Guid.Empty || disputeAmount.Amount <= 0
+            || providerDisputeFee.Amount < 0 || disputeAmount.Currency != providerDisputeFee.Currency
+            || commissionShare is < 0 or > 1
+            || (providerDisputeFee.Amount > 0 && feeAccountId == Guid.Empty))
+        {
+            return Error.Validation("LedgerPosting.DisputeLossInputs",
+                "Dispute loss inputs, currency, and Commission Share are inconsistent.");
+        }
+
+        var normalizedAmount = Money.Create(disputeAmount.Amount, disputeAmount.Currency);
+        if (normalizedAmount.IsError) return normalizedAmount.Errors;
+        var normalizedFee = Money.Create(providerDisputeFee.Amount, providerDisputeFee.Currency, allowZero: true);
+        if (normalizedFee.IsError) return normalizedFee.Errors;
+
+        var commission = Money.Round(normalizedAmount.Value.Amount * commissionShare, normalizedAmount.Value.Currency);
+        var academy = normalizedAmount.Value.Amount - commission;
+
+        var lines = new List<LedgerLine>();
+        if (academy > 0)
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), payableAccountId, LedgerAccountRole.AcademyPayable,
+                LedgerDirection.Debit, Money.Create(academy, normalizedAmount.Value.Currency).Value, tenantId));
+        if (commission > 0)
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), revenueAccountId, LedgerAccountRole.PlatformRevenue,
+                LedgerDirection.Debit, Money.Create(commission, normalizedAmount.Value.Currency).Value, tenantId));
+
+        lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+            LedgerDirection.Credit, normalizedAmount.Value, tenantId));
+
+        if (normalizedFee.Value.Amount > 0)
+        {
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), feeAccountId, LedgerAccountRole.ProviderFees,
+                LedgerDirection.Debit, normalizedFee.Value, tenantId));
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Credit, normalizedFee.Value, tenantId));
+        }
+
+        return LedgerPosting.Create(entryId, LedgerEntryType.DisputeLoss, tenantId, providerAccountId,
+            providerTransactionId, purchaseId, null, null, disputeId, null, null, effectiveAt, lines,
+            string.IsNullOrWhiteSpace(description) ? "Dispute loss" : description.Trim());
+    }
+
+    public static ErrorOr<LedgerPosting> DisputeWon(Guid entryId, Guid tenantId, Guid providerAccountId,
+        Guid providerTransactionId, Guid purchaseId, Guid disputeId, Money reinstatedAmount, Money providerFeeRefunded,
+        decimal commissionShare, Guid providerAssetAccountId, Guid payableAccountId, Guid revenueAccountId,
+        Guid feeAccountId, DateTime effectiveAt, string? description = null)
+    {
+        if (tenantId == Guid.Empty || providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty
+            || purchaseId == Guid.Empty || disputeId == Guid.Empty || reinstatedAmount.Amount <= 0
+            || providerFeeRefunded.Amount < 0 || reinstatedAmount.Currency != providerFeeRefunded.Currency
+            || commissionShare is < 0 or > 1
+            || (providerFeeRefunded.Amount > 0 && feeAccountId == Guid.Empty))
+        {
+            return Error.Validation("LedgerPosting.DisputeWonInputs",
+                "Dispute won inputs, currency, and Commission Share are inconsistent.");
+        }
+
+        var normalizedAmount = Money.Create(reinstatedAmount.Amount, reinstatedAmount.Currency);
+        if (normalizedAmount.IsError) return normalizedAmount.Errors;
+        var normalizedFee = Money.Create(providerFeeRefunded.Amount, providerFeeRefunded.Currency, allowZero: true);
+        if (normalizedFee.IsError) return normalizedFee.Errors;
+
+        var commission = Money.Round(normalizedAmount.Value.Amount * commissionShare, normalizedAmount.Value.Currency);
+        var academy = normalizedAmount.Value.Amount - commission;
+
+        var lines = new List<LedgerLine>
+        {
+            new(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Debit, normalizedAmount.Value, tenantId)
+        };
+        if (academy > 0)
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), payableAccountId, LedgerAccountRole.AcademyPayable,
+                LedgerDirection.Credit, Money.Create(academy, normalizedAmount.Value.Currency).Value, tenantId));
+        if (commission > 0)
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), revenueAccountId, LedgerAccountRole.PlatformRevenue,
+                LedgerDirection.Credit, Money.Create(commission, normalizedAmount.Value.Currency).Value, tenantId));
+
+        if (normalizedFee.Value.Amount > 0)
+        {
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Debit, normalizedFee.Value, tenantId));
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), feeAccountId, LedgerAccountRole.ProviderFees,
+                LedgerDirection.Credit, normalizedFee.Value, tenantId));
+        }
+
+        return LedgerPosting.Create(entryId, LedgerEntryType.DisputeWon, tenantId, providerAccountId,
+            providerTransactionId, purchaseId, null, null, disputeId, null, null, effectiveAt, lines,
+            string.IsNullOrWhiteSpace(description) ? "Dispute won" : description.Trim());
+    }
+
+    public static ErrorOr<LedgerPosting> ProviderPayout(Guid entryId, Guid providerAccountId,
+        Guid providerTransactionId, Money payoutAmount, Money providerFee, Guid bankAccountId,
+        Guid providerAssetAccountId, Guid feeAccountId, DateTime effectiveAt, string? description = null)
+    {
+        if (entryId == Guid.Empty || providerAccountId == Guid.Empty || providerTransactionId == Guid.Empty
+            || bankAccountId == Guid.Empty || providerAssetAccountId == Guid.Empty
+            || payoutAmount.Amount <= 0 || providerFee.Amount < 0 || payoutAmount.Currency != providerFee.Currency
+            || (providerFee.Amount > 0 && feeAccountId == Guid.Empty))
+        {
+            return Error.Validation("LedgerPosting.ProviderPayoutInputs",
+                "Provider payout requires valid accounts, positive amount, and matching currency.");
+        }
+
+        var normalizedAmount = Money.Create(payoutAmount.Amount, payoutAmount.Currency);
+        if (normalizedAmount.IsError) return normalizedAmount.Errors;
+        var normalizedFee = Money.Create(providerFee.Amount, providerFee.Currency, allowZero: true);
+        if (normalizedFee.IsError) return normalizedFee.Errors;
+
+        var lines = new List<LedgerLine>
+        {
+            new(Guid.CreateVersion7(), bankAccountId, LedgerAccountRole.Bank,
+                LedgerDirection.Debit, normalizedAmount.Value),
+            new(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Credit, normalizedAmount.Value)
+        };
+
+        if (normalizedFee.Value.Amount > 0)
+        {
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), feeAccountId, LedgerAccountRole.ProviderFees,
+                LedgerDirection.Debit, normalizedFee.Value));
+            lines.Add(new LedgerLine(Guid.CreateVersion7(), providerAssetAccountId, LedgerAccountRole.ProviderAsset,
+                LedgerDirection.Credit, normalizedFee.Value));
+        }
+
+        return LedgerPosting.Create(entryId, LedgerEntryType.ProviderPayout, null, providerAccountId,
+            providerTransactionId, null, null, null, null, null, null, effectiveAt, lines,
+            string.IsNullOrWhiteSpace(description) ? "Provider payout" : description.Trim());
     }
 }

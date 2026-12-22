@@ -232,8 +232,19 @@ public sealed class CheckoutApplicationTests
             ProviderAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create(providerName).Value,
                 ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active, "credential", "webhook", now).Value;
             RouteId = Guid.NewGuid();
-            ProviderAccount.ConfigureCurrencyRoute(RouteId, currency, currency, PresentmentMode.Exact, true, 0, 0, 0,
-                false, true, now);
+            var isStripe = string.Equals(providerName, "stripe", StringComparison.Ordinal);
+            ProviderAccount.ConfigureCurrencyRoute(
+                RouteId,
+                currency,
+                currency,
+                isStripe ? PresentmentMode.Adaptive : PresentmentMode.Exact,
+                true,
+                shortHoldDays: isStripe ? (short)14 : (short)0,
+                reserveRate: isStripe ? 0.10m : 0m,
+                disputeHoldDays: isStripe ? (short)120 : (short)0,
+                false,
+                true,
+                now);
             Repository = new StubCheckoutRepository(Product, Price, Settings, [ProviderAccount]);
             Query = new GetAvailableCheckoutMethods(Product.TenantId, Guid.NewGuid(), Product.Id, Price.Id);
         }

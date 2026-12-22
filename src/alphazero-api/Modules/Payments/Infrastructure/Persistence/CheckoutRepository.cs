@@ -42,10 +42,10 @@ public sealed class CheckoutRepository(AppDbContext context) : ICheckoutReposito
         return rows.Select(row =>
         {
             var provider = ProviderName.Create(row.ProviderName).Value;
-            var routes = row.ProviderCurrencyRoutes.Select(route => ProviderCurrencyRoute.Create(route.Id, route.ProviderAccountId,
+            var routes = row.ProviderCurrencyRoutes.Select(route => ProviderCurrencyRoute.Reconstitute(route.Id, route.ProviderAccountId,
                 route.IntegrationCurrency, route.SettlementCurrency, Enum.Parse<PresentmentMode>(route.PresentmentMode),
                 route.IsEnabled, route.ShortHoldDays, route.ReserveRate, route.DisputeHoldDays,
-                route.RequiresDailyReconciliation, adapterSupportsRoute: true, provider).Value);
+                route.RequiresDailyReconciliation));
             return ProviderConfiguration.Reconstitute(row.Id, provider, Enum.Parse<ProviderEnvironment>(row.Environment),
                 row.ExternalAccountId, Enum.Parse<ProviderAccountStatus>(row.Status), row.CredentialSecretName,
                 row.WebhookSecretName, routes, row.CreatedAt, row.UpdatedAt);

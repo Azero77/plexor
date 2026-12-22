@@ -2,9 +2,11 @@ using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Caching;
 using AlphaZero.Shared.Infrastructure.Repositores;
+using ErrorOr;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using System.Data.Common;
 
 namespace AlphaZero.Shared.Infrastructure;
@@ -14,11 +16,16 @@ public class UnitOfWork<TContext> : IUnitOfWork
 {
     TContext _context;
     IPublisher _publisher;
+    private readonly IEnumerable<IDbConstraintErrorMapper> _constraintErrorMappers;
     private readonly List<AggregateRoot> _trackedEntities = new();
-    public UnitOfWork(TContext context, IPublisher publisher)
+    public UnitOfWork(
+        TContext context,
+        IPublisher publisher,
+        IEnumerable<IDbConstraintErrorMapper>? constraintErrorMappers = null)
     {
         _context = context;
         _publisher = publisher;
+        _constraintErrorMappers = constraintErrorMappers ?? [];
     }
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)
@@ -48,6 +55,52 @@ public class UnitOfWork<TContext> : IUnitOfWork
 
         // Domain changes and domain events changes are all part of one transaction
         return await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<ErrorOr<int>> SaveChangesOrErrorAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex) when (
+            ex is DbUpdateException or PostgresException or InvalidOperationException
+            && FindPostgresException(ex) is { } postgresException)
+        {
+            var mapped = MapConstraintError(postgresException);
+            if (mapped is not null)
+                return mapped.Value;
+
+            throw;
+        }
+    }
+
+    private Error? MapConstraintError(PostgresException exception)
+    {
+        var descriptor = new DbConstraintError(
+            exception.SqlState,
+            exception.ConstraintName,
+            exception.MessageText);
+
+        foreach (var mapper in _constraintErrorMappers)
+        {
+            var mapped = mapper.Map(descriptor);
+            if (mapped is not null)
+                return mapped;
+        }
+
+        return null;
+    }
+
+    private static PostgresException? FindPostgresException(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException postgresException)
+                return postgresException;
+        }
+
+        return null;
     }
 
     public void TrackEntity(params AggregateRoot[] entities)

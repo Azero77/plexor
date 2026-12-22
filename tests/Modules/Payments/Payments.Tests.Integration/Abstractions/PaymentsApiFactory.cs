@@ -2,8 +2,12 @@ using AlphaZero.API;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Providers;
 using AlphaZero.Modules.Payments.Domain.Providers;
+using AlphaZero.Modules.Payments.Infrastructure.Providers.ShamCash;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Tenats;
+using Amazon;
+using Amazon.Runtime;
+using Amazon.SimpleSystemsManagement;
 using ErrorOr;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
@@ -63,6 +67,8 @@ public class PaymentsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Analytics:RefreshIntervalSeconds", "3600");
         builder.UseSetting($"Payments:Secrets:{ConfiguredShamCashSecretName}", ConfiguredShamCashSecretValue);
         builder.UseSetting("Payments:Secrets:shamcash/test/webhook-key", "test-shamcash-webhook");
+        builder.UseSetting("Payments:Stripe:SuccessUrl", "https://localhost/payments/success?session_id={CHECKOUT_SESSION_ID}");
+        builder.UseSetting("Payments:Stripe:CancelUrl", "https://localhost/payments/cancel");
 
         builder.ConfigureTestServices(services =>
         {
@@ -95,6 +101,15 @@ public class PaymentsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 services.AddScoped<IPolicyEvaluatorService, BypassPolicyEvaluatorService>();
             }
 
+            services.RemoveAll<IAmazonSimpleSystemsManagement>();
+            services.AddSingleton<IAmazonSimpleSystemsManagement>(_ =>
+                new AmazonSimpleSystemsManagementClient(
+                    new AnonymousAWSCredentials(),
+                    new AmazonSimpleSystemsManagementConfig
+                    {
+                        RegionEndpoint = RegionEndpoint.USEast1
+                    }));
+
             services.AddSingleton(new Aspire.Shared.AWSResources
             {
                 VideoProgressQueue = new Aspire.Shared.SQSQueueSettings { QueueUrl = "https://sqs.mock/mock-queue" },
@@ -116,7 +131,13 @@ public class PaymentsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
             if (RegisterFakeShamCashCheckout)
             {
-                services.RemoveAll<ICheckoutProvider>();
+                var shamCashCheckoutDescriptors = services
+                    .Where(descriptor => descriptor.ServiceType == typeof(ICheckoutProvider)
+                        && descriptor.ImplementationType == typeof(ShamCashCheckoutProvider))
+                    .ToArray();
+                foreach (var descriptor in shamCashCheckoutDescriptors)
+                    services.Remove(descriptor);
+
                 services.AddScoped<ICheckoutProvider>(sp =>
                 {
                     ShamCashCheckoutProvider.SecretResolver = sp.GetRequiredService<IPaymentSecretResolver>();

@@ -1,0 +1,63 @@
+name: Payments Stripe Test-Mode Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stripe-test-smoke:
+    name: Stripe Test-Mode Smoke
+    runs-on: ubuntu-latest
+    environment: stripe-test
+    timeout-minutes: 15
+
+    steps:
+      - name: Check Stripe test-mode secrets
+        id: check-secrets
+        env:
+          STRIPE_TEST_API_KEY: ${{ secrets.STRIPE_TEST_API_KEY }}
+          STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
+        run: |
+          if [ -n "${STRIPE_TEST_API_KEY}" ] && [ -n "${STRIPE_TEST_WEBHOOK_SECRET}" ]; then
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::BLOCKED: STRIPE_TEST_API_KEY and/or STRIPE_TEST_WEBHOOK_SECRET not configured in GitHub environment 'stripe-test'. Skipping live Stripe Test-Mode smoke test."
+            {
+              echo "### Stripe Test-Mode Smoke: BLOCKED"
+              echo ""
+              echo "Skipped because \`STRIPE_TEST_API_KEY\` and/or \`STRIPE_TEST_WEBHOOK_SECRET\` are not configured in the \`stripe-test\` GitHub Environment."
+              echo "The \`[StripeTestFact]\` fallback remains intact in \`StripeTestSmokeTests\` for local/direct runs."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Checkout repository
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore Payments integration test project
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: dotnet restore tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj
+
+      - name: Build Payments integration test project
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: dotnet build tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --no-restore --configuration Release
+
+      - name: Run Stripe Test-Mode smoke test
+        if: steps.check-secrets.outputs.configured == 'true'
+        env:
+          STRIPE_TEST_API_KEY: ${{ secrets.STRIPE_TEST_API_KEY }}
+          STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
+        run: dotnet test tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --no-build --configuration Release --filter "FullyQualifiedName~StripeTestSmokeTests" --verbosity normal

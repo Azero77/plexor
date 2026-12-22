@@ -284,13 +284,36 @@ public sealed class FinanceReviewApplicationTests
         public Task<Purchase?> LockPurchaseAsync(Guid purchaseId, CancellationToken cancellationToken) => Task.FromResult<Purchase?>(null);
         public Task UpdatePurchaseAsync(Purchase purchase, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<RefundabilitySnapshot> GetRefundabilitySnapshotAsync(Guid purchaseId, Guid? excludeRefundId, CancellationToken cancellationToken) => Task.FromResult(new RefundabilitySnapshot(0m, 0m, 0m));
+        public Task<int?> GetAcademyRefundWindowDaysAsync(Guid tenantId, CancellationToken cancellationToken) => Task.FromResult<int?>(null);
+        public Task<bool> HasOpenDisputeAsync(Guid purchaseId, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> HasOpenRefundRequestAsync(Guid purchaseId, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<bool> HasPendingRefundAsync(Guid purchaseId, CancellationToken cancellationToken) => Task.FromResult(false);
+        public Task<RefundRequest?> LockRefundRequestAsync(Guid refundRequestId, CancellationToken cancellationToken) => Task.FromResult<RefundRequest?>(null);
+        public Task AddRefundRequestAsync(RefundRequest refundRequest, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task UpdateRefundRequestAsync(RefundRequest refundRequest, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<IReadOnlyList<RefundRequestItem>> ListStudentPurchaseRefundRequestsAsync(Guid tenantId, Guid userId, Guid purchaseId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<RefundRequestItem>>([]);
+        public Task<IReadOnlyList<RefundRequestItem>> ListStudentRefundRequestsAsync(Guid tenantId, Guid userId, string? status, int limit, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<RefundRequestItem>>([]);
+        public Task<IReadOnlyList<RefundRequestItem>> ListPlatformRefundRequestsAsync(Guid? tenantId, Guid? purchaseId, string? status, int limit, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<RefundRequestItem>>([]);
         public Task<Refund?> GetRefundByReviewCaseAsync(Guid reviewCaseId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
         public Task<Refund?> LockRefundByReviewCaseAsync(Guid reviewCaseId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
+        public Task<Refund?> LockRefundAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
+        public Task<Refund?> FindRefundByIdAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
+        public Task<Refund?> FindRefundByExternalIdAsync(Guid providerAccountId, string externalRefundId, CancellationToken cancellationToken) => Task.FromResult<Refund?>(null);
         public Task AddRefundAsync(Refund refund, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task UpdateRefundAsync(Refund refund, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<ProviderAccountRefundSnapshot?> GetProviderAccountForRefundAsync(Guid providerAccountId, CancellationToken cancellationToken) => Task.FromResult<ProviderAccountRefundSnapshot?>(null);
+        public Task<string?> GetPurchaseProductArnAsync(Guid productId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
         public Task LockAcademyPayableAccountAsync(Guid tenantId, Guid providerAccountId, string currency, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetReversalAccountsAsync(Guid tenantId, Guid providerAccountId, string currency, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyDictionary<LedgerAccountRole, Guid>>(new Dictionary<LedgerAccountRole, Guid>());
         public Task<Guid?> FindLedgerEntryIdByRefundAsync(Guid refundId, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+        public Task<Dispute?> FindDisputeByExternalIdAsync(Guid providerAccountId, string externalDisputeId, CancellationToken cancellationToken) => Task.FromResult<Dispute?>(null);
+        public Task<Dispute?> LockDisputeAsync(Guid disputeId, CancellationToken cancellationToken) => Task.FromResult<Dispute?>(null);
+        public Task AddDisputeAsync(Dispute dispute, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task UpdateDisputeAsync(Dispute dispute, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<Guid?> FindLedgerEntryIdByDisputeAndTypeAsync(Guid disputeId, LedgerEntryType entryType, CancellationToken cancellationToken) => Task.FromResult<Guid?>(null);
+        public Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken cancellationToken) => Task.FromResult(Guid.NewGuid());
+        public Task AddReconciliationFindingAsync(Guid? providerAccountId, string runKind, string severity, string findingKind, Guid? aggregateId, string detail, DateTime now, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task FlushPendingRowsAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class StubPublishEndpoint : IPublishEndpoint

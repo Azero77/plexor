@@ -81,5 +81,9 @@ public sealed class RefundabilityPolicyTests
         remaining.IsError.Should().BeFalse();
         remaining.Value.Amount.Should().Be(0m);
         remaining.Value.Currency.Should().Be("USD");
+
+        var rawRemaining = RefundabilityPolicy.ComputeRawRemainingAmount(gross, pendingAndSucceeded, disputeExposure);
+        rawRemaining.IsError.Should().BeFalse();
+        rawRemaining.Value.Should().Be(-20m);
     }
 }

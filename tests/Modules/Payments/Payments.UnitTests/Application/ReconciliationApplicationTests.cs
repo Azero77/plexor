@@ -237,6 +237,45 @@ public sealed class ReconciliationApplicationTests
 
         public Task<ReconciliationFindingDto?> ResolveFindingAsync(Guid findingId, Guid resolvedByUserId, DateTime resolvedAt, CancellationToken ct) =>
             throw new NotImplementedException();
+
+        public Task<IReadOnlyDictionary<string, StoredMovementSnapshot>> FindMovementsByExternalIdsAsync(
+            Guid providerAccountId,
+            IReadOnlyCollection<string> externalTransactionIds,
+            CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, StoredMovementSnapshot>>(
+                new Dictionary<string, StoredMovementSnapshot>(StringComparer.Ordinal));
+
+        public Task<IReadOnlyList<StalePendingCheckoutSnapshot>> ListPendingCheckoutSessionsForProviderAsync(
+            Guid providerAccountId,
+            DateTime createdBeforeUtc,
+            int limit,
+            CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<StalePendingCheckoutSnapshot>>([]);
+
+        public Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(
+            Guid providerAccountId,
+            CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<IReadOnlySet<string>> ListUnresolvedUnappliedCaptureDisputeIdsAsync(
+            Guid providerAccountId,
+            CancellationToken ct) =>
+            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+
+        public Task<int> AutoResolveUnappliedCaptureDisputeFindingsAsync(
+            Guid providerAccountId,
+            IReadOnlyCollection<string> disputeIds,
+            DateTime resolvedAt,
+            CancellationToken ct) =>
+            Task.FromResult(0);
+
+        public Task<int> EscalateStaleUnappliedCaptureDisputeFindingsAsync(
+            Guid providerAccountId,
+            Guid currentRunId,
+            DateTime cycleStartedAtUtc,
+            DateTime escalatedAtUtc,
+            CancellationToken ct) =>
+            Task.FromResult(0);
     }
 
     private sealed class StubConfigRepo(InMemoryReconciliationStore store) : IPaymentConfigurationRepository

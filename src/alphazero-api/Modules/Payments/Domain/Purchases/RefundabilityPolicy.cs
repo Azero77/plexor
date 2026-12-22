@@ -14,7 +14,7 @@ public sealed record RefundabilityDecision(
 /// </summary>
 public static class RefundabilityPolicy
 {
-    public static ErrorOr<Money> ComputeRemainingRefundable(
+    public static ErrorOr<decimal> ComputeRawRemainingAmount(
         Money settlementGross,
         Money pendingAndSucceededRefunds,
         Money withdrawnUnreinstatedDisputeExposure)
@@ -31,11 +31,23 @@ public static class RefundabilityPolicy
             return Error.Validation("Refundability.NegativeExposure",
                 "Refund and dispute exposure totals cannot be negative.");
 
-        var rawRemaining = settlementGross.Amount
+        return settlementGross.Amount
             - pendingAndSucceededRefunds.Amount
             - withdrawnUnreinstatedDisputeExposure.Amount;
-        var clampedRemaining = rawRemaining <= 0m ? 0m : rawRemaining;
+    }
 
+    public static ErrorOr<Money> ComputeRemainingRefundable(
+        Money settlementGross,
+        Money pendingAndSucceededRefunds,
+        Money withdrawnUnreinstatedDisputeExposure)
+    {
+        var rawRemaining = ComputeRawRemainingAmount(
+            settlementGross,
+            pendingAndSucceededRefunds,
+            withdrawnUnreinstatedDisputeExposure);
+        if (rawRemaining.IsError) return rawRemaining.Errors;
+
+        var clampedRemaining = rawRemaining.Value <= 0m ? 0m : rawRemaining.Value;
         return Money.Create(clampedRemaining, settlementGross.Currency, allowZero: true);
     }
 

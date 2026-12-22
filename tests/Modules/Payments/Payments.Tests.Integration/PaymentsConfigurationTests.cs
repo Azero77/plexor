@@ -152,6 +152,105 @@ public sealed class PaymentsConfigurationTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task Duplicate_account_duplicate_route_and_immutable_route_map_to_conflict_errors()
+    {
+        await EnableProviderAsync("sham-cash");
+        await using var services = BuildServices();
+
+        var accountId = Guid.NewGuid();
+        var externalAccountId = $"acct-dup-{accountId:N}";
+        var firstAccount = await SendAsync(services, new ConfigureProviderAccount(
+            accountId, "sham-cash", "Test", externalAccountId,
+            "Active", "shamcash/test/api", "shamcash/test/webhook"));
+        firstAccount.IsError.Should().BeFalse();
+
+        // 1. Duplicate provider account hits UQ_ProviderAccounts_Identity -> 409 ProviderAccount.AlreadyExists
+        var dupAccount = await SendAsync(services, new ConfigureProviderAccount(
+            Guid.NewGuid(), "sham-cash", "Test", externalAccountId,
+            "Active", "shamcash/test/api", "shamcash/test/webhook"));
+        dupAccount.IsError.Should().BeTrue();
+        dupAccount.FirstError.Type.Should().Be(ErrorType.Conflict);
+        dupAccount.FirstError.Code.Should().Be("ProviderAccount.AlreadyExists");
+
+        // 2. Duplicate route (different RouteId, same IntegrationCurrency) -> 409 ProviderCurrencyRoute.AlreadyExists
+        var routeId = Guid.NewGuid();
+        (await SendAsync(services, new ConfigureProviderCurrencyRoute(
+            accountId, routeId, "USD", "USD", "Exact", true, 0, 0, 0, true)))
+            .IsError.Should().BeFalse();
+        var dupRoute = await SendAsync(services, new ConfigureProviderCurrencyRoute(
+            accountId, Guid.NewGuid(), "USD", "USD", "Exact", true, 0, 0, 0, true));
+        dupRoute.IsError.Should().BeTrue();
+        dupRoute.FirstError.Type.Should().Be(ErrorType.Conflict);
+        dupRoute.FirstError.Code.Should().Be("ProviderCurrencyRoute.AlreadyExists");
+
+        // 3. Immutable route identity update (same RouteId, changed PresentmentMode) -> 409 ProviderCurrencyRoute.IdentityImmutable
+        var immutableUpdate = await SendAsync(services, new ConfigureProviderCurrencyRoute(
+            accountId, routeId, "USD", "USD", "Adaptive", true, 0, 0, 0, true));
+        immutableUpdate.IsError.Should().BeTrue();
+        immutableUpdate.FirstError.Type.Should().Be(ErrorType.Conflict);
+        immutableUpdate.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+
+        // 4. Direct UnitOfWork boundary hitting DB trigger TR_ProviderCurrencyRoutes_Identity -> ProviderCurrencyRoute.IdentityImmutable
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var uow = scope.ServiceProvider.GetRequiredService<AlphaZero.Shared.Application.IUnitOfWork>();
+            var row = await db.ProviderCurrencyRoutes.SingleAsync(r => r.Id == routeId);
+            row.PresentmentMode = "Adaptive";
+            var triggerResult = await uow.SaveChangesOrErrorAsync(CancellationToken.None);
+            triggerResult.IsError.Should().BeTrue();
+            triggerResult.FirstError.Type.Should().Be(ErrorType.Conflict);
+            triggerResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+        }
+
+        // 5. Direct UnitOfWork boundary hitting UQ_ProviderCurrencyRoutes_Account_IntegrationCurrency -> ProviderCurrencyRoute.AlreadyExists
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var uow = scope.ServiceProvider.GetRequiredService<AlphaZero.Shared.Application.IUnitOfWork>();
+            await db.ProviderCurrencyRoutes.AddAsync(new AlphaZero.Modules.Payments.Infrastructure.Persistence.Generated.Entities.ProviderCurrencyRouteDataModel
+            {
+                Id = Guid.NewGuid(),
+                ProviderAccountId = accountId,
+                IntegrationCurrency = "USD",
+                SettlementCurrency = "USD",
+                PresentmentMode = "Exact",
+                IsEnabled = true,
+                ShortHoldDays = 0,
+                ReserveRate = 0m,
+                DisputeHoldDays = 0,
+                RequiresDailyReconciliation = true
+            });
+            var dupResult = await uow.SaveChangesOrErrorAsync(CancellationToken.None);
+            dupResult.IsError.Should().BeTrue();
+            dupResult.FirstError.Type.Should().Be(ErrorType.Conflict);
+            dupResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.AlreadyExists");
+        }
+
+        // 6. Unmapped DB constraint exception (FK violation) bubbles out of SaveChangesOrErrorAsync
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var uow = scope.ServiceProvider.GetRequiredService<AlphaZero.Shared.Application.IUnitOfWork>();
+            await db.ProviderCurrencyRoutes.AddAsync(new AlphaZero.Modules.Payments.Infrastructure.Persistence.Generated.Entities.ProviderCurrencyRouteDataModel
+            {
+                Id = Guid.NewGuid(),
+                ProviderAccountId = Guid.NewGuid(),
+                IntegrationCurrency = "USD",
+                SettlementCurrency = "USD",
+                PresentmentMode = "Exact",
+                IsEnabled = false,
+                ShortHoldDays = 0,
+                ReserveRate = 0m,
+                DisputeHoldDays = 0,
+                RequiresDailyReconciliation = true
+            });
+            var act = () => uow.SaveChangesOrErrorAsync(CancellationToken.None);
+            await act.Should().ThrowAsync<DbUpdateException>();
+        }
+    }
+
     private ServiceProvider BuildServices()
     {
         var services = new ServiceCollection();

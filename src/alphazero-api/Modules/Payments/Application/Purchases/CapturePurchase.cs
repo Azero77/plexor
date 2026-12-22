@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Ledger;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Domain.Catalog;
@@ -29,10 +30,15 @@ public interface IPurchaseCaptureRepository
     Task FlushPendingRowsAsync(CancellationToken cancellationToken);
     Task EnsureAcademyPayableAccountAsync(Guid tenantId, Guid providerAccountId, string currency, DateTime now,
         CancellationToken cancellationToken);
+    Task EnsureBankLedgerAccountAsync(string currency, DateTime now, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetCaptureAccountsAsync(Guid tenantId, Guid providerAccountId,
         string currency, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetUnappliedAccountsAsync(Guid providerAccountId,
         string currency, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetPayoutAccountsAsync(Guid providerAccountId,
+        string currency, CancellationToken cancellationToken);
+    Task<Guid?> FindLedgerEntryIdByTransactionAndTypeAsync(Guid providerTransactionId, LedgerEntryType type,
+        CancellationToken cancellationToken);
     Task<Guid> AddAuditAsync(Guid tenantId, Guid purchaseId, Guid ledgerEntryId, string action, DateTime occurredAt,
         CancellationToken cancellationToken);
     Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt,
@@ -210,8 +216,17 @@ internal static class PurchaseCaptureExecutor
         if (posting.IsError) return posting.Errors;
 
         var ledgerEntryId = await ledgerWriter.PostAsync(posting.Value, cancellationToken);
-        await repository.AddAuditAsync(purchase.Value.TenantId, purchase.Value.Id, ledgerEntryId,
-            "PurchaseCaptured", request.OccurredAt, cancellationToken);
+        await repository.AddAuditAsync(
+            purchase.Value.TenantId,
+            purchase.Value.Id,
+            "PurchaseCaptured",
+            JsonSerializer.Serialize(new
+            {
+                ledgerEntryId,
+                verifiedLatePayment = request.VerifiedLatePayment
+            }),
+            request.OccurredAt,
+            cancellationToken);
         await repository.UpdateCheckoutSessionAsync(session, cancellationToken);
 
         var metadata = new PurchaseActivationMetadata(product.ItemId, product.ItemType, purchase.Value.ItemTitle);

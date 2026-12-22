@@ -85,13 +85,33 @@ public sealed class ProviderConfiguration : AggregateRoot
         decimal reserveRate, short disputeHoldDays, bool requiresDailyReconciliation, bool adapterSupportsRoute,
         DateTime now)
     {
+        var existingById = _routes.FindIndex(candidate => candidate.Id == routeId);
+        if (existingById >= 0)
+        {
+            var current = _routes[existingById];
+            if (!string.Equals(current.IntegrationCurrency, integrationCurrency, StringComparison.Ordinal)
+                || !string.Equals(current.SettlementCurrency, settlementCurrency, StringComparison.Ordinal)
+                || current.PresentmentMode != presentmentMode)
+            {
+                return Error.Conflict(
+                    "ProviderCurrencyRoute.IdentityImmutable",
+                    "Provider currency route identity (integration currency, settlement currency, and presentment mode) is immutable.");
+            }
+        }
+        else if (_routes.Any(candidate =>
+                     string.Equals(candidate.IntegrationCurrency, integrationCurrency, StringComparison.Ordinal)))
+        {
+            return Error.Conflict(
+                "ProviderCurrencyRoute.AlreadyExists",
+                "A provider currency route for this integration currency already exists on this provider account.");
+        }
+
         var route = ProviderCurrencyRoute.Create(routeId, Id, integrationCurrency, settlementCurrency, presentmentMode,
             enabled, shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation, adapterSupportsRoute,
             Provider);
         if (route.IsError) return route.Errors;
-        var existing = _routes.FindIndex(candidate => candidate.Id == routeId
-            || candidate.IntegrationCurrency == integrationCurrency);
-        if (existing >= 0) _routes[existing] = route.Value;
+
+        if (existingById >= 0) _routes[existingById] = route.Value;
         else _routes.Add(route.Value);
         UpdatedAt = now;
         AddDomainEvent(new ProviderCurrencyRouteConfiguredDomainEvent(routeId, Id, integrationCurrency, settlementCurrency, now));
@@ -133,11 +153,26 @@ public sealed record ProviderCurrencyRoute(Guid Id, Guid ProviderAccountId, stri
             && (shortHoldDays != 0 || reserveRate != 0m || disputeHoldDays != 0))
             return Error.Validation("ProviderCurrencyRoute.ShamCashRisk",
                 "ShamCash routes must enforce ShortHoldDays = 0, ReserveRate = 0, and DisputeHoldDays = 0.");
+        if (string.Equals(provider?.Value, "stripe", StringComparison.Ordinal)
+            && presentmentMode != PresentmentMode.Adaptive)
+            return Error.Conflict("ProviderCurrencyRoute.PresentmentModeUnsupported",
+                "Stripe currency routes support only Adaptive presentment mode in MVP.");
+        if (string.Equals(provider?.Value, "stripe", StringComparison.Ordinal)
+            && (shortHoldDays < 14 || reserveRate < 0.10m || disputeHoldDays < 120))
+            return Error.Validation("ProviderCurrencyRoute.StripeRisk",
+                "Stripe routes must enforce ShortHoldDays >= 14, ReserveRate >= 0.10, and DisputeHoldDays >= 120.");
         if (isEnabled && !adapterSupportsRoute)
             return Error.Conflict("ProviderCurrencyRoute.Capability", "An enabled route must be supported by a registered adapter capability.");
         return new ProviderCurrencyRoute(id, providerAccountId, integrationCurrency, settlementCurrency,
             presentmentMode, isEnabled, shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation);
     }
+
+    /// <summary>Hydrates persisted routes without re-running creation-time risk-floor exceptions.</summary>
+    public static ProviderCurrencyRoute Reconstitute(Guid id, Guid providerAccountId, string integrationCurrency,
+        string settlementCurrency, PresentmentMode presentmentMode, bool isEnabled, short shortHoldDays,
+        decimal reserveRate, short disputeHoldDays, bool requiresDailyReconciliation) =>
+        new(id, providerAccountId, integrationCurrency, settlementCurrency, presentmentMode, isEnabled,
+            shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation);
 }
 
 public sealed record ProviderAccountConfiguredDomainEvent(Guid ProviderAccountId, string ProviderName,

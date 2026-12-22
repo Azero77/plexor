@@ -261,3 +261,35 @@ Status Legend:
 - [x] `api/video-uploading/debug/videos` (`Debug.Endpoint`)
   - [x] Audited
   - [x] Documented in Presentation
+
+---
+
+## 7. Payments Module — Slice 4 Endpoints (9 Endpoints)
+- **Audit File:** `docs/api-audit/07-payments-slice4.md`
+- [x] `POST /payments/webhooks/stripe` (`ReceiveStripeWebhookEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/purchases/{PurchaseId:guid}/refund-requests` (`RequestRefundEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/refund-requests/{RefundRequestId:guid}/cancel` (`CancelRefundRequestEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/refund-requests/me` (`ListStudentRefundRequestsEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/purchases/{PurchaseId:guid}/refund-requests` (`ListStudentPurchaseRefundRequestsEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/refund-requests` (`ListRefundRequestsEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/refund-requests/{RefundRequestId:guid}/decide` (`DecideRefundRequestEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/purchases/{PurchaseId:guid}/refunds` (`IssuePlatformRefundEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/refunds/{RefundId:guid}/retry` (`RetryRefundEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation

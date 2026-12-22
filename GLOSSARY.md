@@ -117,6 +117,10 @@ _Avoid_: webhook event, Ledger entry
 The currency the Student was charged. It may differ from Stripe's settlement currency under Adaptive Pricing.
 _Avoid_: reporting currency
 
+**Adaptive Pricing**:
+A Stripe Checkout capability that presents and collects payment in a Student's local Presentment Currency while settling the locked integration amount in the route's Settlement Currency.
+_Avoid_: dynamic currency conversion, multi-currency pricing
+
 **Settlement Currency**:
 The currency of one Provider Account's Ledger and analytics partition.
 _Avoid_: global base currency
@@ -148,9 +152,21 @@ _Avoid_: settleable balance, unrefunded amount
 **Dispute**:
 A formal provider chargeback against a Purchase. Opening is paperwork and does not imply cash moved; cash is booked when withdrawn or reinstated, while closing records Won or Lost. Only providers with dispute capability create one.
 
+**Dispute Fee**:
+A non-refundable or conditionally returned provider chargeback fee assessed when dispute funds are withdrawn, booked to Provider Fees at withdrawal time.
+_Avoid_: refund fee, penalty
+
 **Dispute Exposure**:
 The disputed amount currently withdrawn and not reinstated. It reduces Remaining Refundable independently from whether the Dispute paperwork is still Open or has closed Lost.
 _Avoid_: open dispute amount
+
+**Short Hold**:
+The initial settlement hold window after a Purchase capture during which newly accrued Academy Payable funds are withheld from Settleable Balance (for example, 14 days at 100% on Stripe routes).
+_Avoid_: payout delay, grace period
+
+**Rolling Reserve**:
+A percentage of accrued Academy Payable withheld through the route's dispute hold window to cover potential refunds and chargebacks (for example, 10% through day 120 on Stripe routes).
+_Avoid_: escrow, frozen funds
 
 **Settleable Balance**:
 The amount that may be transferred from one exact Academy payable after Pending Refunds, open Refund Requests, risk reserves, and reconciliation requirements are applied.

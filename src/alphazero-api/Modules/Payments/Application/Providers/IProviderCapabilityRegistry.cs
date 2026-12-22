@@ -1,6 +1,8 @@
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Webhooks;
+using AlphaZero.Modules.Payments.Domain.Aftercare;
+using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Domain.Reconciliation;
 using ErrorOr;
@@ -17,7 +19,8 @@ public enum ProviderAccountHealthAction
 public sealed record ObservedProviderBalance(
     string Currency,
     decimal Available,
-    decimal Blocked);
+    decimal Blocked,
+    decimal InTransitOutbound = 0m);
 
 public sealed record ProviderReconciliationOutcome(
     ReconciliationRunStatus Status,
@@ -42,9 +45,27 @@ public interface IProviderReconciler
         CancellationToken cancellationToken);
 }
 
+public sealed record ProviderRefundRequest(
+    Guid ProviderAccountId,
+    string ProviderName,
+    ProviderEnvironment Environment,
+    string ExternalAccountId,
+    string CredentialSecretName,
+    Guid RefundId,
+    Guid PurchaseId,
+    Guid TenantId,
+    string ExternalPaymentId,
+    Money Amount,
+    RefundReasonCode ReasonCode);
+
+public sealed record ProviderRefundResult(string ExternalRefundId);
+
 public interface IRefundProvider
 {
     string ProviderName { get; }
+    Task<ErrorOr<ProviderRefundResult>> CreateRefundAsync(
+        ProviderRefundRequest request,
+        CancellationToken cancellationToken);
 }
 
 public interface IProviderCapabilityRegistry
@@ -59,4 +80,11 @@ public interface IProviderCapabilityRegistry
         string integrationCurrency,
         string settlementCurrency,
         PresentmentMode presentmentMode);
+    Task<ErrorOr<Success>> ValidateAccountSettlementCurrencyAsync(
+        ProviderName providerName,
+        ProviderEnvironment environment,
+        string externalAccountId,
+        string credentialSecretName,
+        string settlementCurrency,
+        CancellationToken cancellationToken);
 }

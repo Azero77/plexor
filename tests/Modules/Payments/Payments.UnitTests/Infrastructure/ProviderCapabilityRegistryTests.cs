@@ -94,5 +94,10 @@ public sealed class ProviderCapabilityRegistryTests
     private sealed class StubRefundProvider(string providerName) : IRefundProvider
     {
         public string ProviderName => providerName;
+
+        public Task<ErrorOr<ProviderRefundResult>> CreateRefundAsync(
+            ProviderRefundRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<ErrorOr<ProviderRefundResult>>(new ProviderRefundResult($"re_{request.RefundId:N}"));
     }
 }

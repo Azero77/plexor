@@ -39,7 +39,12 @@ public class PaymentsArchitectureTests
         "ApplyNormalizedProviderActions",
         "MarkWebhookOutcome",
         "PersistPurchaseCapture",
-        "PersistApplyUnappliedFunds"
+        "PersistApplyUnappliedFunds",
+        "ApproveRefundRequestIntent",
+        "RejectRefundRequest",
+        "CreatePlatformRefundIntent",
+        "EnsureRefundIntent",
+        "StampRefundCallResult"
     ];
 
     private static readonly string[] DomainServices =
@@ -120,6 +125,22 @@ public class PaymentsArchitectureTests
 
         foreach (var assembly in nonInfrastructureAssemblies)
         {
+            var stripeAssemblyViolations = assembly.GetReferencedAssemblies()
+                .Select(a => a.Name ?? string.Empty)
+                .Where(name => name.StartsWith("Stripe", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            stripeAssemblyViolations.Should().BeEmpty(
+                $"Stripe.net must be referenced only in Payments.Infrastructure; {assembly.GetName().Name} references {string.Join(", ", stripeAssemblyViolations)}");
+
+            var stripeDepResult = Types.InAssembly(assembly)
+                .ShouldNot()
+                .HaveDependencyOn("Stripe")
+                .GetResult();
+
+            stripeDepResult.IsSuccessful.Should().BeTrue(
+                $"Stripe.* types must stay inside Payments.Infrastructure; {assembly.GetName().Name} leaked: {FormatFailingTypes(stripeDepResult)}");
+
             var result = Types.InAssembly(assembly)
                 .ShouldNot()
                 .HaveDependencyOn("AlphaZero.Modules.Payments.Infrastructure.Providers")
@@ -360,6 +381,10 @@ public class PaymentsArchitectureTests
             "movementId",
             "reviewCaseId",
             "refundId",
+            "refundRequestId",
+            "externalRefundId",
+            "disputeId",
+            "externalDisputeId",
             "sessionId",
             "routeId",
             "priceId",
@@ -371,7 +396,7 @@ public class PaymentsArchitectureTests
             .Where(t => !t.IsAbstract && !t.IsInterface &&
                         t.GetInterfaces().Any(i =>
                             i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>)))
-            .Where(t => t.Name is not ("ListPaymentProviders" or "ListActiveShamCashSyncTargets")) // configuration catalogs only, not money tables
+            .Where(t => t.Name is not ("ListPaymentProviders" or "ListActiveShamCashSyncTargets" or "ListActiveStripeSyncTargets")) // configuration catalogs only, not money tables
             .ToList();
 
         var unscopedQueries = new List<string>();

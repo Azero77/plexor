@@ -64,7 +64,8 @@ public sealed class PaymentsSchemaTests : IAsyncLifetime
                 PaymentsSqlMigrationRunner.InitialMigrationId,
                 "20261121181625_AddPaymentsOutboxTables",
                 PaymentsSqlMigrationRunner.Slice3MigrationId,
-                PaymentsSqlMigrationRunner.Slice3ApplyUnappliedTargetIntentMigrationId);
+                PaymentsSqlMigrationRunner.Slice3ApplyUnappliedTargetIntentMigrationId,
+                PaymentsSqlMigrationRunner.Slice4MigrationId);
         (await ScalarAsync<bool>(connection, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'Payments' AND table_name = 'PaymentReviewCases' AND column_name = 'ResolutionProviderTransactionId' AND is_nullable = 'YES');"))
             .Should().BeTrue();
         (await ScalarAsync<long>(connection, "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'Payments' AND table_name = 'PaymentReviewCases' AND column_name IN ('TargetUserId','TargetProductId','TargetPriceId','TargetProviderCurrencyRouteId') AND is_nullable = 'YES';"))
@@ -72,7 +73,9 @@ public sealed class PaymentsSchemaTests : IAsyncLifetime
         (await ScalarAsync<bool>(connection, "SELECT to_regclass('\"Payments\".\"UQ_PaymentReviewCases_ResolutionProviderTransactionId\"') IS NOT NULL;"))
             .Should().BeTrue();
         (await ScalarAsync<long>(connection, "SELECT count(*) FROM \"Payments\".\"Currencies\";"))
-            .Should().Be(9);
+            .Should().Be(AlphaZero.Modules.Payments.Domain.Ledger.Money.SupportedCurrencies.Count);
+        (await ScalarAsync<bool>(connection, "SELECT \"Payments\".enforce_minor_units(14.99, 'CAD') AND \"Payments\".enforce_minor_units(1500, 'JPY') AND NOT \"Payments\".enforce_minor_units(1500.5, 'JPY') AND \"Payments\".enforce_minor_units(12.345, 'JOD');"))
+            .Should().BeTrue();
         (await ScalarAsync<long>(connection, "SELECT count(*) FROM \"Payments\".\"PaymentProviders\" WHERE NOT \"IsEnabled\";"))
             .Should().Be(2);
         (await ScalarAsync<bool>(connection, "SELECT has_table_privilege('payments_runtime', '\"Payments\".\"Prices\"', 'INSERT');"))
@@ -545,6 +548,102 @@ public sealed class PaymentsSchemaTests : IAsyncLifetime
         await ThrowsPostgresAsync(connection,
             "UPDATE \"Payments\".\"PaymentReviewCases\" SET \"Status\"='Approved', \"ApprovedByUserId\"=@checker, \"TargetUserId\"=@other WHERE \"Id\"=@id;",
             "55000", ("id", caseId), ("checker", checkerId), ("other", Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task Slice4_guard_dispute_transition_allows_one_time_fee_stamp_on_Open_and_Lost_and_validates_minor_units()
+    {
+        await PaymentsSqlMigrationRunner.ApplyAsync(ConnectionString);
+        await using var connection = await OpenAsync();
+        var now = DateTimeOffset.UtcNow;
+
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var priceId = Guid.NewGuid();
+        var providerAccount = Guid.NewGuid();
+        var routeId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
+        var capTxId = Guid.NewGuid();
+        var purchaseId = Guid.NewGuid();
+
+        await ExecuteAsync(connection, """
+            INSERT INTO "Payments"."ProviderAccounts" ("Id","ProviderName","Environment","ExternalAccountId","Status","CredentialSecretName","WebhookSecretName","CreatedAt")
+            VALUES (@provider,'stripe','Test','acct_disp_trig','Active','kv/s','kv/wh',@now);
+            INSERT INTO "Payments"."ProviderCurrencyRoutes" ("Id","ProviderAccountId","IntegrationCurrency","SettlementCurrency","PresentmentMode","IsEnabled","ShortHoldDays","ReserveRate","DisputeHoldDays","RequiresDailyReconciliation")
+            VALUES (@route,@provider,'USD','USD','Exact',true,14,0.10,120,false);
+            INSERT INTO "Payments"."Products" ("Id","TenantId","ItemType","ItemId","ParentContainerId","TargetResourceArn","Title","SourceAvailability","SourceVersion","CreatedAt")
+            VALUES (@product,@tenant,'CoursePlan',@plan,@course,'az:course:dispute-trig','Course','Available',1,@now);
+            INSERT INTO "Payments"."Prices" ("Id","TenantId","ProductId","Amount","Currency","IsActive","CreatedByUserId","CreatedAt")
+            VALUES (@price,@tenant,@product,100.00,'USD',true,@user,@now);
+            INSERT INTO "Payments"."CheckoutSessions" ("Id","TenantId","UserId","ProductId","PriceId","ProviderCurrencyRouteId","Status","CreatedAt")
+            VALUES (@session,@tenant,@user,@product,@price,@route,'Pending',@now);
+            UPDATE "Payments"."CheckoutSessions" SET "Status"='Completed', "CompletedAt"=@now WHERE "Id"=@session;
+            INSERT INTO "Payments"."ProviderTransactions" ("Id","ProviderAccountId","ExternalTransactionId","ExternalPaymentId","Type","Direction","Amount","Currency","FeeAmount","OccurredAt")
+            VALUES (@tx,@provider,'txn_disp_trig_cap','pi_disp_trig','Capture','Incoming',100.00,'USD',3.20,@now);
+            INSERT INTO "Payments"."Purchases" ("Id","TenantId","UserId","ProductId","PriceId","CheckoutSessionId","ProviderAccountId","ProviderTransactionId","ItemTitle","PresentmentAmount","PresentmentCurrency","SettlementAmount","SettlementCurrency","ProviderFee","CommissionShare","ExternalPaymentId","Status","PaidAt")
+            VALUES (@purchase,@tenant,@user,@product,@price,@session,@provider,@tx,'Course',100.00,'USD',100.00,'USD',3.20,0.25,'pi_disp_trig','Paid',@now);
+            """,
+            ("provider", providerAccount), ("route", routeId), ("product", productId), ("tenant", tenantId),
+            ("plan", Guid.NewGuid()), ("course", Guid.NewGuid()), ("price", priceId), ("user", userId),
+            ("session", sessionId), ("tx", capTxId), ("purchase", purchaseId), ("now", now));
+
+        var dispute1 = Guid.NewGuid();
+        await ExecuteAsync(connection, """
+            INSERT INTO "Payments"."Disputes" ("Id","PurchaseId","TenantId","ProviderAccountId","ExternalDisputeId","Status","Reason","Amount","Currency","ProviderDisputeFee","OpenedAt")
+            VALUES (@id,@purchase,@tenant,@provider,'dp_trig_1','Open','fraudulent',50.00,'USD',0,@now);
+            """, ("id", dispute1), ("purchase", purchaseId), ("tenant", tenantId), ("provider", providerAccount), ("now", now));
+
+        // Sub-minor-unit fee on UPDATE rejected
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"ProviderDisputeFee\"=15.005 WHERE \"Id\"=@id;",
+            "23514", ("id", dispute1));
+
+        // One-time fee stamp while Status = 'Open' succeeds
+        await ExecuteAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"ProviderDisputeFee\"=15.00 WHERE \"Id\"=@id;",
+            ("id", dispute1));
+
+        // Second fee change fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"ProviderDisputeFee\"=20.00 WHERE \"Id\"=@id;",
+            "55000", ("id", dispute1));
+
+        // Immutable field change fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"Status\"='Won', \"ResolvedAt\"=@now, \"Amount\"=40.00 WHERE \"Id\"=@id;",
+            "55000", ("id", dispute1), ("now", now));
+
+        // Open -> Won succeeds; further stamp on Won fails
+        await ExecuteAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"Status\"='Won', \"ResolvedAt\"=@now WHERE \"Id\"=@id;",
+            ("id", dispute1), ("now", now));
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"ProviderDisputeFee\"=15.00 WHERE \"Id\"=@id;",
+            "55000", ("id", dispute1));
+
+        // Dispute 2: Open -> Lost (fee=0), then one-time fee stamp while Status = 'Lost' succeeds
+        var dispute2 = Guid.NewGuid();
+        await ExecuteAsync(connection, """
+            INSERT INTO "Payments"."Disputes" ("Id","PurchaseId","TenantId","ProviderAccountId","ExternalDisputeId","Status","Reason","Amount","Currency","ProviderDisputeFee","OpenedAt")
+            VALUES (@id,@purchase,@tenant,@provider,'dp_trig_2','Open','fraudulent',50.00,'USD',0,@now);
+            UPDATE "Payments"."Disputes" SET "Status"='Lost', "ResolvedAt"=@now WHERE "Id"=@id;
+            UPDATE "Payments"."Disputes" SET "ProviderDisputeFee"=15.00 WHERE "Id"=@id;
+            """, ("id", dispute2), ("purchase", purchaseId), ("tenant", tenantId), ("provider", providerAccount), ("now", now));
+
+        (await ScalarAsync<decimal>(connection,
+            "SELECT \"ProviderDisputeFee\" FROM \"Payments\".\"Disputes\" WHERE \"Id\"=@id;", ("id", dispute2)))
+            .Should().Be(15.00m);
+
+        // Second fee stamp on Lost fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"ProviderDisputeFee\"=25.00 WHERE \"Id\"=@id;",
+            "55000", ("id", dispute2));
+
+        // Mutating OutcomeNotes on Lost fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"Disputes\" SET \"OutcomeNotes\"='tamper' WHERE \"Id\"=@id;",
+            "55000", ("id", dispute2));
     }
 
     private async Task<NpgsqlConnection> OpenAsync()

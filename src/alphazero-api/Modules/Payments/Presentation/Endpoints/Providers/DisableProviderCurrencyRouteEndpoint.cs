@@ -7,14 +7,8 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Payments.Presentation.Endpoints.Providers;
 
-public sealed record DisableProviderCurrencyRouteRequest
-{
-    public Guid Id { get; init; }
-    public Guid RouteId { get; init; }
-}
-
 public sealed class DisableProviderCurrencyRouteEndpoint(PaymentsModule module)
-    : Endpoint<DisableProviderCurrencyRouteRequest>
+    : EndpointWithoutRequest
 {
     public override void Configure()
     {
@@ -23,9 +17,11 @@ public sealed class DisableProviderCurrencyRouteEndpoint(PaymentsModule module)
         Description(d => d.WithTags("Payments - Providers"));
     }
 
-    public override async Task HandleAsync(DisableProviderCurrencyRouteRequest req, CancellationToken ct)
+    public override async Task HandleAsync(CancellationToken ct)
     {
-        var result = await module.Send(new DisableProviderCurrencyRoute(req.Id, req.RouteId), ct);
+        var providerAccountId = Route<Guid>("Id");
+        var routeId = Route<Guid>("RouteId");
+        var result = await module.Send(new DisableProviderCurrencyRoute(providerAccountId, routeId), ct);
         if (result.IsError)
         {
             await this.SendErrorResponseAsync(result.Errors, ct);

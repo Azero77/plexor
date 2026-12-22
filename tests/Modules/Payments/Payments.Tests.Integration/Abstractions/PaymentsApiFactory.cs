@@ -5,6 +5,9 @@ using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Modules.Payments.Infrastructure.Providers.ShamCash;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Tenats;
+using Amazon;
+using Amazon.Runtime;
+using Amazon.SimpleSystemsManagement;
 using ErrorOr;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
@@ -97,6 +100,15 @@ public class PaymentsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 services.RemoveAll<IPolicyEvaluatorService>();
                 services.AddScoped<IPolicyEvaluatorService, BypassPolicyEvaluatorService>();
             }
+
+            services.RemoveAll<IAmazonSimpleSystemsManagement>();
+            services.AddSingleton<IAmazonSimpleSystemsManagement>(_ =>
+                new AmazonSimpleSystemsManagementClient(
+                    new AnonymousAWSCredentials(),
+                    new AmazonSimpleSystemsManagementConfig
+                    {
+                        RegionEndpoint = RegionEndpoint.USEast1
+                    }));
 
             services.AddSingleton(new Aspire.Shared.AWSResources
             {

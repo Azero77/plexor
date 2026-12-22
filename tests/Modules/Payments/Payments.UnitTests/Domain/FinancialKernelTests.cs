@@ -258,6 +258,80 @@ public sealed class FinancialKernelTests
     }
 
     [Fact]
+    public void Unapplied_receipt_posting_books_provider_fees_matching_capture_convention_and_downstream_clears_gross_without_double_booking()
+    {
+        var now = DateTime.UtcNow;
+        var tenantId = Guid.NewGuid();
+        var providerAccountId = Guid.NewGuid();
+        var txId = Guid.NewGuid();
+        var outgoingTxId = Guid.NewGuid();
+        var purchaseId = Guid.NewGuid();
+        var caseId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var unappliedId = Guid.NewGuid();
+        var feeAccountId = Guid.NewGuid();
+        var payableId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var gross = Money.Create(25.58m, "USD").Value;
+        var fee = Money.Create(1.30m, "USD").Value;
+        var zeroFee = Money.Create(0m, "USD", allowZero: true).Value;
+
+        // Positive fee -> Dr ProviderAsset 25.58 / Cr UnappliedFunds 25.58 + Dr ProviderFees 1.30 / Cr ProviderAsset 1.30 (net ProviderAsset = 24.28)
+        var withFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Gross mismatch Stripe capture", "cs_mismatch_1", fee, feeAccountId).Value;
+
+        withFee.Lines.Should().HaveCount(4);
+        withFee.Lines.Where(l => l.Direction == LedgerDirection.Debit).Sum(l => l.Amount.Amount).Should().Be(26.88m);
+        withFee.Lines.Where(l => l.Direction == LedgerDirection.Credit).Sum(l => l.Amount.Amount).Should().Be(26.88m);
+        withFee.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Credit)
+            .Amount.Amount.Should().Be(25.58m);
+        withFee.Lines.Single(l => l.AccountRole == LedgerAccountRole.ProviderFees && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(1.30m);
+        var netAsset = withFee.Lines.Where(l => l.AccountRole == LedgerAccountRole.ProviderAsset)
+            .Sum(l => l.Direction == LedgerDirection.Debit ? l.Amount.Amount : -l.Amount.Amount);
+        netAsset.Should().Be(24.28m);
+        withFee.Lines.Should().OnlyContain(l => l.TenantId == null);
+
+        // Zero fee -> omits fee lines (gross lines only)
+        var withoutFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Zero fee unapplied receipt", "cs_zero_1", zeroFee, feeAccountId).Value;
+        withoutFee.Lines.Should().HaveCount(2);
+        withoutFee.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+
+        // Positive fee without feeAccountId -> validation error
+        var missingFeeAccount = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Missing fee account", "cs_bad_1", fee, null);
+        missingFeeAccount.IsError.Should().BeTrue();
+
+        // Currency mismatch on fee -> validation error
+        var wrongCurrencyFee = LedgerPostingFactory.UnappliedReceipt(
+            Guid.NewGuid(), providerAccountId, txId, gross, assetId, unappliedId, now,
+            "Wrong currency fee", "cs_bad_2", Money.Create(1.30m, "EUR").Value, feeAccountId);
+        wrongCurrencyFee.IsError.Should().BeTrue();
+
+        // Downstream ApplyUnappliedFunds clears gross UnappliedFunds without touching ProviderFees
+        var applied = LedgerPostingFactory.ApplyUnappliedFunds(
+            Guid.NewGuid(), tenantId, providerAccountId, txId, purchaseId, caseId,
+            gross, 0.25m, unappliedId, payableId, revenueId, now).Value;
+        applied.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(25.58m);
+        applied.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+
+        // Downstream ReturnUnappliedFunds clears gross UnappliedFunds without touching ProviderFees
+        var returned = LedgerPostingFactory.ReturnUnappliedFunds(
+            Guid.NewGuid(), providerAccountId, outgoingTxId, caseId,
+            gross, unappliedId, assetId, now).Value;
+        returned.Lines.Single(l => l.AccountRole == LedgerAccountRole.UnappliedFunds && l.Direction == LedgerDirection.Debit)
+            .Amount.Amount.Should().Be(25.58m);
+        returned.Lines.Single(l => l.AccountRole == LedgerAccountRole.ProviderAsset && l.Direction == LedgerDirection.Credit)
+            .Amount.Amount.Should().Be(25.58m);
+        returned.Lines.Should().NotContain(l => l.AccountRole == LedgerAccountRole.ProviderFees);
+    }
+
+    [Fact]
     public void Apply_unapplied_funds_posting_splits_expected_amount_by_commission_with_exact_remainder()
     {
         var now = DateTime.UtcNow;

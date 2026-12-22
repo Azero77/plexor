@@ -273,6 +273,11 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
         // Verify Courses enrollment granted via EF outbox -> PurchaseActivatedIntegrationEvent -> Courses consumer
         var purchaseId = await ScalarSqlAsync<Guid>("SELECT \"Id\" FROM \"Payments\".\"Purchases\" WHERE \"CheckoutSessionId\"=@s;",
             ("s", sessionDto1.SessionId));
+        var normalAudit = await ScalarSqlAsync<string>(
+            "SELECT \"Payload\"::text FROM \"Payments\".\"PaymentsAuditLogs\" WHERE \"AggregateId\"=@p AND \"Action\"='PurchaseCaptured';",
+            ("p", purchaseId));
+        using (var normalDoc = JsonDocument.Parse(normalAudit))
+            normalDoc.RootElement.GetProperty("verifiedLatePayment").GetBoolean().Should().BeFalse();
         await WaitForEnrollmentStatusAsync(adminClient, studentId, courseId, "Active");
         factory.PublishedActivations.Should().Contain(e => e.PurchaseId == purchaseId && e.UserId == studentId);
     }
@@ -401,6 +406,14 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
             .Should().Be("Completed");
         (await ScalarSqlAsync<DateTime?>("SELECT \"ExpiredAt\" FROM \"Payments\".\"CheckoutSessions\" WHERE \"Id\"=@id;", ("id", s1.SessionId)))
             .Should().NotBeNull();
+        var latePurchaseId = await ScalarSqlAsync<Guid>(
+            "SELECT \"Id\" FROM \"Payments\".\"Purchases\" WHERE \"CheckoutSessionId\"=@s;",
+            ("s", s1.SessionId));
+        var lateAudit = await ScalarSqlAsync<string>(
+            "SELECT \"Payload\"::text FROM \"Payments\".\"PaymentsAuditLogs\" WHERE \"AggregateId\"=@p AND \"Action\"='PurchaseCaptured';",
+            ("p", latePurchaseId));
+        using (var lateDoc = JsonDocument.Parse(lateAudit))
+            lateDoc.RootElement.GetProperty("verifiedLatePayment").GetBoolean().Should().BeTrue();
 
         // 2. Confirmed gross mismatch -> expires session + UnappliedReceipt (Critical)
         var s2 = await (await student2Client.PostAsJsonAsync("/payments/checkout/sessions", new { productId, priceId, providerCurrencyRouteId = routeId }))
@@ -415,6 +428,32 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
             .Should().Be(0);
         (await ScalarSqlAsync<long>("SELECT count(*) FROM \"Payments\".\"ReconciliationFindings\" WHERE \"Severity\"='Critical' AND \"Kind\"='StripeCaptureMismatch';"))
             .Should().BeGreaterThan(0);
+
+        // Verify D9: UnappliedReceipt books fee matching Capture convention (40.00 gross, 1.50 fee -> net ProviderAsset 38.50)
+        var unappliedEntryId = await ScalarSqlAsync<Guid>("""
+            SELECT e."Id"
+            FROM "Payments"."LedgerEntries" e
+            JOIN "Payments"."ProviderTransactions" t ON t."Id" = e."ProviderTransactionId"
+            WHERE t."ExternalTransactionId" = 'txn_bad_1' AND e."Type" = 'UnappliedReceipt';
+            """);
+        (await ScalarSqlAsync<decimal>("""
+            SELECT COALESCE(SUM(CASE WHEN l."Direction" = 'Debit' THEN l."Amount" ELSE -l."Amount" END), 0)
+            FROM "Payments"."LedgerLines" l
+            JOIN "Payments"."LedgerAccounts" a ON a."Id" = l."AccountId"
+            WHERE l."EntryId" = @e AND a."Role" = 'ProviderAsset';
+            """, ("e", unappliedEntryId))).Should().Be(38.50m);
+        (await ScalarSqlAsync<decimal>("""
+            SELECT COALESCE(SUM(l."Amount"), 0)
+            FROM "Payments"."LedgerLines" l
+            JOIN "Payments"."LedgerAccounts" a ON a."Id" = l."AccountId"
+            WHERE l."EntryId" = @e AND a."Role" = 'UnappliedFunds' AND l."Direction" = 'Credit';
+            """, ("e", unappliedEntryId))).Should().Be(40.00m);
+        (await ScalarSqlAsync<decimal>("""
+            SELECT COALESCE(SUM(l."Amount"), 0)
+            FROM "Payments"."LedgerLines" l
+            JOIN "Payments"."LedgerAccounts" a ON a."Id" = l."AccountId"
+            WHERE l."EntryId" = @e AND a."Role" = 'ProviderFees' AND l."Direction" = 'Debit';
+            """, ("e", unappliedEntryId))).Should().Be(1.50m);
 
         // 3. Test-vs-Live isolation: Test event signed with Live secret (or livemode=false signed with Test secret targeting Live) cannot mutate Live
         var liveSignedTestEvent = $$"""{"id":"evt_iso_{{Guid.NewGuid():N}}","object":"event","created":1797595200,"livemode":false,"type":"checkout.session.completed","data":{"object":{"id":"cs_x","object":"checkout.session"} } }""";

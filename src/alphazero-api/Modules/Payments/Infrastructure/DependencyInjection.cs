@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Payments.Application.Aftercare;
+using AlphaZero.Modules.Payments.Application.Analytics;
 using AlphaZero.Modules.Payments.Application.Catalog;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Finance;
@@ -10,6 +11,7 @@ using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Settings;
 using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Application.Webhooks;
+using AlphaZero.Modules.Payments.Infrastructure.Analytics;
 using AlphaZero.Modules.Payments.Infrastructure.Behaviors;
 using AlphaZero.Modules.Payments.Infrastructure.CrossModule;
 using AlphaZero.Modules.Payments.Infrastructure.Ledger;
@@ -104,6 +106,12 @@ public static class DependencyInjection
         services.TryAddSingleton<ReconciliationSchedulerWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<ReconciliationSchedulerWorker>());
 
+        var analyticsOptions = new AnalyticsOptions();
+        configuration.GetSection(AnalyticsOptions.SectionName).Bind(analyticsOptions);
+        services.TryAddSingleton(analyticsOptions);
+        services.TryAddSingleton<ProductDailyPurchasesRefreshWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<ProductDailyPurchasesRefreshWorker>());
+
         return services;
     }
 
@@ -131,6 +139,7 @@ public static class DependencyInjection
         services.AddScoped<IWebhookArchiveReader, WebhookArchiveReader>();
         services.AddScoped<IReconciliationStore, ReconciliationStore>();
         services.AddScoped<ISettlementStore, SettlementStore>();
+        services.AddScoped<IAnalyticsStore, AnalyticsStore>();
         services.AddScoped<INonProviderReconciliationStore, NonProviderReconciliationStore>();
         services.AddScoped<IProviderCapabilityRegistry, ProviderCapabilityRegistry>();
 

@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Payments.Application.Aftercare;
+using AlphaZero.Modules.Payments.Application.Analytics;
 using AlphaZero.Modules.Payments.Application.Catalog;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Finance;
@@ -339,5 +340,78 @@ public sealed class ResolveManualCorrectionValidator : AbstractValidator<Resolve
         RuleFor(x => x.CaseId).NotEmpty();
         RuleFor(x => x.ActorUserId).NotEmpty();
         RuleFor(x => x.Resolution).MaximumLength(1024).When(x => x.Resolution is not null);
+    }
+}
+
+public sealed class RebuildProductDailyPurchasesValidator : AbstractValidator<RebuildProductDailyPurchases>
+{
+    public RebuildProductDailyPurchasesValidator()
+    {
+        RuleFor(x => x.FromDay)
+            .LessThanOrEqualTo(x => x.ToDay!.Value)
+            .When(x => x.FromDay.HasValue && x.ToDay.HasValue);
+    }
+}
+
+public sealed class GetRevenueAnalyticsValidator : AbstractValidator<GetRevenueAnalytics>
+{
+    public GetRevenueAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+    }
+}
+
+public sealed class ListAnalyticsTransactionsValidator : AbstractValidator<ListAnalyticsTransactions>
+{
+    public ListAnalyticsTransactionsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay)
+            .LessThanOrEqualTo(x => x.ToDay!.Value)
+            .When(x => x.FromDay.HasValue && x.ToDay.HasValue);
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class GetAnalyticsTransactionDetailValidator : AbstractValidator<GetAnalyticsTransactionDetail>
+{
+    public GetAnalyticsTransactionDetailValidator()
+    {
+        RuleFor(x => x.PurchaseId).NotEmpty();
+    }
+}
+
+public sealed class GetRefundRateAnalyticsValidator : AbstractValidator<GetRefundRateAnalytics>
+{
+    public GetRefundRateAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+    }
+}
+
+public sealed class GetTopProductsAnalyticsValidator : AbstractValidator<GetTopProductsAnalytics>
+{
+    public GetTopProductsAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+        RuleFor(x => x.Limit).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class GetSettlementPositionAnalyticsValidator : AbstractValidator<GetSettlementPositionAnalytics>
+{
+    public GetSettlementPositionAnalyticsValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
     }
 }

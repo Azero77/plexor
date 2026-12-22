@@ -1,0 +1,87 @@
+using System.Security.Claims;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
+using ErrorOr;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AlphaZero.Modules.Payments.Presentation.Endpoints.Analytics;
+
+internal static class AnalyticsEndpointAuth
+{
+    public static async Task<ErrorOr<Guid?>> AuthorizeAndResolveTenantScopeAsync(
+        HttpContext httpContext,
+        ClaimsPrincipal user,
+        Guid? requestedTenantId,
+        bool allowImplicitTenantClaim,
+        CancellationToken ct)
+    {
+        var effectiveRequestedTenantId = requestedTenantId;
+        var claimTenantId = user.ToTenantUserDTO()?.TenantId ?? user.ToPrincipalDTO()?.TenantId;
+
+        if (allowImplicitTenantClaim
+            && (effectiveRequestedTenantId is null || effectiveRequestedTenantId == Guid.Empty)
+            && claimTenantId is { } bound && bound != Guid.Empty)
+        {
+            effectiveRequestedTenantId = bound;
+        }
+
+        var scopeResult = PaymentsEndpointContext.ResolveOptionalStaffTenantScope(user, effectiveRequestedTenantId);
+        if (scopeResult.IsError)
+            return scopeResult.Errors;
+
+        var tenantScope = scopeResult.Value;
+
+        var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+        if (configuration.GetValue<bool>("Testing:BypassIAM"))
+            return tenantScope;
+
+        var evaluator = httpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
+        var tenantProvider = httpContext.RequestServices.GetService<ITenantProvider>();
+        var headerTenantId = tenantProvider?.GetTenant();
+
+        var principalDto = user.ToPrincipalDTO();
+        var tenantUserDto = user.ToTenantUserDTO();
+        var authMethod = principalDto is not null ? "Principal" : "TenantUser";
+        var actorId = tenantUserDto?.UserId ?? principalDto?.PrincipalId ?? Guid.Empty;
+
+        if (tenantScope is { } scopedTenantId)
+        {
+            var tenantArn = ResourceArn.ForTenant(scopedTenantId);
+            var academyContext = new AuthorizationContext
+            {
+                Id = actorId,
+                TenantId = scopedTenantId,
+                AuthenticationMethod = authMethod,
+                RequiredPermission = "payments:ViewAnalytics",
+                ResourcePath = tenantArn.ResourcePath,
+                ResourceType = tenantArn.Service
+            };
+
+            var academyDecision = await evaluator.Authorize(academyContext);
+            if (!academyDecision.IsError)
+                return tenantScope;
+        }
+
+        var platformArn = ResourceArn.AppUrn;
+        var platformContext = new AuthorizationContext
+        {
+            Id = actorId,
+            TenantId = headerTenantId,
+            AuthenticationMethod = authMethod,
+            RequiredPermission = "payments:ViewPlatformAnalytics",
+            ResourcePath = platformArn.ResourcePath,
+            ResourceType = platformArn.Service
+        };
+
+        var platformDecision = await evaluator.Authorize(platformContext);
+        if (!platformDecision.IsError)
+            return tenantScope;
+
+        return Error.Forbidden(
+            "Access.Denied",
+            "Missing payments:ViewAnalytics (tenant-scoped) or payments:ViewPlatformAnalytics permission.");
+    }
+}

@@ -25,6 +25,7 @@ public sealed record OpenPaymentReviewRequest
     public bool? RevokeAccess { get; init; }
     public string? ProviderSupportReference { get; init; }
     public string EvidenceReference { get; init; } = string.Empty;
+    public IReadOnlyList<ManualAdjustmentLineInput>? AdjustmentLines { get; init; }
 }
 
 public sealed class OpenPaymentReviewEndpoint(PaymentsModule module)
@@ -73,7 +74,8 @@ public sealed class OpenPaymentReviewEndpoint(PaymentsModule module)
             req.RevokeAccess,
             actorId.Value,
             req.ProviderSupportReference,
-            req.EvidenceReference), ct);
+            req.EvidenceReference,
+            req.AdjustmentLines), ct);
 
         if (result.IsError)
         {

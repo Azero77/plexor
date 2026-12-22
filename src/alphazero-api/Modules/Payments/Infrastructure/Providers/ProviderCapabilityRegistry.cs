@@ -55,6 +55,21 @@ public sealed class ProviderCapabilityRegistry : IProviderCapabilityRegistry
         _checkoutProviders.TryGetValue(providerName.Value, out var checkoutProvider)
         && checkoutProvider.SupportsCurrencyRoute(integrationCurrency, settlementCurrency, presentmentMode);
 
+    public Task<ErrorOr<Success>> ValidateAccountSettlementCurrencyAsync(
+        ProviderName providerName,
+        ProviderEnvironment environment,
+        string externalAccountId,
+        string credentialSecretName,
+        string settlementCurrency,
+        CancellationToken cancellationToken)
+    {
+        if (!_checkoutProviders.TryGetValue(providerName.Value, out var checkoutProvider))
+            return Task.FromResult<ErrorOr<Success>>(Result.Success);
+
+        return checkoutProvider.ValidateAccountSettlementCurrencyAsync(
+            environment, externalAccountId, credentialSecretName, settlementCurrency, cancellationToken);
+    }
+
     private static ErrorOr<TCapability> Resolve<TCapability>(
         IReadOnlyDictionary<string, TCapability> map,
         ProviderName providerName,

@@ -23,10 +23,123 @@ internal sealed class StripeCheckoutProvider(
     {
         if (!string.Equals(integrationCurrency, settlementCurrency, StringComparison.Ordinal))
             return false;
-        if (presentmentMode is not (PresentmentMode.Exact or PresentmentMode.Adaptive))
+        if (presentmentMode != PresentmentMode.Adaptive)
             return false;
 
         return options.GetNormalizedSupportedCurrencies().Contains(settlementCurrency);
+    }
+
+    public async Task<ErrorOr<Success>> ValidateAccountSettlementCurrencyAsync(
+        ProviderEnvironment environment,
+        string externalAccountId,
+        string credentialSecretName,
+        string settlementCurrency,
+        CancellationToken cancellationToken)
+    {
+        var normalizedCurrency = settlementCurrency.Trim().ToUpperInvariant();
+        var apiKey = await secretResolver.ResolveAsync(
+            credentialSecretName,
+            bypassCache: false,
+            cancellationToken);
+        if (apiKey.IsError)
+            return apiKey.Errors;
+
+        var client = clientFactory.Create(apiKey.Value);
+        var accountService = new AccountService(client);
+        var balanceService = new BalanceService(client);
+
+        try
+        {
+            var account = await accountService.GetSelfAsync(cancellationToken: cancellationToken);
+            var balance = await balanceService.GetAsync(cancellationToken: cancellationToken);
+
+            var supportedCurrencies = new HashSet<string>(StringComparer.Ordinal);
+            AddCurrency(supportedCurrencies, account?.DefaultCurrency);
+            if (account?.ExternalAccounts?.Data is not null)
+            {
+                foreach (var externalAccount in account.ExternalAccounts.Data)
+                {
+                    switch (externalAccount)
+                    {
+                        case BankAccount bankAccount:
+                            AddCurrency(supportedCurrencies, bankAccount.Currency);
+                            break;
+                        case Card card:
+                            AddCurrency(supportedCurrencies, card.Currency);
+                            break;
+                    }
+                }
+            }
+
+            AddBalanceCurrencies(supportedCurrencies, balance?.Available);
+            AddBalanceCurrencies(supportedCurrencies, balance?.Pending);
+            if (balance?.InstantAvailable is not null)
+            {
+                foreach (var instant in balance.InstantAvailable)
+                    AddCurrency(supportedCurrencies, instant.Currency);
+            }
+            AddBalanceCurrencies(supportedCurrencies, balance?.ConnectReserved);
+
+            if (!supportedCurrencies.Contains(normalizedCurrency))
+            {
+                return Error.Conflict(
+                    "ProviderCurrencyRoute.SettlementCurrencyUnsupportedByAccount",
+                    $"Connected Stripe account does not support settlement currency '{normalizedCurrency}'.");
+            }
+
+            return Result.Success;
+        }
+        catch (StripeException ex) when (StripeMoneyConverter.IsAuthError(ex))
+        {
+            logger.LogWarning(ex,
+                "Stripe authentication error validating settlement currency {Currency} for account {ExternalAccountId}.",
+                normalizedCurrency, externalAccountId);
+            return Error.Conflict(
+                "ProviderCurrencyRoute.ProviderAuthFailed",
+                "Stripe authentication failed while validating account settlement currencies.");
+        }
+        catch (StripeException ex)
+        {
+            logger.LogWarning(ex,
+                "Stripe API error validating settlement currency {Currency} for account {ExternalAccountId} (Status {StatusCode}).",
+                normalizedCurrency, externalAccountId, ex.HttpStatusCode);
+            return Error.Conflict(
+                "ProviderCurrencyRoute.AccountValidationUnavailable",
+                "Stripe account settlement currencies could not be validated; failing closed.");
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex,
+                "HTTP failure validating settlement currency {Currency} for account {ExternalAccountId}.",
+                normalizedCurrency, externalAccountId);
+            return Error.Conflict(
+                "ProviderCurrencyRoute.AccountValidationUnavailable",
+                "Stripe account settlement currencies could not be validated; failing closed.");
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "Timeout validating settlement currency {Currency} for account {ExternalAccountId}.",
+                normalizedCurrency, externalAccountId);
+            return Error.Conflict(
+                "ProviderCurrencyRoute.AccountValidationUnavailable",
+                "Stripe account settlement currencies could not be validated; failing closed.");
+        }
+    }
+
+    private static void AddCurrency(HashSet<string> target, string? raw)
+    {
+        if (!string.IsNullOrWhiteSpace(raw))
+            target.Add(raw.Trim().ToUpperInvariant());
+    }
+
+    private static void AddBalanceCurrencies(HashSet<string> target, IEnumerable<BalanceAmount>? amounts)
+    {
+        if (amounts is null)
+            return;
+
+        foreach (var amount in amounts)
+            AddCurrency(target, amount.Currency);
     }
 
     public async Task<ErrorOr<HostedCheckoutResult>> CreateHostedCheckoutAsync(

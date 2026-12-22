@@ -237,7 +237,7 @@ public sealed class CheckoutApplicationTests
                 RouteId,
                 currency,
                 currency,
-                PresentmentMode.Exact,
+                isStripe ? PresentmentMode.Adaptive : PresentmentMode.Exact,
                 true,
                 shortHoldDays: isStripe ? (short)14 : (short)0,
                 reserveRate: isStripe ? 0.10m : 0m,

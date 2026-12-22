@@ -127,6 +127,24 @@ public sealed class StripeTestHttpHandler : HttpMessageHandler
         Handler = null;
     }
 
+    public void StubAccountProbe(string defaultCurrency = "usd", params string[] balanceCurrencies)
+    {
+        var currencies = new[] { defaultCurrency }
+            .Concat(balanceCurrencies)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var availableJson = string.Join(",", currencies.Select(c => $$"""{"amount":0,"currency":"{{c}}"}"""));
+        var pendingJson = availableJson;
+        Handler = (req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/v1/account" => Json(HttpStatusCode.OK, $$"""{"id":"acct_test_probe","object":"account","default_currency":"{{currencies[0]}}"}"""),
+            "/v1/balance" => Json(HttpStatusCode.OK, $$"""{"object":"balance","livemode":false,"available":[{{availableJson}}],"pending":[{{pendingJson}}]}"""),
+            _ => Json(HttpStatusCode.InternalServerError, """{"error":{"type":"api_error","message":"No stub configured"}}""")
+        };
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);

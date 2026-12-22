@@ -623,6 +623,91 @@ public sealed class StripeDisputesTests : IClassFixture<StripePaymentsApiFactory
     }
 
     [Fact]
+    public async Task UnappliedCaptureDispute_does_not_escalate_when_earlier_run_overlaps_cycle_and_escalates_after_it_finishes()
+    {
+        var env = await SetupStripeCourseAndPurchaseAsync(refundWindowDays: 14, priceAmount: 100m);
+        using var adminClient = CreateClient(env.AdminUserId, env.TenantId, "Principal");
+
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[{"amount":9680,"currency":"usd"}],"pending":[]}""");
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        var dpOverlap = $"dp_overlap_{Guid.NewGuid():N}";
+        var dpInProgress = $"dp_inprog_{Guid.NewGuid():N}";
+        var r1Id = Guid.CreateVersion7();
+        var r0Id = Guid.CreateVersion7();
+        var now = DateTime.UtcNow;
+
+        // R1 overlaps R2 (R1.StartedAt < R2.StartedAt < R1.FinishedAt).
+        // R0 is still running (R0.FinishedAt IS NULL).
+        await ExecuteSqlAsync("""
+            INSERT INTO "Payments"."ReconciliationRuns" ("Id","ProviderAccountId","Kind","StartedAt","FinishedAt","Status","Counts","TriggeredBy")
+            VALUES
+              (@r1, @pa, 'LedgerVsProvider', @started, @futureFinished, 'Completed', '{"findings": 1}'::jsonb, 'webhook'),
+              (@r0, @pa, 'LedgerVsProvider', @started, NULL, 'Running', NULL, 'webhook');
+            INSERT INTO "Payments"."ReconciliationFindings" ("Id","RunId","Severity","Kind","AggregateId","Detail")
+            VALUES
+              (@f1, @r1, 'Warning', 'UnappliedCaptureDispute', NULL, @d1),
+              (@f0, @r0, 'Warning', 'UnappliedCaptureDispute', NULL, @d0);
+            """,
+            ("r1", r1Id),
+            ("r0", r0Id),
+            ("pa", env.AccountId),
+            ("started", now.AddSeconds(-60)),
+            ("futureFinished", now.AddSeconds(60)),
+            ("f1", Guid.CreateVersion7()),
+            ("f0", Guid.CreateVersion7()),
+            ("d1", $"[disputeId={dpOverlap}] Stripe dispute '{dpOverlap}' references payment 'pi_overlap' with no matching Purchase row."),
+            ("d0", $"[disputeId={dpInProgress}] Stripe dispute '{dpInProgress}' references payment 'pi_inprog' with no matching Purchase row."));
+
+        // R2 starts while R1 overlaps and R0 has FinishedAt = NULL -> neither must escalate.
+        var r2Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        r2Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            WHERE f."RunId" = @rid AND f."ResolvedAt" IS NULL;
+            """, ("rid", r1Id))).Should().Be("Warning");
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            WHERE f."RunId" = @rid AND f."ResolvedAt" IS NULL;
+            """, ("rid", r0Id))).Should().Be("Warning");
+
+        // Transition R0 (Running -> Completed) with FinishedAt strictly before R3 starts; R1 still has FinishedAt in the future.
+        await Task.Delay(25);
+        await ExecuteSqlAsync(
+            """UPDATE "Payments"."ReconciliationRuns" SET "Status" = 'Completed', "FinishedAt" = @finished, "Counts" = '{"findings": 1}'::jsonb WHERE "Id" = @r0;""",
+            ("finished", DateTime.UtcNow.AddMilliseconds(-10)),
+            ("r0", r0Id));
+
+        var r3Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        r3Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // R0's finding MUST escalate Warning -> Critical; overlapping R1's finding MUST remain Warning.
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId" = @pa AND f."Kind" = 'UnappliedCaptureDispute'
+              AND f."Severity" = 'Critical' AND f."Detail" LIKE @prefix AND f."ResolvedAt" IS NULL;
+            """, ("pa", env.AccountId), ("prefix", $"[disputeId={dpInProgress}]%"))).Should().Be(1);
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            WHERE f."RunId" = @rid AND f."ResolvedAt" IS NULL;
+            """, ("rid", r1Id))).Should().Be("Warning");
+    }
+
+    [Fact]
     public async Task Out_of_order_dispute_before_capture_converges_via_reconciler_autoresolves_findings_and_is_idempotent()
     {
         var tenantId = Guid.NewGuid();

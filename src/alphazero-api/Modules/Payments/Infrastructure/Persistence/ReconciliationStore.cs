@@ -513,7 +513,8 @@ public sealed class ReconciliationStore(AppDbContext context) : IReconciliationS
                         && f.Severity == warning
                         && f.Kind == kind
                         && f.Run.ProviderAccountId == providerAccountId
-                        && f.Run.StartedAt < cutoff)
+                        && f.Run.FinishedAt != null
+                        && f.Run.FinishedAt < cutoff)
             .OrderBy(f => f.Run.StartedAt)
             .Select(f => new { f.Id, f.AggregateId, f.Detail })
             .ToListAsync(cancellationToken);

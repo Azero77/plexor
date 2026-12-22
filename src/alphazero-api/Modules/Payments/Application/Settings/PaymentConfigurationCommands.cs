@@ -147,14 +147,17 @@ public sealed class ConfigureProviderCurrencyRouteHandler(
             adapterSupportsRoute, clock.Now);
         if (route.IsError) return route.Errors;
 
-        var accountCurrencyValidation = await capabilities.ValidateAccountSettlementCurrencyAsync(
-            configuration.Provider,
-            configuration.Environment,
-            configuration.ExternalAccountId,
-            configuration.CredentialSecretName,
-            route.Value.SettlementCurrency,
-            cancellationToken);
-        if (accountCurrencyValidation.IsError) return accountCurrencyValidation.Errors;
+        if (route.Value.IsEnabled)
+        {
+            var accountCurrencyValidation = await capabilities.ValidateAccountSettlementCurrencyAsync(
+                configuration.Provider,
+                configuration.Environment,
+                configuration.ExternalAccountId,
+                configuration.CredentialSecretName,
+                route.Value.SettlementCurrency,
+                cancellationToken);
+            if (accountCurrencyValidation.IsError) return accountCurrencyValidation.Errors;
+        }
 
         await repository.UpdateProviderConfigurationAsync(configuration, cancellationToken);
 

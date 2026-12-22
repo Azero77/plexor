@@ -749,6 +749,86 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
         (await dupResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.AlreadyExists");
     }
 
+    [Fact]
+    public async Task Disabling_existing_stripe_route_succeeds_during_transient_stripe_outage_while_enable_fails_closed()
+    {
+        var tenantId = Guid.NewGuid();
+        var adminUserId = Guid.NewGuid();
+        using var adminClient = CreateClient(adminUserId, tenantId, "Principal");
+
+        await ExecuteSqlAsync("""
+            UPDATE "Payments"."ProviderAccounts" SET "Status" = 'Disabled' WHERE "ProviderName" = 'stripe' AND "Status" = 'Active';
+            """);
+
+        var accountId = Guid.NewGuid();
+        _createdAccountIds.Add(accountId);
+        (await adminClient.PostAsJsonAsync("/payments/provider-accounts", new
+        {
+            id = accountId,
+            providerName = "stripe",
+            environment = "Test",
+            externalAccountId = $"acct_stripe_t4_{accountId:N}",
+            status = "Active",
+            credentialSecretName = StripePaymentsApiFactory.StripeTestApiKeySecretName,
+            webhookSecretName = StripePaymentsApiFactory.StripeTestWebhookSecretName
+        })).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        factory.StripeHttp.StubAccountProbe("usd");
+        var routeId = Guid.NewGuid();
+        (await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Simulate transient Stripe outage.
+        factory.StripeHttp.Handler = (_, _) => StripeTestHttpHandler.Json(
+            HttpStatusCode.ServiceUnavailable,
+            """{"error":{"type":"api_error","message":"Stripe temporarily unavailable"}}""");
+
+        // Re-enabling / updating with enabled=true must still fail closed with 409.
+        var enableResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        enableResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await enableResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.AccountValidationUnavailable");
+
+        // Disabling (Tier 1 emergency rollback) must succeed without probing Stripe.
+        factory.StripeHttp.Requests.Clear();
+        var disableResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = false,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        disableResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        factory.StripeHttp.Requests.Should().BeEmpty();
+        (await ScalarSqlAsync<bool>("SELECT \"IsEnabled\" FROM \"Payments\".\"ProviderCurrencyRoutes\" WHERE \"Id\"=@id;", ("id", routeId)))
+            .Should().BeFalse();
+    }
+
     private sealed record IdDto(Guid Id);
     private sealed record PlanIdDto(Guid PlanId);
     private sealed record PriceDto(Guid PriceId);

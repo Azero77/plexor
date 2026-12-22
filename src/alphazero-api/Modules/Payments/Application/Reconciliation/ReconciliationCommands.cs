@@ -67,6 +67,7 @@ public sealed class RunProviderReconciliationHandler(
                 cancellationToken);
             if (started.IsError)
                 return started.Errors;
+            var runStartedAtUtc = started.Value;
 
             var outcome = await reconciler.Value.ReconcileAsync(
                 target.ProviderAccountId,
@@ -107,6 +108,8 @@ public sealed class RunProviderReconciliationHandler(
             var capturedPayments = 0;
             var unappliedPayments = 0;
             var expiredSessions = 0;
+            var applySucceeded = result.DiscoveredActions.Count == 0;
+            IReadOnlyList<string>? appliedDisputeIds = null;
 
             if (result.DiscoveredActions.Count > 0)
             {
@@ -124,10 +127,24 @@ public sealed class RunProviderReconciliationHandler(
                 }
                 else
                 {
+                    applySucceeded = true;
                     appliedCount = applyResult.Value.AppliedCount;
                     duplicateCount = applyResult.Value.DuplicateCount;
                     capturedPayments = result.DiscoveredActions.Count(a => a is NormalizedWebhookAction.ExactCapture);
                     unappliedPayments = result.DiscoveredActions.Count(a => a is NormalizedWebhookAction.UnappliedReceipt);
+                    appliedDisputeIds = result.DiscoveredActions
+                        .Select(a => a switch
+                        {
+                            NormalizedWebhookAction.DisputeOpened d => d.ExternalDisputeId,
+                            NormalizedWebhookAction.DisputeFundsWithdrawn d => d.ExternalDisputeId,
+                            NormalizedWebhookAction.DisputeFundsReinstated d => d.ExternalDisputeId,
+                            NormalizedWebhookAction.DisputeClosed d => d.ExternalDisputeId,
+                            _ => null
+                        })
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Distinct(StringComparer.Ordinal)
+                        .Cast<string>()
+                        .ToArray();
                 }
             }
 
@@ -182,12 +199,21 @@ public sealed class RunProviderReconciliationHandler(
                     result.BalancesChecked,
                     findings.Count);
 
+            var shouldEscalateStaleDisputes =
+                kind == ReconciliationRunKind.LedgerVsProvider
+                && status == ReconciliationRunStatus.Completed
+                && result.SyncedUntilUtc.HasValue
+                && applySucceeded;
+
             var completedRun = await sender.Send(
                 new FinishReconciliationRun(
                     runId,
                     status,
                     countsJson,
-                    findings),
+                    findings,
+                    target.ProviderAccountId,
+                    appliedDisputeIds,
+                    shouldEscalateStaleDisputes ? runStartedAtUtc : null),
                 cancellationToken);
             if (completedRun.IsError)
                 return completedRun.Errors;
@@ -261,21 +287,22 @@ internal sealed record StartReconciliationRun(
     Guid RunId,
     Guid? ProviderAccountId,
     ReconciliationRunKind Kind,
-    string TriggeredBy) : ICommand<Success>, ITransactionalCommand;
+    string TriggeredBy) : ICommand<DateTime>, ITransactionalCommand;
 
 internal sealed class StartReconciliationRunHandler(IReconciliationStore store, IClock clock)
-    : IRequestHandler<StartReconciliationRun, ErrorOr<Success>>
+    : IRequestHandler<StartReconciliationRun, ErrorOr<DateTime>>
 {
-    public async Task<ErrorOr<Success>> Handle(StartReconciliationRun request, CancellationToken cancellationToken)
+    public async Task<ErrorOr<DateTime>> Handle(StartReconciliationRun request, CancellationToken cancellationToken)
     {
+        var startedAt = AlphaZero.Modules.Payments.Domain.PaymentTimestamps.NormalizeUtc(clock.Now);
         await store.CreateRunAsync(
             request.RunId,
             request.ProviderAccountId,
             request.Kind,
-            clock.Now,
+            startedAt,
             request.TriggeredBy,
             cancellationToken);
-        return Result.Success;
+        return startedAt;
     }
 }
 
@@ -283,7 +310,10 @@ internal sealed record FinishReconciliationRun(
     Guid RunId,
     ReconciliationRunStatus Status,
     string? CountsJson,
-    IReadOnlyList<NewReconciliationFinding> Findings) : ICommand<ReconciliationRunDto>, ITransactionalCommand;
+    IReadOnlyList<NewReconciliationFinding> Findings,
+    Guid? ProviderAccountId = null,
+    IReadOnlyList<string>? AppliedDisputeIds = null,
+    DateTime? EscalateStaleUnappliedDisputesBeforeUtc = null) : ICommand<ReconciliationRunDto>, ITransactionalCommand;
 
 internal sealed class FinishReconciliationRunHandler(IReconciliationStore store, IClock clock)
     : IRequestHandler<FinishReconciliationRun, ErrorOr<ReconciliationRunDto>>
@@ -292,13 +322,36 @@ internal sealed class FinishReconciliationRunHandler(IReconciliationStore store,
         FinishReconciliationRun request,
         CancellationToken cancellationToken)
     {
+        var now = clock.Now;
         if (request.Findings.Count > 0)
             await store.AddFindingsAsync(request.RunId, request.Findings, cancellationToken);
+
+        if (request.ProviderAccountId is { } accountId)
+        {
+            if (request.AppliedDisputeIds is { Count: > 0 })
+            {
+                await store.AutoResolveUnappliedCaptureDisputeFindingsAsync(
+                    accountId,
+                    request.AppliedDisputeIds,
+                    now,
+                    cancellationToken);
+            }
+
+            if (request.EscalateStaleUnappliedDisputesBeforeUtc is { } cycleStartedAtUtc)
+            {
+                await store.EscalateStaleUnappliedCaptureDisputeFindingsAsync(
+                    accountId,
+                    request.RunId,
+                    cycleStartedAtUtc,
+                    now,
+                    cancellationToken);
+            }
+        }
 
         await store.CompleteRunAsync(
             request.RunId,
             request.Status,
-            clock.Now,
+            now,
             request.CountsJson,
             cancellationToken);
 

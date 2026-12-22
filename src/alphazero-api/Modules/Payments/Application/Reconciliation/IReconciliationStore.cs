@@ -151,4 +151,21 @@ public interface IReconciliationStore
     Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(
         Guid providerAccountId,
         CancellationToken cancellationToken);
+
+    Task<IReadOnlySet<string>> ListUnresolvedUnappliedCaptureDisputeIdsAsync(
+        Guid providerAccountId,
+        CancellationToken cancellationToken);
+
+    Task<int> AutoResolveUnappliedCaptureDisputeFindingsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<string> disputeIds,
+        DateTime resolvedAt,
+        CancellationToken cancellationToken);
+
+    Task<int> EscalateStaleUnappliedCaptureDisputeFindingsAsync(
+        Guid providerAccountId,
+        Guid currentRunId,
+        DateTime cycleStartedAtUtc,
+        DateTime escalatedAtUtc,
+        CancellationToken cancellationToken);
 }

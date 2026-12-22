@@ -473,18 +473,387 @@ public sealed class StripeDisputesTests : IClassFixture<StripePaymentsApiFactory
             WHERE d."ExternalDisputeId"=@d AND f."Severity"='Critical' AND f."Kind"='DisputeOverCapacity';
             """, ("d", dpOver))).Should().Be(1);
 
-        // 2. Unapplied capture dispute (no Purchase row) -> Critical finding, webhook Processed (no sweeper loop)
+        // 2. Unapplied capture dispute (no Purchase row) -> Warning finding with structured disputeId, webhook Processed (no sweeper loop)
         var dpUnapp = $"dp_unapp_{Guid.NewGuid():N}";
         var unappOutcome = await SendAndAwaitWebhookAsync(webhookClient, $$"""
             {"id":"evt_du_{{Guid.NewGuid():N}}","object":"event","created":1797595820,"livemode":false,"type":"charge.dispute.created","data":{"object":{"id":"{{dpUnapp}}","object":"dispute","amount":5000,"currency":"usd","payment_intent":"pi_missing_purchase_1","reason":"fraudulent","status":"needs_response","created":1797595820} } }
             """);
         unappOutcome.Should().Be("Processed");
 
+        var unappDetail = await ScalarSqlAsync<string>("""
+            SELECT f."Detail" FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Severity"='Warning' AND f."Kind"='UnappliedCaptureDispute'
+            LIMIT 1;
+            """, ("pa", env.AccountId));
+        unappDetail.Should().StartWith($"[disputeId={dpUnapp}]");
+    }
+
+    [Fact]
+    public async Task UnappliedCaptureDispute_does_not_escalate_on_overlapping_failed_or_health_cycle_and_escalates_on_subsequent_completed_cycle()
+    {
+        var env = await SetupStripeCourseAndPurchaseAsync(refundWindowDays: 14, priceAmount: 100m);
+        using var adminClient = CreateClient(env.AdminUserId, env.TenantId, "Principal");
+
+        var dpStuck = $"dp_stuck_{Guid.NewGuid():N}";
+        var insertedDuringOverlap = false;
+
+        // 1. Overlapping LedgerVsProvider cycle: finding arrives AFTER cycle StartedAt, BEFORE cycle FinishedAt.
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[{"amount":9680,"currency":"usd"}],"pending":[]}""");
+
+            if (path == "/v1/disputes" && !insertedDuringOverlap)
+            {
+                insertedDuringOverlap = true;
+                var findingNow = DateTime.UtcNow;
+                var runId = Guid.CreateVersion7();
+                ExecuteSqlAsync("""
+                    INSERT INTO "Payments"."ReconciliationRuns" ("Id","ProviderAccountId","Kind","StartedAt","FinishedAt","Status","Counts","TriggeredBy")
+                    VALUES (@rid, @pa, 'LedgerVsProvider', @ts, @ts, 'Completed', '{"findings": 1}'::jsonb, 'webhook');
+                    INSERT INTO "Payments"."ReconciliationFindings" ("Id","RunId","Severity","Kind","AggregateId","Detail")
+                    VALUES (@fid, @rid, 'Warning', 'UnappliedCaptureDispute', NULL, @detail);
+                    """,
+                    ("rid", runId),
+                    ("pa", env.AccountId),
+                    ("ts", findingNow),
+                    ("fid", Guid.CreateVersion7()),
+                    ("detail", $"[disputeId={dpStuck}] Stripe dispute '{dpStuck}' references payment 'pi_never_captured' with no matching Purchase row."))
+                    .GetAwaiter().GetResult();
+            }
+
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        var overlapResp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        overlapResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        insertedDuringOverlap.Should().BeTrue();
+
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute'
+            LIMIT 1;
+            """, ("pa", env.AccountId))).Should().Be("Warning");
+
+        // 2. Failed LedgerVsProvider cycle started AFTER the finding must NOT escalate.
+        await Task.Delay(25);
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.InternalServerError, """{"error":{"message":"upstream boom"}}""");
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        var failedResp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        failedResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute'
+            LIMIT 1;
+            """, ("pa", env.AccountId))).Should().Be("Warning");
+
+        // 3. Completed ProviderHealth cycle started AFTER the finding must NOT escalate.
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[{"amount":9680,"currency":"usd"}],"pending":[]}""");
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        var healthResp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "ProviderHealth"
+        });
+        healthResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute'
+            LIMIT 1;
+            """, ("pa", env.AccountId))).Should().Be("Warning");
+
+        // 4. Completed LedgerVsProvider cycle started STRICTLY AFTER the finding MUST escalate Warning -> Critical.
+        var coverResp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        coverResp.StatusCode.Should().Be(HttpStatusCode.OK, await coverResp.Content.ReadAsStringAsync());
+
+        (await ScalarSqlAsync<string>("""
+            SELECT f."Severity" FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."ResolvedAt" IS NULL
+            LIMIT 1;
+            """, ("pa", env.AccountId))).Should().Be("Critical");
+
+        // Prior Warning finding was cleanly stamped resolved (append-only audit trail), and repeat cycle is idempotent.
         (await ScalarSqlAsync<long>("""
             SELECT count(*) FROM "Payments"."ReconciliationFindings" f
             JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
-            WHERE r."ProviderAccountId"=@pa AND f."Severity"='Critical' AND f."Kind"='UnappliedCaptureDispute';
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Severity"='Warning' AND f."ResolvedAt" IS NOT NULL;
             """, ("pa", env.AccountId))).Should().Be(1);
+
+        var repeatResp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = env.AccountId,
+            kind = "LedgerVsProvider"
+        });
+        repeatResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."ResolvedAt" IS NULL;
+            """, ("pa", env.AccountId))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Out_of_order_dispute_before_capture_converges_via_reconciler_autoresolves_findings_and_is_idempotent()
+    {
+        var tenantId = Guid.NewGuid();
+        var adminUserId = Guid.NewGuid();
+        var financeUserId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+
+        using var adminClient = CreateClient(adminUserId, tenantId, "Principal");
+        using var financeClient = CreateClient(financeUserId, tenantId, "Principal");
+        using var studentClient = CreateClient(studentId, tenantId);
+        using var webhookClient = _factory.CreateClient();
+
+        var (courseId, _, productId) = await CreateAndPublishCoursePlanAsync(adminClient, tenantId);
+
+        (await adminClient.PutAsJsonAsync($"/payments/settings/{tenantId}", new
+        {
+            onlineSellingEnabled = true,
+            commissionShare = 0.25m,
+            refundWindowDays = (short)14
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await ExecuteSqlAsync("""
+            UPDATE "Payments"."ProviderAccounts" SET "Status" = 'Disabled' WHERE "ProviderName" = 'stripe' AND "Status" = 'Active';
+            """);
+
+        var accountId = Guid.NewGuid();
+        _createdAccountIds.Add(accountId);
+        (await adminClient.PostAsJsonAsync("/payments/provider-accounts", new
+        {
+            id = accountId,
+            providerName = "stripe",
+            environment = "Test",
+            externalAccountId = $"acct_stripe_ooo_{accountId:N}",
+            status = "Active",
+            credentialSecretName = StripePaymentsApiFactory.StripeTestApiKeySecretName,
+            webhookSecretName = StripePaymentsApiFactory.StripeTestWebhookSecretName
+        })).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var routeId = Guid.NewGuid();
+        (await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Exact",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var priceRes = await adminClient.PostAsJsonAsync("/payments/prices", new { productId, amount = 100.00m, currency = "USD" });
+        priceRes.StatusCode.Should().Be(HttpStatusCode.Created);
+        var priceId = (await priceRes.Content.ReadFromJsonAsync<PriceDto>())!.PriceId;
+
+        var stripeSessionId = $"cs_ooo_{Guid.NewGuid():N}";
+        var piId = $"pi_ooo_{Guid.NewGuid():N}";
+        var chId = $"ch_ooo_{Guid.NewGuid():N}";
+        var btCapId = $"txn_ooocap_{Guid.NewGuid():N}";
+        var disputeId = $"du_ooo_{Guid.NewGuid():N}";
+        var btWithdrawId = $"txn_ooodw_{Guid.NewGuid():N}";
+        var createdUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == "/v1/checkout/sessions")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""{"id":"{{stripeSessionId}}","object":"checkout.session","status":"open","url":"https://checkout.stripe.com/c/pay/{{stripeSessionId}}","expires_at":1797600000}""");
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == $"/v1/payment_intents/{piId}")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""{"id":"{{piId}}","object":"payment_intent","latest_charge":{"id":"{{chId}}","object":"charge","balance_transaction":{"id":"{{btCapId}}","object":"balance_transaction","amount":10000,"currency":"usd","fee":320,"net":9680,"created":{{createdUnix}}} } }""");
+            return StripeTestHttpHandler.Json(HttpStatusCode.NotFound, "{}");
+        };
+
+        var checkoutResp = await studentClient.PostAsJsonAsync("/payments/checkout/sessions", new { productId, priceId, providerCurrencyRouteId = routeId });
+        checkoutResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var sessionDto = await checkoutResp.Content.ReadFromJsonAsync<CheckoutSessionDto>();
+
+        // 1. Out-of-order charge.dispute.created + charge.dispute.funds_withdrawn arrive BEFORE checkout.session.completed.
+        (await SendAndAwaitWebhookAsync(webhookClient, $$"""
+            {"id":"evt_ooo_dc_{{Guid.NewGuid():N}}","object":"event","created":{{createdUnix}},"livemode":false,"type":"charge.dispute.created","data":{"object":{"id":"{{disputeId}}","object":"dispute","amount":10000,"currency":"usd","payment_intent":"{{piId}}","reason":"fraudulent","status":"under_review","created":{{createdUnix}}} } }
+            """)).Should().Be("Processed");
+
+        (await SendAndAwaitWebhookAsync(webhookClient, $$"""
+            {"id":"evt_ooo_dw_{{Guid.NewGuid():N}}","object":"event","created":{{createdUnix + 1}},"livemode":false,"type":"charge.dispute.funds_withdrawn","data":{"object":{"id":"{{disputeId}}","object":"dispute","amount":10000,"currency":"usd","payment_intent":"{{piId}}","reason":"fraudulent","status":"under_review","created":{{createdUnix}},"balance_transactions":[{"id":"{{btWithdrawId}}","object":"balance_transaction","amount":-10000,"currency":"usd","fee":1500,"reporting_category":"dispute","created":{{createdUnix + 1}}}]} } }
+            """)).Should().Be("Processed");
+
+        // Both emitted Warning UnappliedCaptureDispute findings with structured [disputeId=...]; zero Dispute rows yet.
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Severity"='Warning' AND f."ResolvedAt" IS NULL;
+            """, ("pa", accountId))).Should().Be(2);
+        (await ScalarSqlAsync<long>(
+            """SELECT count(*) FROM "Payments"."Disputes" WHERE "ProviderAccountId"=@pa AND "ExternalDisputeId"=@d;""",
+            ("pa", accountId), ("d", disputeId))).Should().Be(0);
+
+        // 2. Also insert an unrelated finding whose dispute ID is a prefix-neighbor to prove deterministic matching.
+        var neighborDisputeId = $"{disputeId}_other";
+        await ExecuteSqlAsync("""
+            INSERT INTO "Payments"."ReconciliationRuns" ("Id","ProviderAccountId","Kind","StartedAt","FinishedAt","Status","Counts","TriggeredBy")
+            VALUES (@rid, @pa, 'LedgerVsProvider', @ts, @ts, 'Completed', '{"findings": 1}'::jsonb, 'webhook');
+            INSERT INTO "Payments"."ReconciliationFindings" ("Id","RunId","Severity","Kind","AggregateId","Detail")
+            VALUES (@fid, @rid, 'Warning', 'UnappliedCaptureDispute', NULL, @detail);
+            """,
+            ("rid", Guid.CreateVersion7()),
+            ("pa", accountId),
+            ("ts", DateTime.UtcNow.AddSeconds(1)),
+            ("fid", Guid.CreateVersion7()),
+            ("detail", $"[disputeId={neighborDisputeId}] Stripe dispute '{neighborDisputeId}' references payment 'pi_other' with no matching Purchase row."));
+
+        // 3. Delayed checkout.session.completed arrives -> creates Purchase (Paid, $100 USD).
+        (await SendAndAwaitWebhookAsync(webhookClient, $$"""
+            {"id":"evt_ooo_cap_{{Guid.NewGuid():N}}","object":"event","created":{{createdUnix + 2}},"livemode":false,"type":"checkout.session.completed","data":{"object":{"id":"{{stripeSessionId}}","object":"checkout.session","client_reference_id":"{{sessionDto!.SessionId:D}}","payment_status":"paid","payment_intent":"{{piId}}","amount_total":10000,"currency":"usd"} } }
+            """)).Should().Be("Processed");
+
+        var purchaseId = await ScalarSqlAsync<Guid>(
+            """SELECT "Id" FROM "Payments"."Purchases" WHERE "CheckoutSessionId"=@s;""",
+            ("s", sessionDto.SessionId));
+        purchaseId.Should().NotBeEmpty();
+
+        // 4. StripeReconciler runs -> converges Dispute + ProviderTransaction + balanced DisputeLoss, auto-resolves findings for disputeId only.
+        _factory.StripeHttp.Handler = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/balance")
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[{"amount":-1820,"currency":"usd"}],"pending":[]}""");
+            if (path == "/v1/disputes")
+            {
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""
+                    {"object":"list","has_more":false,"data":[
+                      {"id":"{{disputeId}}","object":"dispute","amount":10000,"currency":"usd","payment_intent":"{{piId}}","reason":"fraudulent","status":"under_review","created":{{createdUnix}},
+                       "balance_transactions":[{"id":"{{btWithdrawId}}","object":"balance_transaction","amount":-10000,"currency":"usd","fee":1500,"reporting_category":"dispute","created":{{createdUnix + 1}}}]}
+                    ]}
+                    """);
+            }
+            if (path == "/v1/balance_transactions")
+            {
+                return StripeTestHttpHandler.Json(HttpStatusCode.OK, $$"""
+                    {"object":"list","has_more":false,"data":[
+                      {"id":"{{btCapId}}","object":"balance_transaction","amount":10000,"currency":"usd","fee":320,"type":"charge","created":{{createdUnix}}},
+                      {"id":"{{btWithdrawId}}","object":"balance_transaction","amount":-10000,"currency":"usd","fee":1500,"type":"adjustment","reporting_category":"dispute","created":{{createdUnix + 1}}}
+                    ]}
+                    """);
+            }
+            return StripeTestHttpHandler.Json(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        };
+
+        var run1Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = accountId,
+            kind = "LedgerVsProvider"
+        });
+        run1Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Purchase remains Paid (open/under_review dispute), Dispute Open with $100 / $15 fee.
+        (await ScalarSqlAsync<string>("""SELECT "Status" FROM "Payments"."Purchases" WHERE "Id"=@p;""", ("p", purchaseId))).Should().Be("Paid");
+        (await ScalarSqlAsync<string>("""SELECT "Status" FROM "Payments"."Disputes" WHERE "ExternalDisputeId"=@d;""", ("d", disputeId))).Should().Be("Open");
+        (await ScalarSqlAsync<decimal>("""SELECT "Amount" FROM "Payments"."Disputes" WHERE "ExternalDisputeId"=@d;""", ("d", disputeId))).Should().Be(100.00m);
+        (await ScalarSqlAsync<decimal>("""SELECT "ProviderDisputeFee" FROM "Payments"."Disputes" WHERE "ExternalDisputeId"=@d;""", ("d", disputeId))).Should().Be(15.00m);
+        (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."ProviderTransactions" WHERE "ProviderAccountId"=@pa AND "ExternalTransactionId"=@tx;""", ("pa", accountId), ("tx", btWithdrawId))).Should().Be(1);
+        (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."LedgerEntries" WHERE "PurchaseId"=@p AND "Type"='DisputeLoss';""", ("p", purchaseId))).Should().Be(1);
+
+        // Balanced DisputeLoss entry check (Dr AcademyPayable 75 / Dr PlatformRevenue 25 / Dr ProviderFees 15 / Cr ProviderAsset 115).
+        var lossEntryId = await ScalarSqlAsync<Guid>("""SELECT "Id" FROM "Payments"."LedgerEntries" WHERE "PurchaseId"=@p AND "Type"='DisputeLoss';""", ("p", purchaseId));
+        var drTotal = await ScalarSqlAsync<decimal>("""SELECT sum("Amount") FROM "Payments"."LedgerLines" WHERE "EntryId"=@e AND "Direction"='Debit';""", ("e", lossEntryId));
+        var crTotal = await ScalarSqlAsync<decimal>("""SELECT sum("Amount") FROM "Payments"."LedgerLines" WHERE "EntryId"=@e AND "Direction"='Credit';""", ("e", lossEntryId));
+        drTotal.Should().Be(115.00m);
+        crTotal.Should().Be(115.00m);
+
+        // Both findings for disputeId were auto-resolved; neighbor finding was NOT touched.
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Detail" LIKE @prefix AND f."ResolvedAt" IS NULL;
+            """, ("pa", accountId), ("prefix", $"[disputeId={disputeId}]%"))).Should().Be(0);
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Detail" LIKE @prefix AND f."ResolvedAt" IS NOT NULL AND f."ResolvedByUserId" IS NOT NULL;
+            """, ("pa", accountId), ("prefix", $"[disputeId={disputeId}]%"))).Should().Be(2);
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Detail" LIKE @prefix AND f."ResolvedAt" IS NULL;
+            """, ("pa", accountId), ("prefix", $"[disputeId={neighborDisputeId}]%"))).Should().Be(1);
+
+        // Open dispute blocks refunds, and Q41 exposure reflects the single $100 DisputeLoss withdrawal.
+        var refundResp = await financeClient.PostAsJsonAsync($"/payments/purchases/{purchaseId}/refunds", new
+        {
+            amount = 1.00m,
+            reasonCode = "RequestedByCustomer",
+            revokeAccess = false
+        });
+        refundResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await refundResp.Content.ReadAsStringAsync()).Should().Contain("Refund.OpenDisputeExists");
+
+        var disputeLossExposureAfterRun1 = await ScalarSqlAsync<decimal>("""
+            SELECT COALESCE(SUM(l."Amount"), 0)
+            FROM "Payments"."LedgerLines" l
+            JOIN "Payments"."LedgerEntries" e ON e."Id" = l."EntryId"
+            JOIN "Payments"."LedgerAccounts" a ON a."Id" = l."AccountId"
+            WHERE e."PurchaseId" = @p AND e."Type" = 'DisputeLoss'
+              AND l."Direction" = 'Debit' AND a."Role" IN ('AcademyPayable', 'PlatformRevenue');
+            """, ("p", purchaseId));
+        disputeLossExposureAfterRun1.Should().Be(100.00m);
+
+        // 5. Repeat StripeReconciler run is 100% idempotent (no duplicate Dispute, ProviderTransaction, LedgerEntry, or extra Q41 deduction).
+        var run2Resp = await adminClient.PostAsJsonAsync("/payments/reconciliation/run", new
+        {
+            providerAccountId = accountId,
+            kind = "LedgerVsProvider"
+        });
+        run2Resp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."Disputes" WHERE "ProviderAccountId"=@pa AND "ExternalDisputeId"=@d;""", ("pa", accountId), ("d", disputeId))).Should().Be(1);
+        (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."ProviderTransactions" WHERE "ProviderAccountId"=@pa AND "ExternalTransactionId"=@tx;""", ("pa", accountId), ("tx", btWithdrawId))).Should().Be(1);
+        (await ScalarSqlAsync<long>("""SELECT count(*) FROM "Payments"."LedgerEntries" WHERE "PurchaseId"=@p AND "Type"='DisputeLoss';""", ("p", purchaseId))).Should().Be(1);
+        var disputeLossExposureAfterRun2 = await ScalarSqlAsync<decimal>("""
+            SELECT COALESCE(SUM(l."Amount"), 0)
+            FROM "Payments"."LedgerLines" l
+            JOIN "Payments"."LedgerEntries" e ON e."Id" = l."EntryId"
+            JOIN "Payments"."LedgerAccounts" a ON a."Id" = l."AccountId"
+            WHERE e."PurchaseId" = @p AND e."Type" = 'DisputeLoss'
+              AND l."Direction" = 'Debit' AND a."Role" IN ('AcademyPayable', 'PlatformRevenue');
+            """, ("p", purchaseId));
+        disputeLossExposureAfterRun2.Should().Be(100.00m);
+        (await ScalarSqlAsync<long>("""
+            SELECT count(*) FROM "Payments"."ReconciliationFindings" f
+            JOIN "Payments"."ReconciliationRuns" r ON r."Id" = f."RunId"
+            WHERE r."ProviderAccountId"=@pa AND f."Kind"='UnappliedCaptureDispute' AND f."Detail" LIKE @prefix AND f."ResolvedAt" IS NULL;
+            """, ("pa", accountId), ("prefix", $"[disputeId={disputeId}]%"))).Should().Be(0);
     }
 
     private async Task<string> SendAndAwaitWebhookAsync(HttpClient webhookClient, string payload)

@@ -8,6 +8,7 @@ using AlphaZero.Modules.Payments.Domain.Checkout;
 using AlphaZero.Modules.Payments.Domain.Finance;
 using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Domain.Providers;
+using AlphaZero.Modules.Payments.Domain.Reconciliation;
 using AlphaZero.Shared.Domain;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
@@ -1079,13 +1080,14 @@ internal sealed class StripeEventNormalizer(
 
         if (purchase is null)
         {
+            var paymentRef = dispute.PaymentIntentId ?? dispute.ChargeId ?? "<unknown>";
             return (null, new NormalizedWebhookAction.ProviderAnomaly(
                 account.ProviderAccountId,
                 "LedgerVsProvider",
-                "Critical",
-                "UnappliedCaptureDispute",
+                "Warning",
+                UnappliedCaptureDisputeFinding.Kind,
                 null,
-                $"Stripe dispute '{dispute.Id}' references payment '{dispute.PaymentIntentId ?? dispute.ChargeId ?? "<unknown>"}' with no matching Purchase row."));
+                UnappliedCaptureDisputeFinding.FormatDetail(dispute.Id, paymentRef)));
         }
 
         var currency = StripeMoneyConverter.NormalizeCurrency(

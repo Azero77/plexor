@@ -363,6 +363,58 @@ public sealed class StripeReconcilerTests
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    [Fact]
+    public async Task ReconcileAsync_with_null_watermark_queries_from_utcNow_minus_24h_minus_15m()
+    {
+        var now = new DateTime(2026, 12, 18, 15, 0, 0, DateTimeKind.Utc);
+        var expectedStartUnix = new DateTimeOffset(now.AddHours(-24).AddMinutes(-15)).ToUnixTimeSeconds();
+        var accountId = Guid.NewGuid();
+        var account = new StripeAccountSnapshot(
+            accountId, ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active,
+            "stripe/test/webhook-secret", "stripe/test/api-key");
+
+        var observedGteByPath = new Dictionary<string, string>(StringComparer.Ordinal);
+        var httpHandler = new StubHttpMessageHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var query = WebUtility.UrlDecode(req.RequestUri.Query);
+
+            if (path == "/v1/balance")
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[],"pending":[]}""");
+
+            if (path is "/v1/balance_transactions" or "/v1/checkout/sessions" or "/v1/refunds" or "/v1/disputes"
+                || (path == "/v1/payouts" && !query.Contains("status=", StringComparison.Ordinal)))
+            {
+                var marker = "created[gte]=";
+                var idx = query.IndexOf(marker, StringComparison.Ordinal);
+                if (idx >= 0)
+                {
+                    var valStart = idx + marker.Length;
+                    var valEnd = query.IndexOf('&', valStart);
+                    observedGteByPath[path] = valEnd >= 0 ? query[valStart..valEnd] : query[valStart..];
+                }
+                return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+            }
+
+            return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"list","has_more":false,"data":[]}""");
+        });
+
+        var store = new StubReconciliationStore { LastSyncedUntil = null };
+        var reconciler = CreateReconciler([account], store, new StubSecretResolver("sk_test_123"), httpHandler, now);
+
+        var outcome = await reconciler.ReconcileAsync(accountId, ReconciliationRunKind.LedgerVsProvider, CancellationToken.None);
+
+        outcome.IsError.Should().BeFalse();
+        var expected = expectedStartUnix.ToString();
+        observedGteByPath.Should().ContainKeys(
+            "/v1/balance_transactions",
+            "/v1/checkout/sessions",
+            "/v1/refunds",
+            "/v1/disputes",
+            "/v1/payouts");
+        observedGteByPath.Values.Should().AllBeEquivalentTo(expected);
+    }
+
     private static StripeReconciler CreateReconciler(
         IReadOnlyList<StripeAccountSnapshot> accounts,
         IReconciliationStore store,
@@ -414,6 +466,12 @@ public sealed class StripeReconcilerTests
             Task.FromResult(StalePendingSessions);
         public Task<IReadOnlyList<string>> ListEnabledRouteCurrenciesAsync(Guid providerAccountId, CancellationToken ct) =>
             Task.FromResult(RouteCurrencies);
+        public Task<IReadOnlySet<string>> ListUnresolvedUnappliedCaptureDisputeIdsAsync(Guid providerAccountId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
+        public Task<int> AutoResolveUnappliedCaptureDisputeFindingsAsync(Guid providerAccountId, IReadOnlyCollection<string> disputeIds, DateTime resolvedAt, CancellationToken ct) =>
+            Task.FromResult(0);
+        public Task<int> EscalateStaleUnappliedCaptureDisputeFindingsAsync(Guid providerAccountId, Guid currentRunId, DateTime cycleStartedAtUtc, DateTime escalatedAtUtc, CancellationToken ct) =>
+            Task.FromResult(0);
 
         public Task<IReadOnlyList<ReconciliationAccountTarget>> ListActiveOrDegradedAccountsAsync(string? providerName, Guid? providerAccountId, CancellationToken ct) => throw new NotImplementedException();
         public Task CreateRunAsync(Guid runId, Guid? providerAccountId, ReconciliationRunKind kind, DateTime startedAt, string triggeredBy, CancellationToken ct) => throw new NotImplementedException();

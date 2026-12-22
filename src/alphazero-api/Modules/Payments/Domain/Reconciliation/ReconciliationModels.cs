@@ -161,3 +161,49 @@ public static class ShamCashHealthEvaluator
         return PaymentTimestamps.NormalizeUtc(anchor).Subtract(effectiveOverlap);
     }
 }
+
+public static class UnappliedCaptureDisputeFinding
+{
+    public const string Kind = "UnappliedCaptureDispute";
+    public static readonly Guid SystemReconcilerActorId = new("00000000-0000-0000-0000-000000000001");
+    private const string KeyPrefix = "[disputeId=";
+    private const string LegacyPrefix = "Stripe dispute '";
+    private const string LegacyMarker = "' references payment '";
+
+    public static string FormatDetail(string disputeId, string paymentRef) =>
+        $"{KeyPrefix}{disputeId}] Stripe dispute '{disputeId}' references payment '{paymentRef}' with no matching Purchase row.";
+
+    public static string FormatEscalatedDetail(string priorDetail, Guid supersededFindingId) =>
+        $"{priorDetail} (escalated from Warning finding '{supersededFindingId:D}')";
+
+    public static bool TryExtractDisputeId(string? detail, out string disputeId)
+    {
+        disputeId = string.Empty;
+        if (string.IsNullOrEmpty(detail))
+            return false;
+
+        if (detail.StartsWith(KeyPrefix, StringComparison.Ordinal))
+        {
+            var endIdx = detail.IndexOf(']', KeyPrefix.Length);
+            if (endIdx > KeyPrefix.Length)
+            {
+                disputeId = detail[KeyPrefix.Length..endIdx];
+                return true;
+            }
+            return false;
+        }
+
+        // Anchored fallback for pre-T2 rows written before the structured key prefix existed.
+        if (detail.StartsWith(LegacyPrefix, StringComparison.Ordinal))
+        {
+            var markerIdx = detail.IndexOf(LegacyMarker, LegacyPrefix.Length, StringComparison.Ordinal);
+            if (markerIdx > LegacyPrefix.Length)
+            {
+                disputeId = detail[LegacyPrefix.Length..markerIdx];
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

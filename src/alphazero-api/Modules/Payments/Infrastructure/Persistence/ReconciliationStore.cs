@@ -175,23 +175,26 @@ public sealed class ReconciliationStore(AppDbContext context) : IReconciliationS
         var ledgerVsProvider = nameof(ReconciliationRunKind.LedgerVsProvider);
         var completed = nameof(ReconciliationRunStatus.Completed);
 
-        var lastCounts = await context.ReconciliationRuns.AsNoTracking()
-            .Where(r => r.ProviderAccountId == providerAccountId
-                        && r.Kind == ledgerVsProvider
-                        && r.Status == completed
-                        && r.Counts != null)
-            .OrderByDescending(r => r.FinishedAt ?? r.StartedAt)
+        var lastCounts = await context.ReconciliationRuns
+            .FromSqlInterpolated($"""
+                SELECT *
+                FROM "Payments"."ReconciliationRuns"
+                WHERE "ProviderAccountId" = {providerAccountId}
+                  AND "Kind" = {ledgerVsProvider}
+                  AND "Status" = {completed}
+                  AND "Counts" IS NOT NULL
+                  AND (
+                    ("Counts" ? 'syncedUntil' AND jsonb_typeof("Counts" -> 'syncedUntil') = 'string')
+                    OR ("Counts" ? 'SyncedUntil' AND jsonb_typeof("Counts" -> 'SyncedUntil') = 'string')
+                  )
+                ORDER BY COALESCE("FinishedAt", "StartedAt") DESC
+                LIMIT 1
+                """)
+            .AsNoTracking()
             .Select(r => r.Counts)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (TryExtractSyncedUntil(lastCounts, out var syncedUntil))
-            return syncedUntil;
-
-        var maxOccurred = await context.ProviderTransactions.AsNoTracking()
-            .Where(t => t.ProviderAccountId == providerAccountId)
-            .MaxAsync(t => (DateTime?)t.OccurredAt, cancellationToken);
-
-        return maxOccurred is { } dt ? PaymentTimestamps.NormalizeUtc(dt) : null;
+        return TryExtractSyncedUntil(lastCounts, out var syncedUntil) ? syncedUntil : null;
     }
 
     public async Task<IReadOnlyDictionary<string, decimal>> GetLedgerProviderAssetBalancesAsync(
@@ -425,6 +428,151 @@ public sealed class ReconciliationStore(AppDbContext context) : IReconciliationS
             .Select(r => r.SettlementCurrency)
             .Distinct()
             .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlySet<string>> ListUnresolvedUnappliedCaptureDisputeIdsAsync(
+        Guid providerAccountId,
+        CancellationToken cancellationToken)
+    {
+        var kind = UnappliedCaptureDisputeFinding.Kind;
+        var details = await context.ReconciliationFindings.AsNoTracking()
+            .Where(f => f.ResolvedAt == null
+                        && f.Kind == kind
+                        && f.Run.ProviderAccountId == providerAccountId)
+            .Select(f => f.Detail)
+            .ToListAsync(cancellationToken);
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var detail in details)
+        {
+            if (UnappliedCaptureDisputeFinding.TryExtractDisputeId(detail, out var disputeId))
+                ids.Add(disputeId);
+        }
+
+        return ids;
+    }
+
+    public async Task<int> AutoResolveUnappliedCaptureDisputeFindingsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<string> disputeIds,
+        DateTime resolvedAt,
+        CancellationToken cancellationToken)
+    {
+        if (disputeIds.Count == 0)
+            return 0;
+
+        var targetIds = disputeIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToHashSet(StringComparer.Ordinal);
+        if (targetIds.Count == 0)
+            return 0;
+
+        var kind = UnappliedCaptureDisputeFinding.Kind;
+        var candidates = await context.ReconciliationFindings.AsNoTracking()
+            .Where(f => f.ResolvedAt == null
+                        && f.Kind == kind
+                        && f.Run.ProviderAccountId == providerAccountId)
+            .Select(f => new { f.Id, f.Detail })
+            .ToListAsync(cancellationToken);
+
+        var matchingFindingIds = candidates
+            .Where(c => UnappliedCaptureDisputeFinding.TryExtractDisputeId(c.Detail, out var id)
+                        && targetIds.Contains(id))
+            .Select(c => c.Id)
+            .ToArray();
+
+        if (matchingFindingIds.Length == 0)
+            return 0;
+
+        var utcResolvedAt = PaymentTimestamps.NormalizeUtc(resolvedAt);
+        var systemActorId = UnappliedCaptureDisputeFinding.SystemReconcilerActorId;
+        return await context.ReconciliationFindings
+            .Where(f => matchingFindingIds.Contains(f.Id) && f.ResolvedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(f => f.ResolvedAt, utcResolvedAt)
+                    .SetProperty(f => f.ResolvedByUserId, systemActorId),
+                cancellationToken);
+    }
+
+    public async Task<int> EscalateStaleUnappliedCaptureDisputeFindingsAsync(
+        Guid providerAccountId,
+        Guid currentRunId,
+        DateTime cycleStartedAtUtc,
+        DateTime escalatedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var warning = nameof(ReconciliationFindingSeverity.Warning);
+        var critical = nameof(ReconciliationFindingSeverity.Critical);
+        var kind = UnappliedCaptureDisputeFinding.Kind;
+        var cutoff = PaymentTimestamps.NormalizeUtc(cycleStartedAtUtc);
+        var utcEscalatedAt = PaymentTimestamps.NormalizeUtc(escalatedAtUtc);
+        var systemActorId = UnappliedCaptureDisputeFinding.SystemReconcilerActorId;
+
+        var staleWarnings = await context.ReconciliationFindings.AsNoTracking()
+            .Where(f => f.ResolvedAt == null
+                        && f.Severity == warning
+                        && f.Kind == kind
+                        && f.Run.ProviderAccountId == providerAccountId
+                        && f.Run.StartedAt < cutoff)
+            .OrderBy(f => f.Run.StartedAt)
+            .Select(f => new { f.Id, f.AggregateId, f.Detail })
+            .ToListAsync(cancellationToken);
+
+        if (staleWarnings.Count == 0)
+            return 0;
+
+        var existingCriticalDetails = await context.ReconciliationFindings.AsNoTracking()
+            .Where(f => f.ResolvedAt == null
+                        && f.Severity == critical
+                        && f.Kind == kind
+                        && f.Run.ProviderAccountId == providerAccountId)
+            .Select(f => f.Detail)
+            .ToListAsync(cancellationToken);
+
+        var openCriticalKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var d in existingCriticalDetails)
+        {
+            if (UnappliedCaptureDisputeFinding.TryExtractDisputeId(d, out var critDisputeId))
+                openCriticalKeys.Add(critDisputeId);
+        }
+
+        // Resolve superseded Warning findings (ReconciliationFindings rows are immutable except for a single resolution stamp).
+        var staleIds = staleWarnings.Select(w => w.Id).ToArray();
+        await context.ReconciliationFindings
+            .Where(f => staleIds.Contains(f.Id) && f.ResolvedAt == null && f.Severity == warning)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(f => f.ResolvedAt, utcEscalatedAt)
+                    .SetProperty(f => f.ResolvedByUserId, systemActorId),
+                cancellationToken);
+
+        var escalatedCount = 0;
+        var seenInBatch = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var stale in staleWarnings)
+        {
+            var hasKey = UnappliedCaptureDisputeFinding.TryExtractDisputeId(stale.Detail, out var disputeId);
+            if (hasKey && (!seenInBatch.Add(disputeId) || openCriticalKeys.Contains(disputeId)))
+                continue;
+
+            context.ReconciliationFindings.Add(new ReconciliationFindingDataModel
+            {
+                Id = Guid.CreateVersion7(),
+                RunId = currentRunId,
+                Severity = critical,
+                Kind = kind,
+                AggregateId = stale.AggregateId,
+                Detail = Truncate(UnappliedCaptureDisputeFinding.FormatEscalatedDetail(stale.Detail, stale.Id), 1024),
+                ResolvedAt = null,
+                ResolvedByUserId = null
+            });
+            escalatedCount++;
+        }
+
+        if (escalatedCount > 0)
+            await context.SaveChangesAsync(cancellationToken);
+
+        return escalatedCount;
+    }
 
     private static bool TryExtractSyncedUntil(string? countsJson, out DateTime syncedUntil)
     {

@@ -19,7 +19,16 @@ public sealed class PaymentsDbConstraintErrorMapper : IDbConstraintErrorMapper
                 "A provider currency route for this integration currency already exists on this provider account."),
             ["TR_ProviderCurrencyRoutes_Identity"] = Error.Conflict(
                 "ProviderCurrencyRoute.IdentityImmutable",
-                "Provider currency route identity (integration currency, settlement currency, and presentment mode) is immutable.")
+                "Provider currency route identity (integration currency, settlement currency, and presentment mode) is immutable."),
+            ["UQ_Settlements_ProviderTransactionId"] = Error.Conflict(
+                "Settlement.ProviderTransactionAlreadyLinked",
+                "Outgoing Provider Transaction is already linked to another Settlement."),
+            ["UQ_Settlements_Source_ExternalReference"] = Error.Conflict(
+                "Settlement.DuplicateExternalReference",
+                "A Settlement with the same source account and external reference already exists."),
+            ["UQ_PaymentReviewCases_InFlightSettlement"] = Error.Conflict(
+                "Settlement.InFlightCaseExists",
+                "An open or approved Settlement review case already exists for this AcademyPayable account.")
         };
 
     public Error? Map(DbConstraintError constraintError)

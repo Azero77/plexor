@@ -8,6 +8,7 @@ using AlphaZero.Modules.Payments.Application.Purchases;
 using AlphaZero.Modules.Payments.Application.Queries;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Settings;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Infrastructure.Behaviors;
 using AlphaZero.Modules.Payments.Infrastructure.CrossModule;
@@ -114,7 +115,12 @@ public static class DependencyInjection
         services.AddScoped<IPaymentsReadStore, PaymentsReadStore>();
         services.AddScoped<IWebhookStore, WebhookStore>();
         services.AddScoped<IReconciliationStore, ReconciliationStore>();
+        services.AddScoped<ISettlementStore, SettlementStore>();
         services.AddScoped<IProviderCapabilityRegistry, ProviderCapabilityRegistry>();
+
+        var settlementOptions = new SettlementOptions();
+        configuration.GetSection(SettlementOptions.SectionName).Bind(settlementOptions);
+        services.TryAddSingleton(settlementOptions);
 
         // Register MediatR handlers and validators from the Application assembly
         var applicationAssembly = typeof(Application.IPaymentsModule).Assembly;

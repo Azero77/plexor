@@ -2,6 +2,7 @@ using AlphaZero.Modules.Payments.Application.Aftercare;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Finance;
 using AlphaZero.Modules.Payments.Application.Ledger;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Domain.Aftercare;
 using AlphaZero.Modules.Payments.Application.Purchases;
 using AlphaZero.Modules.Payments.Domain.Catalog;
@@ -252,6 +253,8 @@ public sealed class FinanceReviewApplicationTests
             services.AddSingleton<IClock>(Clock);
             services.AddSingleton<IFinanceReviewStore>(Store);
             services.AddSingleton<IAftercareStore>(new StubAftercareStore());
+            services.AddSingleton<ISettlementStore>(new StubSettlementStore());
+            services.AddSingleton(new SettlementOptions());
             services.AddSingleton<IPayableEligibilityChecker>(new StubPayableEligibilityChecker(hasActiveEnrollment));
             services.AddSingleton<ILedgerWriter>(new StubLedgerWriter());
             services.AddSingleton<IPublishEndpoint>(new StubPublishEndpoint());
@@ -263,6 +266,34 @@ public sealed class FinanceReviewApplicationTests
     private sealed class FixedClock(DateTime now) : IClock
     {
         public DateTime Now => now;
+    }
+
+    private sealed class StubSettlementStore : ISettlementStore
+    {
+        public Task<SettlementLedgerAccountSnapshot?> GetLedgerAccountAsync(Guid accountId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<SettlementLedgerAccountSnapshot?> LockPayableAccountAsync(Guid payableAccountId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<SettlementProviderAccountSnapshot?> GetProviderAccountAsync(Guid providerAccountId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<bool> HasInFlightSettlementCaseAsync(Guid payableAccountId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<SettlementPolicyDataSnapshot?> GetSettlementPolicyDataAsync(Guid tenantId, Guid providerAccountId, Guid payableAccountId, string currency, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<ProviderTransaction?> LockOutgoingMovementAsync(Guid movementId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<bool> IsMovementLinkedToSettlementAsync(Guid movementId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<AlphaZero.Modules.Payments.Domain.Settlements.Settlement?> GetSettlementByReviewCaseAsync(Guid reviewCaseId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task AddSettlementAsync(AlphaZero.Modules.Payments.Domain.Settlements.Settlement settlement, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<Guid> AddStaleSettlementFindingAsync(Guid providerAccountId, Guid settlementId, Guid reviewCaseId, Guid payableAccountId, decimal settledAmount, decimal settleableBalance, string currency, string reason, DateTime now, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+        public Task FlushPendingRowsAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class StubPayableEligibilityChecker(bool hasActiveEntitlement) : IPayableEligibilityChecker

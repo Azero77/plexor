@@ -481,12 +481,13 @@ public sealed class StripePayoutsAndReconciliationTests : IClassFixture<StripePa
         })).StatusCode.Should().Be(HttpStatusCode.Created);
 
         var routeId = Guid.NewGuid();
+        _factory.StripeHttp.StubAccountProbe("usd");
         (await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
         {
             routeId,
             integrationCurrency = "USD",
             settlementCurrency = "USD",
-            presentmentMode = "Exact",
+            presentmentMode = "Adaptive",
             enabled = true,
             shortHoldDays = (short)14,
             reserveRate = 0.10m,

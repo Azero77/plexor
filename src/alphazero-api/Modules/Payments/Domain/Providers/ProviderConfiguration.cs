@@ -154,6 +154,10 @@ public sealed record ProviderCurrencyRoute(Guid Id, Guid ProviderAccountId, stri
             return Error.Validation("ProviderCurrencyRoute.ShamCashRisk",
                 "ShamCash routes must enforce ShortHoldDays = 0, ReserveRate = 0, and DisputeHoldDays = 0.");
         if (string.Equals(provider?.Value, "stripe", StringComparison.Ordinal)
+            && presentmentMode != PresentmentMode.Adaptive)
+            return Error.Conflict("ProviderCurrencyRoute.PresentmentModeUnsupported",
+                "Stripe currency routes support only Adaptive presentment mode in MVP.");
+        if (string.Equals(provider?.Value, "stripe", StringComparison.Ordinal)
             && (shortHoldDays < 14 || reserveRate < 0.10m || disputeHoldDays < 120))
             return Error.Validation("ProviderCurrencyRoute.StripeRisk",
                 "Stripe routes must enforce ShortHoldDays >= 14, ReserveRate >= 0.10, and DisputeHoldDays >= 120.");

@@ -73,6 +73,15 @@ public interface ICheckoutProvider
     /// <summary>CheckoutSessionId is the deterministic provider idempotency root.</summary>
     Task<ErrorOr<HostedCheckoutResult>> CreateHostedCheckoutAsync(HostedCheckoutRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>Validates that the connected provider account supports settling in the given currency.</summary>
+    Task<ErrorOr<Success>> ValidateAccountSettlementCurrencyAsync(
+        ProviderEnvironment environment,
+        string externalAccountId,
+        string credentialSecretName,
+        string settlementCurrency,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<ErrorOr<Success>>(Result.Success);
 }
 
 public sealed record PaymentMethodDto(

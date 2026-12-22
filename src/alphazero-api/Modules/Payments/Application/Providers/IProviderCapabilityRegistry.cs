@@ -80,4 +80,11 @@ public interface IProviderCapabilityRegistry
         string integrationCurrency,
         string settlementCurrency,
         PresentmentMode presentmentMode);
+    Task<ErrorOr<Success>> ValidateAccountSettlementCurrencyAsync(
+        ProviderName providerName,
+        ProviderEnvironment environment,
+        string externalAccountId,
+        string credentialSecretName,
+        string settlementCurrency,
+        CancellationToken cancellationToken);
 }

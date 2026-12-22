@@ -25,16 +25,18 @@ public sealed class StripeCheckoutProviderTests
 
         provider.ProviderName.Should().Be("stripe");
         provider.SupportsCurrencyRoute("USD", "USD", PresentmentMode.Adaptive).Should().BeTrue();
-        provider.SupportsCurrencyRoute("EUR", "EUR", PresentmentMode.Exact).Should().BeTrue();
+        provider.SupportsCurrencyRoute("EUR", "EUR", PresentmentMode.Adaptive).Should().BeTrue();
+        provider.SupportsCurrencyRoute("EUR", "EUR", PresentmentMode.Exact).Should().BeFalse();
+        provider.SupportsCurrencyRoute("USD", "USD", PresentmentMode.Exact).Should().BeFalse();
         provider.SupportsCurrencyRoute("GBP", "GBP", PresentmentMode.Adaptive).Should().BeTrue();
-        provider.SupportsCurrencyRoute("SYP", "SYP", PresentmentMode.Exact).Should().BeFalse();
+        provider.SupportsCurrencyRoute("SYP", "SYP", PresentmentMode.Adaptive).Should().BeFalse();
         provider.SupportsCurrencyRoute("USD", "EUR", PresentmentMode.Adaptive).Should().BeFalse();
     }
 
     [Theory]
     [InlineData("USD", 29.99, "2999", PresentmentMode.Adaptive, "true")]
-    [InlineData("JPY", 4500, "4500", PresentmentMode.Exact, "false")]
-    [InlineData("KWD", 12.345, "12345", PresentmentMode.Exact, "false")]
+    [InlineData("JPY", 4500, "4500", PresentmentMode.Adaptive, "true")]
+    [InlineData("KWD", 12.345, "12345", PresentmentMode.Adaptive, "true")]
     public async Task CreateHostedCheckoutAsync_sends_idempotency_key_minor_units_metadata_and_adaptive_pricing(
         string currency, decimal amount, string expectedUnitAmount, PresentmentMode mode, string expectedAdaptive)
     {
@@ -223,6 +225,115 @@ public sealed class StripeCheckoutProviderTests
         var validation = options.ValidateCheckoutUrls();
         validation.IsError.Should().BeTrue();
         validation.FirstError.Code.Should().Be("Checkout.StripeConfigurationInvalid");
+    }
+
+    [Theory]
+    [InlineData("USD")]
+    [InlineData("EUR")]
+    [InlineData("GBP")]
+    public async Task ValidateAccountSettlementCurrencyAsync_allows_default_balance_and_external_account_currencies(string currency)
+    {
+        var handler = new StubHttpMessageHandler((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/v1/account" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "id": "acct_123",
+                  "object": "account",
+                  "default_currency": "usd",
+                  "external_accounts": {
+                    "object": "list",
+                    "data": [
+                      { "id": "ba_1", "object": "bank_account", "currency": "gbp" }
+                    ]
+                  }
+                }
+                """),
+            "/v1/balance" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "balance",
+                  "livemode": false,
+                  "available": [{ "amount": 1000, "currency": "usd" }],
+                  "pending": [{ "amount": 500, "currency": "eur" }]
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse(HttpStatusCode.NotFound, """{"error":{"message":"unexpected"}}""")
+        });
+
+        var provider = CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, handler);
+        var result = await provider.ValidateAccountSettlementCurrencyAsync(
+            ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", currency, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ValidateAccountSettlementCurrencyAsync_rejects_unsupported_currency_with_409_code()
+    {
+        var handler = new StubHttpMessageHandler((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/v1/account" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                { "id": "acct_123", "object": "account", "default_currency": "usd" }
+                """),
+            "/v1/balance" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """
+                {
+                  "object": "balance",
+                  "livemode": false,
+                  "available": [{ "amount": 0, "currency": "usd" }],
+                  "pending": [{ "amount": 0, "currency": "usd" }]
+                }
+                """),
+            _ => StubHttpMessageHandler.JsonResponse(HttpStatusCode.NotFound, """{"error":{"message":"unexpected"}}""")
+        });
+
+        var provider = CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, handler);
+        var result = await provider.ValidateAccountSettlementCurrencyAsync(
+            ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", "GBP", CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("ProviderCurrencyRoute.SettlementCurrencyUnsupportedByAccount");
+    }
+
+    [Fact]
+    public async Task ValidateAccountSettlementCurrencyAsync_fails_closed_on_transient_errors_auth_errors_and_empty_currencies()
+    {
+        var transientHandler = new StubHttpMessageHandler((_, _) => StubHttpMessageHandler.JsonResponse(
+            HttpStatusCode.ServiceUnavailable,
+            """{"error":{"type":"api_error","message":"temporarily unavailable"}}"""));
+        var transientResult = await CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, transientHandler)
+            .ValidateAccountSettlementCurrencyAsync(
+                ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", "USD", CancellationToken.None);
+        transientResult.IsError.Should().BeTrue();
+        transientResult.FirstError.Type.Should().Be(ErrorType.Conflict);
+        transientResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.AccountValidationUnavailable");
+
+        var networkHandler = new StubHttpMessageHandler((_, _) => throw new HttpRequestException("connection reset"));
+        var networkResult = await CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, networkHandler)
+            .ValidateAccountSettlementCurrencyAsync(
+                ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", "USD", CancellationToken.None);
+        networkResult.IsError.Should().BeTrue();
+        networkResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.AccountValidationUnavailable");
+
+        var authHandler = new StubHttpMessageHandler((_, _) => StubHttpMessageHandler.JsonResponse(
+            HttpStatusCode.Unauthorized,
+            """{"error":{"type":"authentication_error","message":"Invalid API key"}}"""));
+        var authResult = await CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, authHandler)
+            .ValidateAccountSettlementCurrencyAsync(
+                ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", "USD", CancellationToken.None);
+        authResult.IsError.Should().BeTrue();
+        authResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.ProviderAuthFailed");
+
+        var emptyHandler = new StubHttpMessageHandler((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/v1/account" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"id":"acct_123","object":"account"}"""),
+            "/v1/balance" => StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK, """{"object":"balance","livemode":false,"available":[],"pending":[]}"""),
+            _ => StubHttpMessageHandler.JsonResponse(HttpStatusCode.NotFound, """{"error":{"message":"unexpected"}}""")
+        });
+        var emptyResult = await CreateProvider(new StripeOptions { MaxNetworkRetries = 0 }, emptyHandler)
+            .ValidateAccountSettlementCurrencyAsync(
+                ProviderEnvironment.Test, "acct_123", "stripe/test/api-key", "USD", CancellationToken.None);
+        emptyResult.IsError.Should().BeTrue();
+        emptyResult.FirstError.Code.Should().Be("ProviderCurrencyRoute.SettlementCurrencyUnsupportedByAccount");
     }
 
     private static StripeCheckoutProvider CreateProvider(StripeOptions options, StubHttpMessageHandler handler) =>

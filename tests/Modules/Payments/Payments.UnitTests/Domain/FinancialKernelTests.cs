@@ -649,6 +649,37 @@ public sealed class FinancialKernelTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Stripe_route_rejects_Exact_presentment_mode_while_ShamCash_allows_Exact(bool enabled)
+    {
+        var now = DateTime.UtcNow;
+        var stripeAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Test, "acct_stripe", ProviderAccountStatus.Active, "stripe/test/api-key",
+            "stripe/test/webhook-secret", now).Value;
+
+        var stripeExact = stripeAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Exact,
+            enabled, 14, 0.10m, 120, false, adapterSupportsRoute: false, now);
+        stripeExact.IsError.Should().BeTrue();
+        stripeExact.FirstError.Type.Should().Be(ErrorType.Conflict);
+        stripeExact.FirstError.Code.Should().Be("ProviderCurrencyRoute.PresentmentModeUnsupported");
+
+        var stripeMismatch = stripeAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "EUR", PresentmentMode.Adaptive,
+            enabled, 14, 0.10m, 120, false, adapterSupportsRoute: false, now);
+        stripeMismatch.IsError.Should().BeTrue();
+        stripeMismatch.FirstError.Code.Should().Be("ProviderCurrencyRoute.SettlementCurrency");
+
+        var shamCashAccount = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("sham-cash").Value,
+            ProviderEnvironment.Test, "acct_sham", ProviderAccountStatus.Active, "shamcash/test/api-key",
+            "shamcash/test/webhook-secret", now).Value;
+
+        var shamCashExact = shamCashAccount.ConfigureCurrencyRoute(Guid.NewGuid(), "SYP", "SYP", PresentmentMode.Exact,
+            enabled, 0, 0m, 0, false, adapterSupportsRoute: true, now);
+        shamCashExact.IsError.Should().BeFalse();
+        shamCashExact.Value.PresentmentMode.Should().Be(PresentmentMode.Exact);
+    }
+
+    [Theory]
     [InlineData("CAD", 14.99, 2, true)]
     [InlineData("AED", 55.25, 2, true)]
     [InlineData("SAR", 100.00, 2, true)]

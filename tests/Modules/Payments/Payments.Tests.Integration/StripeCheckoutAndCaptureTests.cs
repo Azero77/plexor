@@ -91,6 +91,7 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
         })).StatusCode.Should().Be(HttpStatusCode.Created);
 
         var routeId = Guid.NewGuid();
+        factory.StripeHttp.StubAccountProbe("usd");
         (await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
         {
             routeId,
@@ -330,18 +331,19 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
         })).StatusCode.Should().Be(HttpStatusCode.Created);
 
         var routeId = Guid.NewGuid();
-        await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{testAccountId}/routes", new
+        factory.StripeHttp.StubAccountProbe("usd");
+        (await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{testAccountId}/routes", new
         {
             routeId,
             integrationCurrency = "USD",
             settlementCurrency = "USD",
-            presentmentMode = "Exact",
+            presentmentMode = "Adaptive",
             enabled = true,
             shortHoldDays = (short)14,
             reserveRate = 0.10m,
             disputeHoldDays = (short)120,
             requiresDailyReconciliation = false
-        });
+        })).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var priceId = (await (await adminClient.PostAsJsonAsync("/payments/prices", new
         {
@@ -615,6 +617,136 @@ public sealed class StripeCheckoutAndCaptureTests : IClassFixture<StripePayments
         foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
         var result = await cmd.ExecuteScalarAsync();
         return result is DBNull or null ? default! : (T)result;
+    }
+
+    [Fact]
+    public async Task Stripe_route_policy_enforces_Adaptive_only_currency_match_account_probe_fail_closed_and_duplicate_conflict()
+    {
+        var tenantId = Guid.NewGuid();
+        var adminUserId = Guid.NewGuid();
+        using var adminClient = CreateClient(adminUserId, tenantId, "Principal");
+
+        var accountId = Guid.NewGuid();
+        _createdAccountIds.Add(accountId);
+        (await adminClient.PostAsJsonAsync("/payments/provider-accounts", new
+        {
+            id = accountId,
+            providerName = "stripe",
+            environment = "Test",
+            externalAccountId = $"acct_stripe_d5_{accountId:N}",
+            status = "Active",
+            credentialSecretName = StripePaymentsApiFactory.StripeTestApiKeySecretName,
+            webhookSecretName = StripePaymentsApiFactory.StripeTestWebhookSecretName
+        })).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        // 1. Exact rejected on create (disabled) and enable (enabled)
+        foreach (var enabled in new[] { false, true })
+        {
+            var exactResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+            {
+                routeId = Guid.NewGuid(),
+                integrationCurrency = "USD",
+                settlementCurrency = "USD",
+                presentmentMode = "Exact",
+                enabled,
+                shortHoldDays = (short)14,
+                reserveRate = 0.10m,
+                disputeHoldDays = (short)120,
+                requiresDailyReconciliation = false
+            });
+            exactResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            (await exactResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.PresentmentModeUnsupported");
+        }
+
+        // 2. IntegrationCurrency != SettlementCurrency rejected
+        var mismatchResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId = Guid.NewGuid(),
+            integrationCurrency = "USD",
+            settlementCurrency = "EUR",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        mismatchResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await mismatchResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.SettlementCurrency");
+
+        // 3. Unsupported settlement currency on connected account -> 409 SettlementCurrencyUnsupportedByAccount (not persisted)
+        factory.StripeHttp.StubAccountProbe("usd");
+        var unsupportedRouteId = Guid.NewGuid();
+        var unsupportedResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId = unsupportedRouteId,
+            integrationCurrency = "GBP",
+            settlementCurrency = "GBP",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        unsupportedResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await unsupportedResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.SettlementCurrencyUnsupportedByAccount");
+        (await ScalarSqlAsync<long>("SELECT count(*) FROM \"Payments\".\"ProviderCurrencyRoutes\" WHERE \"Id\"=@id;", ("id", unsupportedRouteId)))
+            .Should().Be(0);
+
+        // 4. Transient Stripe API error fails closed (route not persisted)
+        factory.StripeHttp.Handler = (_, _) => StripeTestHttpHandler.Json(
+            HttpStatusCode.ServiceUnavailable,
+            """{"error":{"type":"api_error","message":"Stripe temporarily unavailable"}}""");
+        var transientRouteId = Guid.NewGuid();
+        var transientResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId = transientRouteId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        transientResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await transientResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.AccountValidationUnavailable");
+        (await ScalarSqlAsync<long>("SELECT count(*) FROM \"Payments\".\"ProviderCurrencyRoutes\" WHERE \"Id\"=@id;", ("id", transientRouteId)))
+            .Should().Be(0);
+
+        // 5. Supported USD Adaptive succeeds; duplicate route still returns 409 AlreadyExists
+        factory.StripeHttp.StubAccountProbe("usd");
+        var validRouteId = Guid.NewGuid();
+        var validResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId = validRouteId,
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        validResp.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var dupResp = await adminClient.PostAsJsonAsync($"/payments/provider-accounts/{accountId}/routes", new
+        {
+            routeId = Guid.NewGuid(),
+            integrationCurrency = "USD",
+            settlementCurrency = "USD",
+            presentmentMode = "Adaptive",
+            enabled = true,
+            shortHoldDays = (short)14,
+            reserveRate = 0.10m,
+            disputeHoldDays = (short)120,
+            requiresDailyReconciliation = false
+        });
+        dupResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await dupResp.Content.ReadAsStringAsync()).Should().Contain("ProviderCurrencyRoute.AlreadyExists");
     }
 
     private sealed record IdDto(Guid Id);

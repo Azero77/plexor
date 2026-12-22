@@ -89,6 +89,8 @@ public static class DependencyInjection
         services.AddScoped<IProviderEventNormalizer>(sp => sp.GetRequiredService<StripeEventNormalizer>());
         services.TryAddScoped<StripeReconciler>();
         services.AddScoped<IProviderReconciler>(sp => sp.GetRequiredService<StripeReconciler>());
+        services.TryAddSingleton<StripeSyncWorker>();
+        services.AddHostedService(sp => sp.GetRequiredService<StripeSyncWorker>());
 
         return services;
     }

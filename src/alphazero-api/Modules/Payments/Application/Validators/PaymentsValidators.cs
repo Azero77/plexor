@@ -4,9 +4,47 @@ using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Finance;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Settings;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using FluentValidation;
 
 namespace AlphaZero.Modules.Payments.Application.Validators;
+
+public sealed class OpenSettlementReviewValidator : AbstractValidator<OpenSettlementReview>
+{
+    public OpenSettlementReviewValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.PayableAccountId).NotEmpty();
+        RuleFor(x => x.SourceAccountId).NotEmpty();
+        RuleFor(x => x.DestinationSnapshot).NotEmpty();
+        RuleFor(x => x.Amount).GreaterThan(0);
+        RuleFor(x => x.Currency).NotEmpty().Length(3);
+        RuleFor(x => x.OpenedByUserId).NotEmpty();
+        RuleFor(x => x.EvidenceReference).NotEmpty().MaximumLength(512);
+        RuleFor(x => x.ProviderSupportReference).MaximumLength(255).When(x => x.ProviderSupportReference is not null);
+    }
+}
+
+public sealed class RevalidateSettlementIntentValidator : AbstractValidator<RevalidateSettlementIntent>
+{
+    public RevalidateSettlementIntentValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+    }
+}
+
+public sealed class RecordSettlementValidator : AbstractValidator<RecordSettlement>
+{
+    public RecordSettlementValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+        RuleFor(x => x.RecordedByUserId).NotEmpty();
+        RuleFor(x => x.ExternalReference).NotEmpty().MaximumLength(255);
+        RuleFor(x => x.EvidenceReference).NotEmpty().MaximumLength(512);
+        RuleFor(x => x.Notes).MaximumLength(512).When(x => x.Notes is not null);
+    }
+}
 
 public sealed class CreatePriceValidator : AbstractValidator<CreatePrice>
 {

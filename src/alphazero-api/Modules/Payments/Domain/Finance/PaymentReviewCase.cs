@@ -300,6 +300,70 @@ public sealed class PaymentReviewCase : AggregateRoot
         return reviewCase;
     }
 
+    public static ErrorOr<PaymentReviewCase> OpenSettlement(
+        Guid id,
+        Guid tenantId,
+        Guid providerAccountId,
+        Guid payableAccountId,
+        Guid sourceAccountId,
+        string destinationSnapshot,
+        Money amount,
+        Guid openedByUserId,
+        string? providerSupportReference,
+        string evidenceReference,
+        DateTime createdAt)
+    {
+        var common = ValidateOpenCommon(
+            id, providerAccountId, amount, openedByUserId, providerSupportReference, evidenceReference);
+        if (common.IsError) return common.Errors;
+
+        if (tenantId == Guid.Empty || payableAccountId == Guid.Empty || sourceAccountId == Guid.Empty)
+        {
+            return Error.Validation(
+                "PaymentReviewCase.SettlementAccounts",
+                "TenantId, PayableAccountId, and SourceAccountId are required for Settlement.");
+        }
+
+        if (string.IsNullOrWhiteSpace(destinationSnapshot))
+        {
+            return Error.Validation(
+                "PaymentReviewCase.DestinationSnapshot",
+                "DestinationSnapshot is required for Settlement.");
+        }
+
+        var reviewCase = new PaymentReviewCase(
+            id,
+            tenantId,
+            providerAccountId,
+            payableAccountId,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            amount,
+            sourceAccountId,
+            destinationSnapshot.Trim(),
+            null,
+            null,
+            PaymentReviewCaseType.Settlement,
+            PaymentReviewCaseStatus.Open,
+            openedByUserId,
+            null,
+            NormalizeOptional(providerSupportReference),
+            evidenceReference.Trim(),
+            null,
+            createdAt,
+            null);
+
+        reviewCase.AddDomainEvent(new PaymentReviewOpenedDomainEvent(
+            id, tenantId, providerAccountId, PaymentReviewCaseType.Settlement, amount, openedByUserId, createdAt));
+        return reviewCase;
+    }
+
     public static PaymentReviewCase Reconstitute(
         Guid id,
         Guid? tenantId,
@@ -422,6 +486,32 @@ public sealed class PaymentReviewCase : AggregateRoot
         if (outgoingProviderTransactionId == Guid.Empty)
             return Error.Validation("PaymentReviewCase.ResolutionMovement",
                 "Outgoing reversal Provider Transaction id is required.");
+
+        var validation = ValidateResolutionTransition(resolution);
+        if (validation.IsError) return validation.Errors;
+
+        ExpectedPreviousStatus = Status;
+        Status = PaymentReviewCaseStatus.Resolved;
+        ProviderTransactionId = outgoingProviderTransactionId;
+        Resolution = resolution.Trim();
+        ResolvedAt = resolvedAt;
+
+        AddDomainEvent(new PaymentReviewResolvedDomainEvent(Id, Type, outgoingProviderTransactionId, resolvedAt));
+        return Result.Success;
+    }
+
+    public ErrorOr<Success> ResolveSettlement(
+        Guid? outgoingProviderTransactionId,
+        string resolution,
+        DateTime resolvedAt)
+    {
+        if (Type != PaymentReviewCaseType.Settlement)
+            return Error.Conflict("PaymentReviewCase.InvalidType",
+                "Only Settlement cases can be resolved through settlement confirmation.");
+
+        if (outgoingProviderTransactionId == Guid.Empty)
+            return Error.Validation("PaymentReviewCase.ResolutionMovement",
+                "Outgoing Provider Transaction id cannot be empty when supplied.");
 
         var validation = ValidateResolutionTransition(resolution);
         if (validation.IsError) return validation.Errors;

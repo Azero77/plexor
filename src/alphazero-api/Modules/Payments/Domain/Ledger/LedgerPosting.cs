@@ -441,4 +441,39 @@ public static class LedgerPostingFactory
             providerTransactionId, null, null, null, null, null, null, effectiveAt, lines,
             string.IsNullOrWhiteSpace(description) ? "Provider payout" : description.Trim());
     }
+
+    public static ErrorOr<LedgerPosting> Settlement(Guid entryId, Guid tenantId, Guid providerAccountId,
+        Guid settlementId, Guid paymentReviewCaseId, Money amount, Guid payableAccountId,
+        Guid sourceAccountId, LedgerAccountRole sourceAccountRole, string? description = null)
+    {
+        if (entryId == Guid.Empty || tenantId == Guid.Empty || providerAccountId == Guid.Empty
+            || settlementId == Guid.Empty || paymentReviewCaseId == Guid.Empty
+            || payableAccountId == Guid.Empty || sourceAccountId == Guid.Empty || amount.Amount <= 0)
+        {
+            return Error.Validation("LedgerPosting.SettlementInputs",
+                "Settlement posting requires valid identities and a positive amount.");
+        }
+
+        if (sourceAccountRole is not (LedgerAccountRole.ProviderAsset or LedgerAccountRole.Bank or LedgerAccountRole.Cash))
+        {
+            return Error.Validation("LedgerPosting.SettlementSourceRole",
+                $"Source account role '{sourceAccountRole}' is not valid for a Settlement posting.");
+        }
+
+        var normalizedAmount = Money.Create(amount.Amount, amount.Currency);
+        if (normalizedAmount.IsError) return normalizedAmount.Errors;
+
+        LedgerLine[] lines =
+        [
+            new(Guid.CreateVersion7(), payableAccountId, LedgerAccountRole.AcademyPayable,
+                LedgerDirection.Debit, normalizedAmount.Value, tenantId),
+            new(Guid.CreateVersion7(), sourceAccountId, sourceAccountRole,
+                LedgerDirection.Credit, normalizedAmount.Value, tenantId)
+        ];
+
+        // EffectiveAt must be NULL for Settlement per guard_ledger_entry_reference().
+        return LedgerPosting.Create(entryId, LedgerEntryType.Settlement, tenantId, providerAccountId,
+            null, null, null, settlementId, null, paymentReviewCaseId, null, null, lines,
+            string.IsNullOrWhiteSpace(description) ? "Academy settlement" : description.Trim());
+    }
 }

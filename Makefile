@@ -75,3 +75,17 @@ run:
 #-------------------------
 cdk-deploy:
 	cdk deploy --all --app "dotnet run -p infrastructure/AlphaZero.Cdk/AlphaZero.Cdk.csproj"
+
+#-------------------------
+# Payments Tests (matches .github/workflows/payments-stripe-*.yml)
+#-------------------------
+.PHONY: test-payments-unit test-payments-integration test-payments-stripe-smoke
+
+test-payments-unit:
+	dotnet test tests/Modules/Payments/Payments.UnitTests/Payments.UnitTests.csproj --configuration Release --verbosity normal
+
+test-payments-integration:
+	dotnet test tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --configuration Release --filter "FullyQualifiedName!~StripeTestSmokeTests" --verbosity normal
+
+test-payments-stripe-smoke:
+	dotnet test tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --configuration Release --filter "FullyQualifiedName~StripeTestSmokeTests" --verbosity normal

@@ -20,6 +20,14 @@ public sealed record UnappliedBalanceSnapshot(
     decimal LedgerUnappliedBalance,
     decimal ApprovedUnresolvedTotal);
 
+public sealed record LedgerAccountSummary(
+    Guid Id,
+    LedgerAccountRole Role,
+    Guid? TenantId,
+    Guid? ProviderAccountId,
+    string Currency,
+    bool IsActive);
+
 public interface IFinanceReviewStore
 {
     Task<ProviderTransaction?> GetMovementByIdAsync(Guid movementId, CancellationToken cancellationToken);
@@ -59,6 +67,8 @@ public interface IFinanceReviewStore
     Task EnsureAcademyPayableAccountAsync(Guid tenantId, Guid providerAccountId, string currency, DateTime now, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetApplyUnappliedAccountsAsync(Guid tenantId, Guid providerAccountId, string currency, CancellationToken cancellationToken);
     Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetReturnUnappliedAccountsAsync(Guid providerAccountId, string currency, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> GetLedgerAccountsAsync(Guid providerAccountId, IReadOnlyCollection<Guid> accountIds, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> LockLedgerAccountsAsync(Guid providerAccountId, IReadOnlyCollection<Guid> accountIds, CancellationToken cancellationToken);
     Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken cancellationToken);
     Task FlushPendingRowsAsync(CancellationToken cancellationToken);
 

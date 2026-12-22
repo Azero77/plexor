@@ -293,3 +293,13 @@ public sealed class ReversePurchaseFromSupportValidator : AbstractValidator<Reve
         RuleFor(x => x.Resolution).MaximumLength(1024).When(x => x.Resolution is not null);
     }
 }
+
+public sealed class ResolveManualCorrectionValidator : AbstractValidator<ResolveManualCorrection>
+{
+    public ResolveManualCorrectionValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+        RuleFor(x => x.ActorUserId).NotEmpty();
+        RuleFor(x => x.Resolution).MaximumLength(1024).When(x => x.Resolution is not null);
+    }
+}

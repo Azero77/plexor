@@ -450,6 +450,12 @@ public sealed class FinanceReviewApplicationTests
         public Task<IReadOnlyDictionary<LedgerAccountRole, Guid>> GetReturnUnappliedAccountsAsync(Guid providerAccountId, string currency, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyDictionary<LedgerAccountRole, Guid>>(new Dictionary<LedgerAccountRole, Guid>());
 
+        public Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> GetLedgerAccountsAsync(Guid providerAccountId, IReadOnlyCollection<Guid> accountIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, LedgerAccountSummary>>(new Dictionary<Guid, LedgerAccountSummary>());
+
+        public Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> LockLedgerAccountsAsync(Guid providerAccountId, IReadOnlyCollection<Guid> accountIds, CancellationToken cancellationToken) =>
+            GetLedgerAccountsAsync(providerAccountId, accountIds, cancellationToken);
+
         public Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken cancellationToken) =>
             Task.FromResult(Guid.NewGuid());
 

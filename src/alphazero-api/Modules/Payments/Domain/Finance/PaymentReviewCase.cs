@@ -21,6 +21,11 @@ public enum PaymentReviewCaseStatus
     Resolved
 }
 
+public sealed record ManualAdjustmentLine(
+    Guid AccountId,
+    LedgerDirection Direction,
+    Money Amount);
+
 public sealed class PaymentReviewCase : AggregateRoot
 {
     private static readonly HashSet<string> AllowedReasonCodes = new(StringComparer.Ordinal)
@@ -59,7 +64,8 @@ public sealed class PaymentReviewCase : AggregateRoot
         string evidenceReference,
         string? resolution,
         DateTime createdAt,
-        DateTime? resolvedAt) : base(id)
+        DateTime? resolvedAt,
+        IReadOnlyList<ManualAdjustmentLine>? adjustmentLines = null) : base(id)
     {
         TenantId = tenantId;
         ProviderAccountId = providerAccountId;
@@ -86,6 +92,7 @@ public sealed class PaymentReviewCase : AggregateRoot
         Resolution = resolution;
         CreatedAt = createdAt;
         ResolvedAt = resolvedAt;
+        AdjustmentLines = adjustmentLines;
     }
 
     public Guid? TenantId { get; private set; }
@@ -113,6 +120,7 @@ public sealed class PaymentReviewCase : AggregateRoot
     public string? Resolution { get; private set; }
     public DateTime CreatedAt { get; private set; }
     public DateTime? ResolvedAt { get; private set; }
+    public IReadOnlyList<ManualAdjustmentLine>? AdjustmentLines { get; private set; }
     public PaymentReviewCaseStatus? ExpectedPreviousStatus { get; private set; }
 
     public static ErrorOr<PaymentReviewCase> OpenApplyUnappliedFunds(
@@ -300,6 +308,94 @@ public sealed class PaymentReviewCase : AggregateRoot
         return reviewCase;
     }
 
+    public static ErrorOr<PaymentReviewCase> OpenManualCorrection(
+        Guid id,
+        Guid tenantId,
+        Guid providerAccountId,
+        Money amount,
+        IReadOnlyList<ManualAdjustmentLine> adjustmentLines,
+        Guid openedByUserId,
+        string? providerSupportReference,
+        string evidenceReference,
+        DateTime createdAt)
+    {
+        var common = ValidateOpenCommon(
+            id, providerAccountId, amount, openedByUserId, providerSupportReference, evidenceReference);
+        if (common.IsError) return common.Errors;
+
+        if (tenantId == Guid.Empty)
+            return Error.Validation("PaymentReviewCase.Tenant", "TenantId is required for ManualCorrection.");
+
+        if (adjustmentLines is null || adjustmentLines.Count < 2)
+            return Error.Validation("PaymentReviewCase.AdjustmentLines",
+                "ManualCorrection requires at least two adjustment lines.");
+
+        var normalizedLines = new List<ManualAdjustmentLine>(adjustmentLines.Count);
+        foreach (var line in adjustmentLines)
+        {
+            if (line.AccountId == Guid.Empty)
+                return Error.Validation("PaymentReviewCase.AdjustmentLinesAccount",
+                    "Every adjustment line must specify a valid AccountId.");
+
+            if (line.Amount is null || line.Amount.Amount <= 0)
+                return Error.Validation("PaymentReviewCase.AdjustmentLinesAmount",
+                    "Every adjustment line amount must be positive.");
+
+            if (line.Amount.Currency != amount.Currency)
+                return Error.Validation("PaymentReviewCase.AdjustmentLinesCurrency",
+                    "Every adjustment line currency must match the review case currency.");
+
+            var normalizedAmount = Money.Create(line.Amount.Amount, line.Amount.Currency);
+            if (normalizedAmount.IsError) return normalizedAmount.Errors;
+
+            normalizedLines.Add(new ManualAdjustmentLine(line.AccountId, line.Direction, normalizedAmount.Value));
+        }
+
+        var debitTotal = normalizedLines
+            .Where(l => l.Direction == LedgerDirection.Debit)
+            .Sum(l => l.Amount.Amount);
+        var creditTotal = normalizedLines
+            .Where(l => l.Direction == LedgerDirection.Credit)
+            .Sum(l => l.Amount.Amount);
+
+        if (debitTotal <= 0 || creditTotal <= 0 || debitTotal != creditTotal)
+            return Error.Validation("PaymentReviewCase.AdjustmentLinesUnbalanced",
+                "ManualCorrection adjustment lines must have positive debit and credit totals that balance exactly.");
+
+        var reviewCase = new PaymentReviewCase(
+            id,
+            tenantId,
+            providerAccountId,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            amount,
+            null,
+            null,
+            null,
+            null,
+            PaymentReviewCaseType.ManualCorrection,
+            PaymentReviewCaseStatus.Open,
+            openedByUserId,
+            null,
+            NormalizeOptional(providerSupportReference),
+            evidenceReference.Trim(),
+            null,
+            createdAt,
+            null,
+            normalizedLines);
+
+        reviewCase.AddDomainEvent(new PaymentReviewOpenedDomainEvent(
+            id, tenantId, providerAccountId, PaymentReviewCaseType.ManualCorrection, amount, openedByUserId, createdAt));
+        return reviewCase;
+    }
+
     public static PaymentReviewCase Reconstitute(
         Guid id,
         Guid? tenantId,
@@ -326,14 +422,15 @@ public sealed class PaymentReviewCase : AggregateRoot
         string evidenceReference,
         string? resolution,
         DateTime createdAt,
-        DateTime? resolvedAt) =>
+        DateTime? resolvedAt,
+        IReadOnlyList<ManualAdjustmentLine>? adjustmentLines = null) =>
         new(
             id, tenantId, providerAccountId, payableAccountId, checkoutSessionId,
             targetUserId, targetProductId, targetPriceId, targetProviderCurrencyRouteId,
             purchaseId, providerTransactionId, resolutionProviderTransactionId, amount,
             sourceAccountId, destinationSnapshot, reasonCode, revokeAccess, type, status,
             openedByUserId, approvedByUserId, providerSupportReference, evidenceReference,
-            resolution, createdAt, resolvedAt);
+            resolution, createdAt, resolvedAt, adjustmentLines);
 
     public ErrorOr<Success> Approve(Guid approvedByUserId, DateTime occurredAt) =>
         DecideInternal(approve: true, approvedByUserId, null, occurredAt);
@@ -433,6 +530,24 @@ public sealed class PaymentReviewCase : AggregateRoot
         ResolvedAt = resolvedAt;
 
         AddDomainEvent(new PaymentReviewResolvedDomainEvent(Id, Type, outgoingProviderTransactionId, resolvedAt));
+        return Result.Success;
+    }
+
+    public ErrorOr<Success> ResolveManualCorrection(string resolution, DateTime resolvedAt)
+    {
+        if (Type != PaymentReviewCaseType.ManualCorrection)
+            return Error.Conflict("PaymentReviewCase.InvalidType",
+                "Only ManualCorrection cases can be resolved as manual adjustments.");
+
+        var validation = ValidateResolutionTransition(resolution);
+        if (validation.IsError) return validation.Errors;
+
+        ExpectedPreviousStatus = Status;
+        Status = PaymentReviewCaseStatus.Resolved;
+        Resolution = resolution.Trim();
+        ResolvedAt = resolvedAt;
+
+        AddDomainEvent(new PaymentReviewResolvedDomainEvent(Id, Type, null, resolvedAt));
         return Result.Success;
     }
 

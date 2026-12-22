@@ -53,7 +53,8 @@ public sealed record PaymentReviewCaseDto(
     string EvidenceReference,
     string? Resolution,
     DateTime CreatedAt,
-    DateTime? ResolvedAt);
+    DateTime? ResolvedAt,
+    IReadOnlyList<ManualAdjustmentLineDto>? AdjustmentLines = null);
 
 public sealed record PaymentReviewCasesPage(
     IReadOnlyList<PaymentReviewCaseDto> Items,

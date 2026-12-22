@@ -118,7 +118,7 @@ public sealed class LedgerPosting
             LedgerEntryType.UnappliedReceipt => (true, true, false, false, false, false, false),
             LedgerEntryType.ApplyUnappliedFunds => (true, true, true, false, false, false, true),
             LedgerEntryType.ReturnUnappliedFunds => (true, true, false, false, false, false, true),
-            LedgerEntryType.ManualAdjustment => (false, false, false, false, false, false, true),
+            LedgerEntryType.ManualAdjustment => (true, false, false, false, false, false, true),
             _ => throw new ArgumentOutOfRangeException(nameof(type))
         };
         var actual = (providerAccountId.HasValue, providerTransactionId.HasValue, purchaseId.HasValue,
@@ -440,5 +440,20 @@ public static class LedgerPostingFactory
         return LedgerPosting.Create(entryId, LedgerEntryType.ProviderPayout, null, providerAccountId,
             providerTransactionId, null, null, null, null, null, null, effectiveAt, lines,
             string.IsNullOrWhiteSpace(description) ? "Provider payout" : description.Trim());
+    }
+
+    public static ErrorOr<LedgerPosting> ManualAdjustment(Guid entryId, Guid tenantId, Guid providerAccountId,
+        Guid paymentReviewCaseId, Guid createdByUserId, string description, IEnumerable<LedgerLine> lines)
+    {
+        if (tenantId == Guid.Empty || providerAccountId == Guid.Empty || paymentReviewCaseId == Guid.Empty)
+        {
+            return Error.Validation("LedgerPosting.ManualAdjustmentInputs",
+                "Manual adjustment requires TenantId, ProviderAccountId, and PaymentReviewCaseId.");
+        }
+
+        return LedgerPosting.Create(entryId, LedgerEntryType.ManualAdjustment, tenantId, providerAccountId,
+            null, null, null, null, null, paymentReviewCaseId, null, null, lines,
+            string.IsNullOrWhiteSpace(description) ? string.Empty : description.Trim(),
+            createdByUserId);
     }
 }

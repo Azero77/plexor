@@ -427,16 +427,17 @@ public sealed class FinancialKernelTests
     public void Ledger_posting_carries_created_by_user_id_for_manual_adjustments()
     {
         var caseId = Guid.NewGuid();
+        var providerAccountId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var debit = LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.ProviderFees,
             LedgerDirection.Debit, Money.Create(5m, "USD").Value).Value;
         var credit = LedgerLine.Create(Guid.NewGuid(), Guid.NewGuid(), LedgerAccountRole.PlatformRevenue,
             LedgerDirection.Credit, Money.Create(5m, "USD").Value).Value;
 
-        LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.ManualAdjustment, null, null, null,
+        LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.ManualAdjustment, null, providerAccountId, null,
             null, null, null, null, caseId, null, null, [debit, credit], "Fee correction").IsError.Should().BeTrue();
 
-        var valid = LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.ManualAdjustment, null, null, null,
+        var valid = LedgerPosting.Create(Guid.NewGuid(), LedgerEntryType.ManualAdjustment, null, providerAccountId, null,
             null, null, null, null, caseId, null, null, [debit, credit], "Fee correction", actorId);
         valid.IsError.Should().BeFalse();
         valid.Value.CreatedByUserId.Should().Be(actorId);

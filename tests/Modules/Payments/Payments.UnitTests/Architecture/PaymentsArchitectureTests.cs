@@ -396,7 +396,7 @@ public class PaymentsArchitectureTests
             .Where(t => !t.IsAbstract && !t.IsInterface &&
                         t.GetInterfaces().Any(i =>
                             i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>)))
-            .Where(t => t.Name is not ("ListPaymentProviders" or "ListActiveShamCashSyncTargets")) // configuration catalogs only, not money tables
+            .Where(t => t.Name is not ("ListPaymentProviders" or "ListActiveShamCashSyncTargets" or "ListActiveStripeSyncTargets")) // configuration catalogs only, not money tables
             .ToList();
 
         var unscopedQueries = new List<string>();

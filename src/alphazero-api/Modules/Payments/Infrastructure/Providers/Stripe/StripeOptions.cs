@@ -11,6 +11,8 @@ public sealed class StripeOptions
     public string[] SupportedSettlementCurrencies { get; set; } = ["USD", "EUR", "GBP"];
     public int WebhookToleranceSeconds { get; set; } = 300;
     public int MaxNetworkRetries { get; set; } = 2;
+    public bool EnableBackgroundSync { get; set; } = true;
+    public TimeSpan SyncInterval { get; set; } = TimeSpan.FromMinutes(15);
     public TimeSpan ReconciliationOverlapWindow { get; set; } = TimeSpan.FromMinutes(15);
     public TimeSpan InitialReconciliationLookback { get; set; } = TimeSpan.FromHours(24);
     public int ReconciliationPageLimit { get; set; } = 100;

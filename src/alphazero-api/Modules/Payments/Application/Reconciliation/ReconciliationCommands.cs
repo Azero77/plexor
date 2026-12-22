@@ -700,3 +700,17 @@ public sealed class ListActiveShamCashSyncTargetsHandler(IReconciliationStore st
         return targets.Select(t => t.ProviderAccountId).ToArray();
     }
 }
+
+public sealed record ListActiveStripeSyncTargets() : IQuery<IReadOnlyList<Guid>>;
+
+public sealed class ListActiveStripeSyncTargetsHandler(IReconciliationStore store)
+    : IRequestHandler<ListActiveStripeSyncTargets, ErrorOr<IReadOnlyList<Guid>>>
+{
+    public async Task<ErrorOr<IReadOnlyList<Guid>>> Handle(
+        ListActiveStripeSyncTargets request,
+        CancellationToken cancellationToken)
+    {
+        var targets = await store.ListActiveOrDegradedAccountsAsync("stripe", null, cancellationToken);
+        return targets.Select(t => t.ProviderAccountId).ToArray();
+    }
+}

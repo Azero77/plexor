@@ -96,6 +96,7 @@ public static class DependencyInjection
     public static IServiceCollection AddPaymentsPrivateInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
+        services.AddSingleton<IDbConstraintErrorMapper, PaymentsDbConstraintErrorMapper>();
         services.AddScoped<ICatalogProductRepository, CatalogProductRepository>();
         services.AddScoped<IPriceRepository, CatalogPriceRepository>();
         services.AddScoped<IPaymentConfigurationRepository, PaymentConfigurationRepository>();

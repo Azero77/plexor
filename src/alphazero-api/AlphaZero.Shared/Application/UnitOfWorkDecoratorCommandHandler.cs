@@ -24,7 +24,11 @@ public class UnitOfWorkDecoratorCommandHandler<TRequest, TResponse> : IPipelineB
         }
         if (!result.IsError)
         {
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var saveResult = await _unitOfWork.SaveChangesOrErrorAsync(cancellationToken);
+            if (saveResult.IsError)
+            {
+                return saveResult.Errors;
+            }
         }
 
         return result;

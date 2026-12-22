@@ -155,8 +155,6 @@ public sealed class PaymentConfigurationRepository(AppDbContext context) : IPaym
             var routeUpdated = await context.ProviderCurrencyRoutes
                 .Where(candidate => candidate.Id == route.Id)
                 .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(candidate => candidate.SettlementCurrency, route.SettlementCurrency)
-                    .SetProperty(candidate => candidate.PresentmentMode, presentmentMode)
                     .SetProperty(candidate => candidate.IsEnabled, route.IsEnabled)
                     .SetProperty(candidate => candidate.ShortHoldDays, route.ShortHoldDays)
                     .SetProperty(candidate => candidate.ReserveRate, route.ReserveRate)

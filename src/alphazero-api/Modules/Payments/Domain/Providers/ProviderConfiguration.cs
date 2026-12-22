@@ -85,13 +85,33 @@ public sealed class ProviderConfiguration : AggregateRoot
         decimal reserveRate, short disputeHoldDays, bool requiresDailyReconciliation, bool adapterSupportsRoute,
         DateTime now)
     {
+        var existingById = _routes.FindIndex(candidate => candidate.Id == routeId);
+        if (existingById >= 0)
+        {
+            var current = _routes[existingById];
+            if (!string.Equals(current.IntegrationCurrency, integrationCurrency, StringComparison.Ordinal)
+                || !string.Equals(current.SettlementCurrency, settlementCurrency, StringComparison.Ordinal)
+                || current.PresentmentMode != presentmentMode)
+            {
+                return Error.Conflict(
+                    "ProviderCurrencyRoute.IdentityImmutable",
+                    "Provider currency route identity (integration currency, settlement currency, and presentment mode) is immutable.");
+            }
+        }
+        else if (_routes.Any(candidate =>
+                     string.Equals(candidate.IntegrationCurrency, integrationCurrency, StringComparison.Ordinal)))
+        {
+            return Error.Conflict(
+                "ProviderCurrencyRoute.AlreadyExists",
+                "A provider currency route for this integration currency already exists on this provider account.");
+        }
+
         var route = ProviderCurrencyRoute.Create(routeId, Id, integrationCurrency, settlementCurrency, presentmentMode,
             enabled, shortHoldDays, reserveRate, disputeHoldDays, requiresDailyReconciliation, adapterSupportsRoute,
             Provider);
         if (route.IsError) return route.Errors;
-        var existing = _routes.FindIndex(candidate => candidate.Id == routeId
-            || candidate.IntegrationCurrency == integrationCurrency);
-        if (existing >= 0) _routes[existing] = route.Value;
+
+        if (existingById >= 0) _routes[existingById] = route.Value;
         else _routes.Add(route.Value);
         UpdatedAt = now;
         AddDomainEvent(new ProviderCurrencyRouteConfiguredDomainEvent(routeId, Id, integrationCurrency, settlementCurrency, now));

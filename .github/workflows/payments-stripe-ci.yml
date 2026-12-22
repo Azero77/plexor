@@ -1,0 +1,45 @@
+name: Payments Stripe CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  payments-deterministic-tests:
+    name: Payments Unit & Deterministic Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore Payments test projects
+        run: |
+          dotnet restore tests/Modules/Payments/Payments.UnitTests/Payments.UnitTests.csproj
+          dotnet restore tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj
+
+      - name: Build Payments test projects
+        run: |
+          dotnet build tests/Modules/Payments/Payments.UnitTests/Payments.UnitTests.csproj --no-restore --configuration Release
+          dotnet build tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --no-restore --configuration Release
+
+      - name: Run Payments unit tests
+        run: dotnet test tests/Modules/Payments/Payments.UnitTests/Payments.UnitTests.csproj --no-build --configuration Release --verbosity normal
+
+      - name: Run deterministic Payments integration tests
+        run: dotnet test tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --no-build --configuration Release --filter "FullyQualifiedName!~StripeTestSmokeTests" --verbosity normal

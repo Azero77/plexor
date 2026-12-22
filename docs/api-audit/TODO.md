@@ -293,3 +293,53 @@ Status Legend:
 - [x] `POST /payments/refunds/{RefundId:guid}/retry` (`RetryRefundEndpoint`)
   - [x] Audited
   - [x] Documented in Presentation
+
+---
+
+## 8. Payments Module — Slice 5 Endpoints (15 Endpoints)
+- **Audit File:** `docs/api-audit/08-payments-slice5.md`
+- [x] `PUT /payments/tenants/{TenantId:guid}/routes/{RouteId:guid}/risk-overrides`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/providers/routes/{RouteId:guid}/risk-overrides`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/settlements/review-cases` (`OpenSettlementReviewEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/settlements/review-cases/{caseId}/revalidate` (`RevalidateSettlementIntentEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/settlements/review-cases/{caseId}/record` (`RecordSettlementEndpoint`)
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/reviews/{caseId:guid}/resolve-adjustment`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `POST /payments/analytics/rebuild`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/revenue`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/transactions`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/transactions/{PurchaseId:guid}`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/refund-rate`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/top-products`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/analytics/settlement-position`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/reconciliation/summary`
+  - [x] Audited
+  - [x] Documented in Presentation
+- [x] `GET /payments/webhooks/{EventId:guid}/payload`
+  - [x] Audited
+  - [x] Documented in Presentation

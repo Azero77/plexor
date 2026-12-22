@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using AlphaZero.Modules.Payments.Application;
+using AlphaZero.Modules.Payments.Application.Observability;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Domain;
 using AlphaZero.Modules.Payments.Domain.Reconciliation;
@@ -97,6 +99,7 @@ public sealed class ReconciliationSchedulerWorker(
 
                 _lastAttemptByKind[kind] = utcNow;
 
+                var sw = Stopwatch.StartNew();
                 var result = await paymentsModule.Send(
                     new RunNonProviderReconciliation(
                         kind,
@@ -104,6 +107,15 @@ public sealed class ReconciliationSchedulerWorker(
                         ProviderAccountId: null,
                         thresholds),
                     cancellationToken);
+                sw.Stop();
+
+                PaymentsTelemetry.RecordReconciliationRun(
+                    kind.ToString(),
+                    "internal",
+                    sw.Elapsed.TotalMilliseconds,
+                    !result.IsError && !string.Equals(result.Value.Status, "Failed", StringComparison.OrdinalIgnoreCase),
+                    PaymentTimestamps.NormalizeUtc(clock.Now),
+                    interval);
 
                 if (result.IsError)
                 {
@@ -111,6 +123,10 @@ public sealed class ReconciliationSchedulerWorker(
                         "Scheduled reconciliation {Kind} failed: {Errors}",
                         kind,
                         string.Join("; ", result.Errors.Select(e => e.Description)));
+                }
+                else if (result.Value.FindingsCount > 0 && kind == ReconciliationRunKind.NegativePayables)
+                {
+                    PaymentsTelemetry.RecordCriticalFinding("NegativePayable", "internal");
                 }
             }
         }

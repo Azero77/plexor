@@ -112,6 +112,9 @@ public static class DependencyInjection
         services.TryAddSingleton<ProductDailyPurchasesRefreshWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<ProductDailyPurchasesRefreshWorker>());
 
+        services.AddHealthChecks()
+            .AddCheck<Observability.PaymentsHealthCheck>("payments", tags: ["ready", "payments"]);
+
         return services;
     }
 

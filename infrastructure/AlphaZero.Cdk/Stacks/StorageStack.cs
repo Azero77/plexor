@@ -129,7 +129,12 @@ public class StorageStack : Stack
                     Id = "ExpireScrubbedWebhookArchivesAfter90Days",
                     Enabled = true,
                     Expiration = Duration.Days(90),
-                    NoncurrentVersionExpiration = Duration.Days(7),
+                    NoncurrentVersionExpiration = Duration.Days(7)
+                },
+                new LifecycleRule
+                {
+                    Id = "CleanupExpiredWebhookArchiveDeleteMarkers",
+                    Enabled = true,
                     ExpiredObjectDeleteMarker = true
                 }
             }

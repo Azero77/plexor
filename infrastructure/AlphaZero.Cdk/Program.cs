@@ -37,6 +37,14 @@ public static class Program
             Env = env
         });
 
+        var rdsInstanceId = app.Node.TryGetContext("rdsInstanceIdentifier") as string;
+        new PaymentsObservabilityStack(app, "AlphaZeroPaymentsObservabilityStack", new PaymentsObservabilityStackProps
+        {
+            Environment = environmentName,
+            RdsInstanceIdentifier = rdsInstanceId,
+            Env = env
+        });
+
         app.Synth();
     }
 }

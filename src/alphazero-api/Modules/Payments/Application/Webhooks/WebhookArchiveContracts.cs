@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Text;
+using AlphaZero.Modules.Payments.Application.Observability;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Domain;
 using ErrorOr;
@@ -22,21 +23,13 @@ public sealed class WebhookArchiveOptions
 
 public static class WebhookArchiveTelemetry
 {
-    public const string MeterName = "AlphaZero.Payments";
+    public const string MeterName = PaymentsTelemetry.MeterName;
 
-    private static readonly Meter Meter = new(MeterName);
+    public static Counter<long> ArchiveUploadFailures => PaymentsTelemetry.ArchiveUploadFailures;
 
-    public static readonly Counter<long> ArchiveUploadFailures = Meter.CreateCounter<long>(
-        "payments.webhook_archive.upload_failures",
-        description: "Count of webhook archive upload or read-back verification failures.");
+    public static Counter<long> ArchiveMissingActive => PaymentsTelemetry.ArchiveMissingActive;
 
-    public static readonly Counter<long> ArchiveMissingActive = Meter.CreateCounter<long>(
-        "payments.webhook_archive.missing_active",
-        description: "Count of S3 NoSuchKey occurrences inside the active 90-day retention window.");
-
-    public static readonly Counter<long> ArchivedPayloads = Meter.CreateCounter<long>(
-        "payments.webhook_archive.archived",
-        description: "Count of webhook payloads successfully scrubbed, archived, and verified.");
+    public static Counter<long> ArchivedPayloads => PaymentsTelemetry.ArchivedPayloads;
 }
 
 public sealed record WebhookArchiveObjectResult(byte[] Content, string? ChecksumSha256Base64);

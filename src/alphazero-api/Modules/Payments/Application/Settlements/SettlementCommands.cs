@@ -550,6 +550,8 @@ public sealed class RecordSettlementHandler(
         Guid? staleFindingId = null;
         if (staleReason is not null)
         {
+            AlphaZero.Modules.Payments.Application.Observability.PaymentsTelemetry
+                .RecordCriticalFinding("StaleSettlement");
             staleFindingId = await settlementStore.AddStaleSettlementFindingAsync(
                 settlement.ProviderAccountId,
                 settlement.Id,

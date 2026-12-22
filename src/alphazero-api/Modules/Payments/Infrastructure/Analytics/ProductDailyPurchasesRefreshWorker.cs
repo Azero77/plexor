@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using AlphaZero.Modules.Payments.Application;
 using AlphaZero.Modules.Payments.Application.Analytics;
+using AlphaZero.Modules.Payments.Application.Observability;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -50,9 +52,14 @@ public sealed class ProductDailyPurchasesRefreshWorker(
 
         try
         {
+            var sw = Stopwatch.StartNew();
             var result = await paymentsModule.Send(new RebuildProductDailyPurchases(), cancellationToken);
+            sw.Stop();
+            PaymentsTelemetry.AnalyticsRebuildDurationMs.Record(sw.Elapsed.TotalMilliseconds);
+
             if (result.IsError)
             {
+                PaymentsTelemetry.AnalyticsRebuildFailures.Add(1);
                 logger.LogWarning(
                     "ProductDailyPurchases refresh pass returned errors: {Errors}",
                     string.Join("; ", result.Errors.Select(e => e.Description)));
@@ -66,6 +73,11 @@ public sealed class ProductDailyPurchasesRefreshWorker(
                     result.Value.MinDay,
                     result.Value.MaxDay);
             }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            PaymentsTelemetry.AnalyticsRebuildFailures.Add(1);
+            throw;
         }
         finally
         {

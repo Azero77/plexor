@@ -113,6 +113,37 @@ public class PaymentsArchitectureTests
     }
 
     [Fact]
+    public void AWS_S3_SDK_must_not_escape_Payments_Infrastructure()
+    {
+        var nonInfrastructureAssemblies = new[]
+        {
+            DomainAssembly,
+            IntegrationEventsAssembly,
+            ApplicationAssembly,
+            PresentationAssembly
+        };
+
+        foreach (var assembly in nonInfrastructureAssemblies)
+        {
+            var awsAssemblyViolations = assembly.GetReferencedAssemblies()
+                .Select(a => a.Name ?? string.Empty)
+                .Where(name => name.StartsWith("AWSSDK.S3", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            awsAssemblyViolations.Should().BeEmpty(
+                $"AWSSDK.S3 must be referenced only in Payments.Infrastructure; {assembly.GetName().Name} references {string.Join(", ", awsAssemblyViolations)}");
+
+            var awsDepResult = Types.InAssembly(assembly)
+                .ShouldNot()
+                .HaveDependencyOn("Amazon.S3")
+                .GetResult();
+
+            awsDepResult.IsSuccessful.Should().BeTrue(
+                $"Amazon.S3 types must stay inside Payments.Infrastructure; {assembly.GetName().Name} leaked: {FormatFailingTypes(awsDepResult)}");
+        }
+    }
+
+    [Fact]
     public void Provider_DTOs_must_not_escape_Payments_Infrastructure()
     {
         var nonInfrastructureAssemblies = new[]
@@ -388,7 +419,8 @@ public class PaymentsArchitectureTests
             "sessionId",
             "routeId",
             "priceId",
-            "productId"
+            "productId",
+            "eventId"
         };
 
         // 1. Application IQuery<> types touching money/reconciliation/finance state

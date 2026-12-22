@@ -35,6 +35,46 @@ public sealed class FinancialKernelTests
         account.Routes.Single().IsEnabled.Should().BeFalse();
     }
 
+    [Fact]
+    public void Provider_route_rejects_identity_mutation_and_duplicate_integration_currency()
+    {
+        var now = DateTime.UtcNow;
+        var account = ProviderConfiguration.ConfigureAccount(Guid.NewGuid(), ProviderName.Create("stripe").Value,
+            ProviderEnvironment.Test, "acct_test", ProviderAccountStatus.Active, "vault/payments", "vault/hook", now).Value;
+        var routeId = Guid.NewGuid();
+        var created = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Adaptive, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        created.IsError.Should().BeFalse();
+
+        // Changing PresentmentMode on the same route id must fail as immutable
+        var immutableUpdate = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Exact, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        immutableUpdate.IsError.Should().BeTrue();
+        immutableUpdate.FirstError.Type.Should().Be(ErrorType.Conflict);
+        immutableUpdate.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+
+        // Changing IntegrationCurrency on the same route id must fail as immutable
+        var immutableCurrencyUpdate = account.ConfigureCurrencyRoute(routeId, "EUR", "EUR", PresentmentMode.Adaptive, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        immutableCurrencyUpdate.IsError.Should().BeTrue();
+        immutableCurrencyUpdate.FirstError.Type.Should().Be(ErrorType.Conflict);
+        immutableCurrencyUpdate.FirstError.Code.Should().Be("ProviderCurrencyRoute.IdentityImmutable");
+
+        // Adding a different route id for an already-configured IntegrationCurrency must fail as duplicate
+        var duplicateCurrency = account.ConfigureCurrencyRoute(Guid.NewGuid(), "USD", "USD", PresentmentMode.Exact, true,
+            14, 0.10m, 120, true, adapterSupportsRoute: true, now);
+        duplicateCurrency.IsError.Should().BeTrue();
+        duplicateCurrency.FirstError.Type.Should().Be(ErrorType.Conflict);
+        duplicateCurrency.FirstError.Code.Should().Be("ProviderCurrencyRoute.AlreadyExists");
+
+        // Updating mutable settings on the same route id with identical identity stays allowed
+        var mutableUpdate = account.ConfigureCurrencyRoute(routeId, "USD", "USD", PresentmentMode.Adaptive, false,
+            21, 0.15m, 180, false, adapterSupportsRoute: true, now);
+        mutableUpdate.IsError.Should().BeFalse();
+        mutableUpdate.Value.IsEnabled.Should().BeFalse();
+        mutableUpdate.Value.ShortHoldDays.Should().Be(21);
+    }
+
     [Theory]
     [InlineData(1, 0, 0)]
     [InlineData(0, 0.05, 0)]

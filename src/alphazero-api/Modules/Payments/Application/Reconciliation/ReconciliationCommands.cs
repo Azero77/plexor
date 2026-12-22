@@ -34,6 +34,16 @@ public sealed class RunProviderReconciliationHandler(
             return Error.Validation("Reconciliation.Kind", "Unsupported reconciliation run kind.");
         }
 
+        if (NonProviderReconciliationEvaluator.IsNonProviderKind(kind))
+        {
+            var runResult = await sender.Send(
+                new RunNonProviderReconciliation(kind, request.TriggeredBy, request.ProviderAccountId),
+                cancellationToken);
+            if (runResult.IsError)
+                return runResult.Errors;
+            return new[] { runResult.Value };
+        }
+
         var targets = await store.ListActiveOrDegradedAccountsAsync(
             providerName: null,
             request.ProviderAccountId,

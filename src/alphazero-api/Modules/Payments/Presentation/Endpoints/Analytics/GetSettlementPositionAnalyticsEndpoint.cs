@@ -19,6 +19,11 @@ public sealed class GetSettlementPositionAnalyticsEndpoint(PaymentsModule module
     {
         Get("/payments/analytics/settlement-position");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Get live settlement position analytics";
+            s.Description = "Returns live SettleableBalance breakdown including ledger balance, pending refunds, holds, rolling reserve, stale/uncovered blocks, and settled-to-date totals.";
+        });
     }
 
     public override async Task HandleAsync(GetSettlementPositionAnalyticsRequest req, CancellationToken ct)

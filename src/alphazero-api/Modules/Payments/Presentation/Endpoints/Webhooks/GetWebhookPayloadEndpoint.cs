@@ -40,6 +40,11 @@ public sealed class GetWebhookPayloadEndpoint(PaymentsModule module)
         Get("/payments/webhooks/{EventId:guid}/payload");
         this.AccessControl("payments:RunReconciliation", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Webhooks"));
+        Summary(s =>
+        {
+            s.Summary = "Read a pre-scrubbed webhook event payload";
+            s.Description = "Returns the database payload or SHA-256-verified scrubbed S3 archive payload. Returns 410 Gone after 90-day retention expiration, or 500 on active missing/corrupted archive objects.";
+        });
     }
 
     public override async Task HandleAsync(GetWebhookPayloadRequest req, CancellationToken ct)

@@ -20,6 +20,11 @@ public sealed class ListRouteRiskOverridesEndpoint(PaymentsModule module)
         Get("/payments/providers/routes/{RouteId:guid}/risk-overrides");
         this.AccessControl("payments:ManageAcademySettings", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Providers"));
+        Summary(s =>
+        {
+            s.Summary = "List risk overrides for a provider currency route";
+            s.Description = "Returns configured per-Academy stricter-only risk overrides for the specified ProviderCurrencyRoute.";
+        });
     }
 
     public override async Task HandleAsync(ListRouteRiskOverridesRequest req, CancellationToken ct)

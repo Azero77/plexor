@@ -26,6 +26,11 @@ public sealed class ResolveManualCorrectionEndpoint(PaymentsModule module)
         Post("/payments/reviews/{caseId:guid}/resolve-adjustment");
         this.AccessControl("payments:AdjustLedger", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Finance Review"));
+        Summary(s =>
+        {
+            s.Summary = "Resolve an approved manual correction case";
+            s.Description = "Posts a balanced LedgerEntryType.ManualAdjustment using the approved ManualCorrection review case's immutable adjustment lines and marks the case resolved.";
+        });
     }
 
     public override async Task HandleAsync(ResolveManualCorrectionRequest req, CancellationToken ct)

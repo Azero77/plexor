@@ -24,6 +24,11 @@ public sealed class ListAnalyticsTransactionsEndpoint(PaymentsModule module)
     {
         Get("/payments/analytics/transactions");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "List analytics transactions";
+            s.Description = "Returns a paginated list of transactions strictly partitioned by (ProviderAccountId, SettlementCurrency).";
+        });
     }
 
     public override async Task HandleAsync(ListAnalyticsTransactionsRequest req, CancellationToken ct)

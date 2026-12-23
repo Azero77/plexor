@@ -24,6 +24,11 @@ public sealed class RecordSettlementEndpoint(PaymentsModule module)
         Post("/payments/settlements/review-cases/{caseId}/record");
         this.AccessControl("payments:RecordSettlement", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Settlements"));
+        Summary(s =>
+        {
+            s.Summary = "Record a confirmed settlement transfer";
+            s.Description = "Records a confirmed out-of-band settlement transfer, posts Dr AcademyPayable / Cr SourceAccount, resolves the approved review case, and audits atomically. RecordedByUserId must match the maker (OpenedByUserId) and differ from ApprovedByUserId.";
+        });
     }
 
     public override async Task HandleAsync(RecordSettlementRequest req, CancellationToken ct)

@@ -400,15 +400,12 @@ public sealed class RecordSettlementHandler(
                 "RecordedByUserId must match the Settlement case maker (OpenedByUserId).");
         }
 
-        var payableAccount = await settlementStore.LockPayableAccountAsync(reviewCase.PayableAccountId.Value, cancellationToken);
-        if (payableAccount is null)
-            return Error.NotFound("Settlement.PayableAccountNotFound", "AcademyPayable Ledger account was not found.");
-
         var sourceAccount = await settlementStore.GetLedgerAccountAsync(reviewCase.SourceAccountId.Value, cancellationToken);
         if (sourceAccount is null)
             return Error.NotFound("Settlement.SourceAccountNotFound", "Source Ledger account was not found.");
 
-        // Validate source account proof rules before any mutation.
+        // Validate source account proof rules and acquire locks in strict global order:
+        // ProviderTransactions -> AcademyPayable -> post_ledger_entry.
         if (sourceAccount.Role == LedgerAccountRole.ProviderAsset)
         {
             if (request.ProviderTransactionId is null || request.ProviderTransactionId == Guid.Empty)
@@ -458,6 +455,10 @@ public sealed class RecordSettlementHandler(
                 "Settlement.InvalidSourceAccount",
                 $"Source account role '{sourceAccount.Role}' is not valid for a Settlement.");
         }
+
+        var payableAccount = await settlementStore.LockPayableAccountAsync(reviewCase.PayableAccountId.Value, cancellationToken);
+        if (payableAccount is null)
+            return Error.NotFound("Settlement.PayableAccountNotFound", "AcademyPayable Ledger account was not found.");
 
         var now = clock.Now;
 

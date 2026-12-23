@@ -20,6 +20,11 @@ public sealed class GetReconciliationSummaryEndpoint(PaymentsModule module)
         Get("/payments/reconciliation/summary");
         this.AccessControl("payments:RunReconciliation", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Reconciliation"));
+        Summary(s =>
+        {
+            s.Summary = "Get reconciliation dashboard summary";
+            s.Description = "Returns last run status, age, and SyncedUntilUtc watermark per ReconciliationRunKind, plus open finding counts grouped by severity and kind.";
+        });
     }
 
     public override async Task HandleAsync(GetReconciliationSummaryRequest req, CancellationToken ct)

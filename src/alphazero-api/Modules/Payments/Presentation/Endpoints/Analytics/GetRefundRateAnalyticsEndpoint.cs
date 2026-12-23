@@ -22,6 +22,11 @@ public sealed class GetRefundRateAnalyticsEndpoint(PaymentsModule module)
     {
         Get("/payments/analytics/refund-rate");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Get cohort refund-rate analytics";
+            s.Description = "Returns cohort refund-rate metrics partitioned by (ProviderAccountId, SettlementCurrency) with provider capability metadata, excluding unapplied returns.";
+        });
     }
 
     public override async Task HandleAsync(GetRefundRateAnalyticsRequest req, CancellationToken ct)

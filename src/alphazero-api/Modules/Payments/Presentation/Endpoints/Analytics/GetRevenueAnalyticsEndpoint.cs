@@ -22,6 +22,11 @@ public sealed class GetRevenueAnalyticsEndpoint(PaymentsModule module)
     {
         Get("/payments/analytics/revenue");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Get revenue analytics summary";
+            s.Description = "Returns daily, Academy, and product revenue strictly partitioned by (ProviderAccountId, SettlementCurrency).";
+        });
     }
 
     public override async Task HandleAsync(GetRevenueAnalyticsRequest req, CancellationToken ct)

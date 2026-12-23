@@ -27,7 +27,7 @@ This audit covers all new Slice 5 FastEndpoints introduced under `src/alphazero-
 ## T2 — Manual Maker/Checker Settlements (3 Endpoints)
 
 ### 3. `POST /payments/settlements/review-cases` (`OpenSettlementReviewEndpoint`)
-- **Permission:** `payments:RecordSettlement`
+- **Permission:** `payments:OpenReview`
 - **Purpose:** Open a `PaymentReviewCaseType.Settlement` review case (Maker step).
 - **Validation:** Exact Academy `TenantId`, `ProviderAccountId`, `PayableAccountId` (`AcademyPayable`), same-currency `SourceAccountId` (`ProviderAsset` or provider-neutral `Bank`/`Cash`), `DestinationSnapshot`, `Amount > 0` (minor-unit valid), and `EvidenceReference`.
 - **Concurrency:** Enforced by partial unique index (one in-flight Settlement case per payable).
@@ -37,7 +37,8 @@ This audit covers all new Slice 5 FastEndpoints introduced under `src/alphazero-
 - **Purpose:** Immediate pre-transfer revalidation under `FOR NO KEY UPDATE` lock on the payable account. Flags if balance, policy, reconciliation gate, or account/currency changed since approval.
 
 ### 5. `POST /payments/settlements/review-cases/{caseId}/record` (`RecordSettlementEndpoint`)
-- **Permission:** `payments:RecordSettlement` (`RecordedByUserId != ApprovedByUserId`)
+- **Permission:** `payments:RecordSettlement` (`RecordedByUserId == OpenedByUserId` && `RecordedByUserId != ApprovedByUserId`)
+- **Maker/Checker Constraint:** Enforced by both `RecordSettlementHandler` (`Settlement.RecorderMustBeMaker` / `Settlement.MakerCheckerViolation`) and the PostgreSQL trigger `validate_settlement_insert()`. Only the maker who opened the case may record it after a different checker approves it.
 - **Purpose:** Record confirmed out-of-band settlement transfer (bank wire or ShamCash wallet movement), post `Dr AcademyPayable / Cr SourceAccount`, resolve case, and audit atomically.
 - **Source Account Proof:**
   - `ProviderAsset` source: requires confirmed, unlinked outgoing `ProviderTransactionId` (`UQ_Settlements_ProviderTransactionId`).
@@ -58,7 +59,7 @@ This audit covers all new Slice 5 FastEndpoints introduced under `src/alphazero-
 ## T4 — Analytics Projections & Queries (7 Endpoints)
 
 ### 7. `POST /payments/analytics/rebuild`
-- **Permission:** Platform analytics/admin permission (`payments:ViewPlatformAnalytics` / `payments:RunReconciliation`)
+- **Permission:** `payments:RunReconciliation`
 - **Purpose:** Trigger on-demand `ProductDailyPurchases` slice rebuild for a UTC-day range (optionally scoped to `TenantId` and `ProviderAccountId`).
 
 ### 8. `GET /payments/analytics/revenue`

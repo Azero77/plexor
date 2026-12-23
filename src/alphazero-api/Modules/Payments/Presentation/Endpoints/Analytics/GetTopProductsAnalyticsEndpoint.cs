@@ -22,6 +22,11 @@ public sealed class GetTopProductsAnalyticsEndpoint(PaymentsModule module)
     {
         Get("/payments/analytics/top-products");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Get top-selling products analytics";
+            s.Description = "Returns top-selling products ranked strictly within a single (ProviderAccountId, SettlementCurrency) partition.";
+        });
     }
 
     public override async Task HandleAsync(GetTopProductsAnalyticsRequest req, CancellationToken ct)

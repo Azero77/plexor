@@ -15,6 +15,11 @@ public sealed class RevalidateSettlementIntentEndpoint(PaymentsModule module)
         Post("/payments/settlements/review-cases/{caseId}/revalidate");
         this.AccessControl("payments:RecordSettlement", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Settlements"));
+        Summary(s =>
+        {
+            s.Summary = "Revalidate an approved settlement review case";
+            s.Description = "Recomputes SettleableBalance and policy checks under payable account lock before out-of-band transfer execution.";
+        });
     }
 
     public override async Task HandleAsync(CancellationToken ct)

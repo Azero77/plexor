@@ -24,6 +24,11 @@ public sealed class RebuildProductDailyPurchasesEndpoint(PaymentsModule module)
         Post("/payments/analytics/rebuild");
         this.AccessControl("payments:RunReconciliation", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Rebuild ProductDailyPurchases analytics projections";
+            s.Description = "Triggers an on-demand rebuild of ProductDailyPurchases for a UTC-day range, optionally scoped by TenantId and ProviderAccountId.";
+        });
     }
 
     public override async Task HandleAsync(RebuildProductDailyPurchasesRequest req, CancellationToken ct)

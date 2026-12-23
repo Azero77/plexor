@@ -18,6 +18,11 @@ public sealed class GetAnalyticsTransactionDetailEndpoint(PaymentsModule module)
     {
         Get("/payments/analytics/transactions/{PurchaseId:guid}");
         Description(d => d.WithTags("Payments - Analytics"));
+        Summary(s =>
+        {
+            s.Summary = "Get analytics transaction drill-down";
+            s.Description = "Returns transaction details joining ProviderTransaction, LedgerEntries, WebhookEvents metadata, Refunds, Disputes, and PaymentsAuditLogs.";
+        });
     }
 
     public override async Task HandleAsync(GetAnalyticsTransactionDetailRequest req, CancellationToken ct)

@@ -24,6 +24,11 @@ public sealed class UpsertAcademyProviderRiskOverrideEndpoint(PaymentsModule mod
         Put("/payments/tenants/{TenantId:guid}/routes/{RouteId:guid}/risk-overrides");
         this.AccessControl("payments:ManageAcademySettings", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Settings"));
+        Summary(s =>
+        {
+            s.Summary = "Upsert per-Academy provider risk overrides";
+            s.Description = "Upserts sparse stricter-only risk overrides (ShortHoldDays, ReserveRate, DisputeHoldDays) for an Academy on a ProviderCurrencyRoute. Effective values cannot weaken route defaults.";
+        });
     }
 
     public override async Task HandleAsync(UpsertAcademyProviderRiskOverrideRequest req, CancellationToken ct)

@@ -6,6 +6,7 @@ using ErrorOr;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace AlphaZero.Modules.Payments.Presentation.Endpoints.Analytics;
 
@@ -35,8 +36,13 @@ internal static class AnalyticsEndpointAuth
         var tenantScope = scopeResult.Value;
 
         var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
-        if (configuration.GetValue<bool>("Testing:BypassIAM"))
+        var env = httpContext.RequestServices.GetService<IHostEnvironment>();
+        if (env is not null
+            && (env.IsDevelopment() || env.IsEnvironment("Testing"))
+            && configuration.GetValue<bool>("Testing:BypassIAM"))
+        {
             return tenantScope;
+        }
 
         var evaluator = httpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
         var tenantProvider = httpContext.RequestServices.GetService<ITenantProvider>();

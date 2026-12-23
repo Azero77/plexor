@@ -27,8 +27,13 @@ public sealed class OpenSettlementReviewEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Post("/payments/settlements/review-cases");
-        this.AccessControl("payments:RecordSettlement", _ => ResourceArn.AppUrn);
+        this.AccessControl("payments:OpenReview", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Settlements"));
+        Summary(s =>
+        {
+            s.Summary = "Open a settlement review case (Maker)";
+            s.Description = "Opens a PaymentReviewCase of type Settlement for the specified AcademyPayable and source account. Enforces at most one in-flight settlement case per payable.";
+        });
     }
 
     public override async Task HandleAsync(OpenSettlementReviewRequest req, CancellationToken ct)

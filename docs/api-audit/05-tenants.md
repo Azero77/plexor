@@ -11,15 +11,15 @@ This file details all audited endpoints, request/response models, FluentValidati
 - **Request DTO:** `CreateTenantRequest { string Name, string Subdomain, string? LogoUrl, string? PrimaryColor, string? SecondaryColor, string? DarkModeLogoUrl, string? FaviconUrl }`
 - **Response DTO:** `CreateTenantResponse(Guid Id)`
 - **Success Status:** `201 Created`
-- **Authorization:** `tenants:Manage` on `ResourceArn.ForRoot()`
+- **Authorization:** `tenants:Manage` on `ResourceArn.AppUrn` (`az:app:global:app`)
 - **FluentValidation Rules (`CreateTenantCommandValidator`):**
   - `Name`: NotEmpty, MaximumLength(256)
-  - `Subdomain`: NotEmpty, MaximumLength(64), Matches `^[a-z0-9-]+$`
+  - `Subdomain`: NotEmpty, MaximumLength(64), normalized to lowercase, matches `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$` (lowercase letters, digits, and interior hyphens only; no leading or trailing hyphens)
   - `PrimaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
   - `SecondaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
-  - `LogoUrl`: MaximumLength(512)
-  - `DarkModeLogoUrl`: MaximumLength(512)
-  - `FaviconUrl`: MaximumLength(512)
+  - `LogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
+  - `DarkModeLogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
+  - `FaviconUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
 - **Error Codes & Status Mappings:**
   - `400 Bad Request` (`ProblemDetails`): FluentValidation rules, `Branding.InvalidHexFormat`
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
@@ -33,12 +33,12 @@ This file details all audited endpoints, request/response models, FluentValidati
 - **Endpoint:** `GetTenantEndpoint`
 - **Query:** `GetTenantQuery(Guid Id)`
 - **Request DTO:** `GetTenantRequest { Guid Id }`
-- **Response DTO:** `TenantDto`
+- **Response DTO:** `TenantDto` (`Id`, `Name`, `Subdomain`, `LogoUrl`, `PrimaryColor`, `SecondaryColor`, `DarkModeLogoUrl`, `FaviconUrl`, `Status`, `CreatedAt`)
 - **Success Status:** `200 OK`
-- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)`
+- **Authorization:** `tenants:View` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
 - **Error Codes & Status Mappings:**
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
-  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
+  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:View` permission
   - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
 
 ---
@@ -46,27 +46,35 @@ This file details all audited endpoints, request/response models, FluentValidati
 ### 3. `GET /tenants`
 - **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/ListTenants/ListTenantsEndpoint.cs`
 - **Endpoint:** `ListTenantsEndpoint`
-- **Query:** `ListTenantsQuery(int Page = 1, int PerPage = 10)`
-- **Request DTO:** `ListTenantsRequest { int Page, int PerPage }`
+- **Query:** `ListTenantsQuery(string? Search = null, int Page = 1, int PerPage = 10)`
+- **Request DTO:** `ListTenantsRequest { string? Q, int Page = 1, int PerPage = 10 }` (`Q` performs a case-insensitive `ILike` search)
 - **Response DTO:** `PagedResult<TenantDto>`
 - **Success Status:** `200 OK`
-- **Authorization:** `tenants:Manage` on `ResourceArn.ForRoot()`
+- **Authorization:** `tenants:View` on `ResourceArn.AppUrn` (`az:app:global:app`)
+- **FluentValidation Rules (`ListTenantsQueryValidator`):**
+  - `Search` (`Q`): MaximumLength(256)
+  - `Page`: `>= 1` (`PaginationRules.ValidPage()`)
+  - `PerPage`: InclusiveBetween `1` and `100` (`PaginationRules.ValidPerPage()`)
 - **Error Codes & Status Mappings:**
+  - `400 Bad Request` (`ProblemDetails`): FluentValidation rules (`Search` too long, invalid `Page` or `PerPage`)
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
-  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
+  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:View` permission
 
 ---
 
 ### 4. `GET /tenants/lookup`
 - **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/LookupTenant/LookupTenantEndpoint.cs`
 - **Endpoint:** `LookupTenantEndpoint`
-- **Query:** `GetTenantBySubdomainQuery(string Subdomain)`
-- **Request DTO:** `LookupTenantRequest { string Subdomain }`
-- **Response DTO:** `LookupTenantResponse(Guid Id, string Subdomain, string Name, LookupTenantBranding Branding)`
+- **Query:** `GetTenantBySubdomainQuery(string? Subdomain)`
+- **Request DTO:** `LookupTenantRequest { string? Subdomain }`
+- **Response DTO:** `LookupTenantResponse(Guid Id, string Subdomain, string Name, string Status, LookupTenantBranding Branding)` (additive `Status` field; returns `200 OK` for `Active` and `Suspended` academies)
 - **Success Status:** `200 OK` (with `Cache-Control: public, max-age=300, s-maxage=86400, stale-while-revalidate=86400`)
 - **Authorization:** `AllowAnonymous()`
+- **FluentValidation Rules (`GetTenantBySubdomainQueryValidator`):**
+  - `Subdomain`: NotEmpty, MaximumLength(64), normalized to lowercase, matches `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$` (lowercase letters, digits, and interior hyphens only; no leading or trailing hyphens)
 - **Error Codes & Status Mappings:**
-  - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("No academy found for subdomain '{Subdomain}'.")
+  - `400 Bad Request` (`ProblemDetails`): FluentValidation rules (missing, oversized, or invalid `Subdomain`)
+  - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("No academy found for subdomain '{Subdomain}'.") — also returned for `Deactivated` and soft-deleted academies
 
 ---
 
@@ -77,15 +85,15 @@ This file details all audited endpoints, request/response models, FluentValidati
 - **Request DTO:** `UpdateTenantRequest { Guid Id, string Name, string? PrimaryColor, string? SecondaryColor, string? LogoUrl, string? DarkModeLogoUrl, string? FaviconUrl }`
 - **Response DTO:** None (`Send.NoContentAsync`)
 - **Success Status:** `204 NoContent`
-- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)`
+- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
 - **FluentValidation Rules (`UpdateTenantCommandValidator`):**
   - `Id`: NotEmpty
   - `Name`: NotEmpty, MaximumLength(256)
   - `PrimaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
   - `SecondaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
-  - `LogoUrl`: MaximumLength(512)
-  - `DarkModeLogoUrl`: MaximumLength(512)
-  - `FaviconUrl`: MaximumLength(512)
+  - `LogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
+  - `DarkModeLogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
+  - `FaviconUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
 - **Error Codes & Status Mappings:**
   - `400 Bad Request` (`ProblemDetails`): FluentValidation rules, `Branding.InvalidHexFormat`
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
@@ -100,9 +108,10 @@ This file details all audited endpoints, request/response models, FluentValidati
 - **Command:** `DeleteTenantCommand(Guid Id)`
 - **Request DTO:** `DeleteTenantRequest { Guid Id }`
 - **Response DTO:** None (`Send.NoContentAsync`)
-- **Success Status:** `204 NoContent`
-- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)`
+- **Success Status:** `204 NoContent` (soft-deletes the academy and transitions `Status` to `Deactivated`; `Subdomain` remains permanently reserved)
+- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
 - **Error Codes & Status Mappings:**
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
   - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
   - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
+  - `409 Conflict` (`ProblemDetails`): `Tenant.AlreadyDeactivated` ("Tenant is already deactivated.")

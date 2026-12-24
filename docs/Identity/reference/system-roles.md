@@ -63,6 +63,6 @@ The `ResourceType` enum in `AlphaZero.Shared.Authorization` maps `service` segme
 - `identity`
 - `courses`
 - `video`
-- `tenants`
+- `tenant` (singular — concrete ARNs use `az:tenant:global:tenant/{id}`, e.g. `ResourceArn.ForTenant(id)`)
 - `library`
 - `assessments`

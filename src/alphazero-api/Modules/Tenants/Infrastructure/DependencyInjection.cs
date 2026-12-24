@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MediatR;
 using AlphaZero.Shared.Presentation.Extensions;
+using FluentValidation;
 
 namespace AlphaZero.Modules.Tenants.Infrastructure;
 
@@ -40,7 +41,9 @@ public static class DependencyInjection
         services.AddScoped<AlphaZero.Modules.Tenants.Application.Queries.ITenantQueryService, AlphaZero.Modules.Tenants.Infrastructure.Queries.TenantQueryService>();
 
         var applicationAssembly = typeof(ITenantsModule).Assembly;
-        
+
+        services.AddValidatorsFromAssembly(applicationAssembly);
+
         services.AddMediatR(opts =>
         {
             opts.RegisterServicesFromAssemblies(applicationAssembly, typeof(DependencyInjection).Assembly);

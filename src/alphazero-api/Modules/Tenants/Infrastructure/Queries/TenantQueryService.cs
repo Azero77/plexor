@@ -16,13 +16,18 @@ public class TenantQueryService : ITenantQueryService
         _context = context;
     }
 
+    private const string LikeEscapeChar = @"\";
+
     public async Task<PagedResult<TenantDto>> ListTenantsAsync(string? search, int page, int perPage, CancellationToken cancellationToken = default)
     {
         var query = _context.Set<Tenant>().AsNoTracking();
 
-        if (!string.IsNullOrEmpty(search))
+        if (!string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(t => t.Name.Contains(search) || t.Subdomain.Contains(search));
+            var pattern = $"%{EscapeLikePattern(search.Trim())}%";
+            query = query.Where(t =>
+                EF.Functions.ILike(t.Name, pattern, LikeEscapeChar) ||
+                EF.Functions.ILike(t.Subdomain, pattern, LikeEscapeChar));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -46,4 +51,9 @@ public class TenantQueryService : ITenantQueryService
 
         return new PagedResult<TenantDto>(items, totalCount, page, perPage);
     }
+
+    private static string EscapeLikePattern(string keyword) => keyword
+        .Replace(LikeEscapeChar, LikeEscapeChar + LikeEscapeChar)
+        .Replace("%", LikeEscapeChar + "%")
+        .Replace("_", LikeEscapeChar + "_");
 }

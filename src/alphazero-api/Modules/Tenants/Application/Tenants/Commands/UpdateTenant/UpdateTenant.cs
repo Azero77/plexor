@@ -17,7 +17,7 @@ public record UpdateTenantCommand(
     string? DarkModeLogoUrl,
     string? FaviconUrl) : ICommand<Success>;
 
-public class UpdateTenantCommandValidator : AbstractValidator<UpdateTenantCommand>
+public sealed class UpdateTenantCommandValidator : AbstractValidator<UpdateTenantCommand>
 {
     public UpdateTenantCommandValidator()
     {
@@ -25,25 +25,25 @@ public class UpdateTenantCommandValidator : AbstractValidator<UpdateTenantComman
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
 
         RuleFor(x => x.PrimaryColor)
-            .Matches(@"^#([0-9A-Fa-f]{6})$")
+            .Matches(TenantBranding.HexColorPattern)
             .When(x => !string.IsNullOrWhiteSpace(x.PrimaryColor))
-            .WithMessage("Primary color must be a valid 6-character hex color (e.g. #2563eb).");
+            .WithMessage(TenantBranding.PrimaryColorErrorMessage);
 
         RuleFor(x => x.SecondaryColor)
-            .Matches(@"^#([0-9A-Fa-f]{6})$")
+            .Matches(TenantBranding.HexColorPattern)
             .When(x => !string.IsNullOrWhiteSpace(x.SecondaryColor))
-            .WithMessage("Secondary color must be a valid 6-character hex color (e.g. #2563eb).");
+            .WithMessage(TenantBranding.SecondaryColorErrorMessage);
 
         RuleFor(x => x.LogoUrl)
-            .MaximumLength(512)
+            .MaximumLength(TenantBranding.MaxUrlLength)
             .IsValidUrl();
 
         RuleFor(x => x.DarkModeLogoUrl)
-            .MaximumLength(512)
+            .MaximumLength(TenantBranding.MaxUrlLength)
             .IsValidUrl();
 
         RuleFor(x => x.FaviconUrl)
-            .MaximumLength(512)
+            .MaximumLength(TenantBranding.MaxUrlLength)
             .IsValidUrl();
     }
 }
@@ -70,11 +70,7 @@ public sealed class UpdateTenantCommandHandler(
         }
 
         tenant.UpdateDetails(request.Name);
-        var updateResult = tenant.UpdateBranding(brandingResult.Value);
-        if (updateResult.IsError)
-        {
-            return updateResult.Errors;
-        }
+        tenant.UpdateBranding(brandingResult.Value);
 
         tenantRepository.Update(tenant);
         

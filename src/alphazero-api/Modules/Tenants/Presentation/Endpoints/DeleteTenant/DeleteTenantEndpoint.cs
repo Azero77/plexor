@@ -7,9 +7,9 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.DeleteTenant;
 
-public record DeleteTenantRequest { public Guid Id { get; init; } }
+public sealed record DeleteTenantRequest { public Guid Id { get; init; } }
 
-public class DeleteTenantSummary : Summary<DeleteTenantEndpoint>
+public sealed class DeleteTenantSummary : Summary<DeleteTenantEndpoint>
 {
     public DeleteTenantSummary()
     {
@@ -22,7 +22,7 @@ public class DeleteTenantSummary : Summary<DeleteTenantEndpoint>
     }
 }
 
-public class DeleteTenantEndpoint(TenantsModule module) : Endpoint<DeleteTenantRequest>
+public sealed class DeleteTenantEndpoint(TenantsModule module) : Endpoint<DeleteTenantRequest>
 {
     public override void Configure()
     {

@@ -6,22 +6,22 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.LookupTenant;
 
-public record LookupTenantRequest { public string Subdomain { get; init; } = default!; }
+public sealed record LookupTenantRequest { public string? Subdomain { get; init; } }
 
-public record LookupTenantBranding(
+public sealed record LookupTenantBranding(
     string PrimaryColor,
     string? SecondaryColor,
     string? LogoUrl,
     string? DarkModeLogoUrl,
     string? FaviconUrl);
 
-public record LookupTenantResponse(
+public sealed record LookupTenantResponse(
     Guid Id,
     string Subdomain,
     string Name,
     LookupTenantBranding Branding);
 
-public class LookupTenantSummary : Summary<LookupTenantEndpoint>
+public sealed class LookupTenantSummary : Summary<LookupTenantEndpoint>
 {
     public LookupTenantSummary()
     {
@@ -32,7 +32,7 @@ public class LookupTenantSummary : Summary<LookupTenantEndpoint>
     }
 }
 
-public class LookupTenantEndpoint(TenantsModule module) : Endpoint<LookupTenantRequest, LookupTenantResponse>
+public sealed class LookupTenantEndpoint(TenantsModule module) : Endpoint<LookupTenantRequest, LookupTenantResponse>
 {
     public override void Configure()
     {

@@ -7,9 +7,16 @@
         "Sid": "AllowStudentBase",
         "Actions": [
           "courses:View",
+          "courses:Enroll",
+          "video:View",
+          "video:List",
           "video:Stream",
           "subjects:List",
-          "subjects:View"
+          "subjects:View",
+          "enrollments:*",
+          "assessments:Submit",
+          "documents:View",
+          "content:read"
         ],
         "Effect": true
       }
@@ -24,17 +31,27 @@
         "Actions": [
           "courses:View",
           "courses:Edit",
-          "courses:Submit"
+          "courses:Submit",
+          "courses:ViewAnalytics",
+          "subjects:List",
+          "subjects:View",
+          "enrollments:List",
+          "enrollments:View",
+          "video:List",
+          "video:View",
+          "documents:View",
+          "content:read"
         ],
         "Effect": true
       },
       {
-        "Sid": "AllowExamManagement",
+        "Sid": "AllowAssessmentManagement",
         "Actions": [
-          "exams:Create",
-          "exams:Grade",
-          "exams:View"
-        ]
+          "assessments:Create",
+          "assessments:Edit",
+          "assessments:ViewSubmissions"
+        ],
+        "Effect": true
       }
     ]
   },
@@ -46,6 +63,181 @@
         "Sid": "AllowAllActions",
         "Actions": [
           "*"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000011",
+    "Name": "TenantsManagerAccess",
+    "Statements": [
+      {
+        "Sid": "AllowTenantsManagement",
+        "Actions": [
+          "tenants:Manage",
+          "tenants:View",
+          "payments:ManageAcademySettings"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000012",
+    "Name": "TenantAdminAccess",
+    "Statements": [
+      {
+        "Sid": "AllowTenantAdministration",
+        "Actions": [
+          "tenants:View",
+          "identity:ManagePrincipals",
+          "courses:View",
+          "courses:ViewAnalytics",
+          "subjects:*",
+          "enrollments:List",
+          "enrollments:View",
+          "payments:ManageCatalog",
+          "library:Audit",
+          "documents:View"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000013",
+    "Name": "TenantCourseManagerAccess",
+    "Statements": [
+      {
+        "Sid": "AllowTenantCourseManagement",
+        "Actions": [
+          "courses:Create",
+          "courses:Edit",
+          "courses:View",
+          "courses:Submit",
+          "courses:Approve",
+          "courses:Reject",
+          "courses:Publish",
+          "courses:ViewAnalytics",
+          "courses.overview:Manage",
+          "subjects:Create",
+          "subjects:Edit",
+          "subjects:List",
+          "subjects:View",
+          "video:*",
+          "assessments:Create",
+          "assessments:Edit",
+          "assessments:ViewSubmissions",
+          "documents:*",
+          "content:read"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000014",
+    "Name": "CourseWorkerAccess",
+    "Statements": [
+      {
+        "Sid": "AllowCourseWorkerActions",
+        "Actions": [
+          "courses:Create",
+          "courses:Edit",
+          "courses:View",
+          "courses:Submit",
+          "courses.overview:Manage",
+          "subjects:List",
+          "subjects:View",
+          "video:Upload",
+          "video:Edit",
+          "video:List",
+          "video:View",
+          "assessments:Create",
+          "assessments:Edit",
+          "documents:Upload",
+          "documents:View",
+          "content:read"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000015",
+    "Name": "LibraryManagerAccess",
+    "Statements": [
+      {
+        "Sid": "AllowLibraryManagement",
+        "Actions": [
+          "library:*",
+          "courses:View",
+          "subjects:List",
+          "subjects:View"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000016",
+    "Name": "LibraryAccountantAccess",
+    "Statements": [
+      {
+        "Sid": "AllowLibraryAccounting",
+        "Actions": [
+          "library:Audit",
+          "library:SellCodes",
+          "library:AttachCourses"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000017",
+    "Name": "LibraryWorkerAccess",
+    "Statements": [
+      {
+        "Sid": "AllowLibraryWorkerActions",
+        "Actions": [
+          "library:SellCodes",
+          "library:GenerateCodes"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000018",
+    "Name": "TenantSupportAccess",
+    "Statements": [
+      {
+        "Sid": "AllowTenantSupportReadOnly",
+        "Actions": [
+          "tenants:View",
+          "courses:View",
+          "enrollments:List",
+          "enrollments:View",
+          "subjects:List",
+          "subjects:View"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000019",
+    "Name": "AppSupportAccess",
+    "Statements": [
+      {
+        "Sid": "AllowAppSupportReadOnly",
+        "Actions": [
+          "tenants:View",
+          "courses:View",
+          "subjects:List",
+          "subjects:View"
         ],
         "Effect": true
       }

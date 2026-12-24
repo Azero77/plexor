@@ -17,6 +17,12 @@ public class ManagedPolicy : Entity, IPolicy
         Statements = statements;
     }
 
+    public void Update(string name, List<ManagedPolicyStatement> statements)
+    {
+        Name = name;
+        Statements = statements;
+    }
+
     public ErrorOr<IReadOnlyCollection<PolicyStatement>> GetPolicyStatements(string? scope, Guid tenantId)
     {
         if (scope is null)

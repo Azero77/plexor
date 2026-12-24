@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using AlphaZero.API;
 using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Infrastructure.Caching;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using Amazon;
 using Amazon.Runtime;
@@ -112,6 +114,9 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             });
 
             services.AddScoped<MassTransit.IPublishEndpoint>(sp => sp.GetRequiredService<MassTransit.IBus>());
+
+            services.AddSingleton<CacheEvictionRecorder>();
+            services.Decorate<ICachingService, RecordingCachingService>();
         });
     }
 
@@ -148,4 +153,54 @@ public sealed class BypassPolicyEvaluatorService : IPolicyEvaluatorService
 {
     public Task<ErrorOr<Success>> Authorize(AuthorizationContext context) =>
         Task.FromResult<ErrorOr<Success>>(Result.Success);
+}
+
+public sealed class CacheEvictionRecorder
+{
+    private readonly ConcurrentQueue<string> _removedKeys = new();
+    private readonly ConcurrentQueue<string> _removedTags = new();
+
+    public IReadOnlyCollection<string> RemovedKeys => _removedKeys.ToArray();
+    public IReadOnlyCollection<string> RemovedTags => _removedTags.ToArray();
+
+    public void RecordKey(CacheKey key) => _removedKeys.Enqueue(key.Value);
+    public void RecordTag(CacheTag tag) => _removedTags.Enqueue(tag.Value);
+}
+
+public sealed class RecordingCachingService(
+    ICachingService inner,
+    CacheEvictionRecorder recorder) : ICachingService
+{
+    public Task<T> GetOrCreateAsync<T>(
+        CacheKey key,
+        CachePolicy policy,
+        IReadOnlyCollection<CacheTag> tags,
+        Func<CancellationToken, Task<T>> factory,
+        CancellationToken cancellationToken = default) =>
+        inner.GetOrCreateAsync(key, policy, tags, factory, cancellationToken);
+
+    public Task RemoveAsync(CacheKey key, CancellationToken cancellationToken = default)
+    {
+        recorder.RecordKey(key);
+        return inner.RemoveAsync(key, cancellationToken);
+    }
+
+    public Task SetAsync<T>(
+        CacheKey key,
+        T value,
+        CachePolicy policy,
+        IReadOnlyCollection<CacheTag> tags,
+        CancellationToken cancellationToken = default) =>
+        inner.SetAsync(key, value, policy, tags, cancellationToken);
+
+    public Task RemoveByTagAsync(CacheTag tag, CancellationToken cancellationToken = default)
+    {
+        recorder.RecordTag(tag);
+        return inner.RemoveByTagAsync(tag, cancellationToken);
+    }
+
+    public void Evict(CacheKey key) => inner.Evict(key);
+    public void Evict(IEnumerable<CacheKey> keys) => inner.Evict(keys);
+    public void Evict(CacheTag tag) => inner.Evict(tag);
+    public void Evict(IEnumerable<CacheTag> tags) => inner.Evict(tags);
 }

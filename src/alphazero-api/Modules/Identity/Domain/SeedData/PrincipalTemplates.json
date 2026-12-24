@@ -16,5 +16,59 @@
     "Name": "SuperAdmin",
     "PrincipalType": "User",
     "ManagedPolicies": ["SuperAdminAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000011",
+    "Name": "TenantsManager",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["TenantsManagerAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000012",
+    "Name": "TenantAdmin",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["TenantAdminAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000013",
+    "Name": "TenantCourseManager",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["TenantCourseManagerAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000014",
+    "Name": "CourseWorker",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["CourseWorkerAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000015",
+    "Name": "LibraryManager",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["LibraryManagerAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000016",
+    "Name": "LibraryAccountant",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["LibraryAccountantAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000017",
+    "Name": "LibraryWorker",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["LibraryWorkerAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000018",
+    "Name": "TenantSupport",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["TenantSupportAccess"]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000019",
+    "Name": "AppSupport",
+    "PrincipalType": "Role",
+    "ManagedPolicies": ["AppSupportAccess"]
   }
 ]

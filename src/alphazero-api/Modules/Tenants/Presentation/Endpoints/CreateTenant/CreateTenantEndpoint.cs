@@ -64,6 +64,6 @@ public class CreateTenantEndpoint(TenantsModule module) : Endpoint<CreateTenantR
             return;
         }
 
-        await Send.CreatedAtAsync($"/tenants/{result.Value}", new CreateTenantResponse(result.Value), cancellation: ct);
+        await Send.CreatedAtAsync($"/tenants/{result.Value}", responseBody: new CreateTenantResponse(result.Value), cancellation: ct);
     }
 }

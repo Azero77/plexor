@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Shared.Infrastructure.Repositores;

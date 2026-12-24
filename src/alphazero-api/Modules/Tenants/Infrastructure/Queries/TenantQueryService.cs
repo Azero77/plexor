@@ -1,5 +1,4 @@
 using AlphaZero.Modules.Tenants.Application.Queries;
-using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetTenant;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Shared.Queries;

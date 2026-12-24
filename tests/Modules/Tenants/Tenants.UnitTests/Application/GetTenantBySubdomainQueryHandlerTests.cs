@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetBySubdomain;
 using AlphaZero.Modules.Tenants.Domain;
 using FluentAssertions;

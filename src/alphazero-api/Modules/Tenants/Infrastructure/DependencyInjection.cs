@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Modules.Tenants.Infrastructure.Repositories;
@@ -38,7 +39,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         services.AddScoped<AlphaZero.Modules.Tenants.Application.Queries.ITenantQueryService, AlphaZero.Modules.Tenants.Infrastructure.Queries.TenantQueryService>();
 
-        var applicationAssembly = typeof(AlphaZero.Modules.Tenants.Application.Tenants.Commands.CreateTenant.CreateTenantCommand).Assembly;
+        var applicationAssembly = typeof(ITenantsModule).Assembly;
         
         services.AddMediatR(opts =>
         {

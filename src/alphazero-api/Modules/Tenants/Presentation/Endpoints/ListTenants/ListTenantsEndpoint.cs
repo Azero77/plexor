@@ -1,4 +1,4 @@
-using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetTenant;
+using AlphaZero.Modules.Tenants.Application.Queries;
 using AlphaZero.Modules.Tenants.Application.Tenants.Queries.ListTenants;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;

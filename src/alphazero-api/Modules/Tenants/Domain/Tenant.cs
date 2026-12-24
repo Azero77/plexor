@@ -4,7 +4,7 @@ using ErrorOr;
 
 namespace AlphaZero.Modules.Tenants.Domain;
 
-public class Tenant : AggregateRoot
+public class Tenant : AggregateRoot, ISoftDeletable
 {
     public const int MaxSubdomainLength = 64;
     public const string SubdomainPattern = @"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$";
@@ -19,6 +19,8 @@ public class Tenant : AggregateRoot
     public TenantBranding Branding { get; private set; } = default!;
     public TenantStatus Status { get; private set; }
     public DateTime CreatedAt { get; private set; }
+    public bool IsDeleted { get; private set; }
+    public DateTime? OnDeleted { get; private set; }
 
     private Tenant() { }
 
@@ -86,6 +88,9 @@ public class Tenant : AggregateRoot
 
     public ErrorOr<Success> Suspend()
     {
+        if (Status == TenantStatus.Deactivated)
+            return Error.Conflict("Tenant.Deactivated", "Cannot suspend a deactivated tenant.");
+
         if (Status == TenantStatus.Suspended)
             return Error.Conflict("Tenant.AlreadySuspended", "Tenant is already suspended.");
 
@@ -96,10 +101,23 @@ public class Tenant : AggregateRoot
 
     public ErrorOr<Success> Activate()
     {
+        if (Status == TenantStatus.Deactivated)
+            return Error.Conflict("Tenant.Deactivated", "Cannot activate a deactivated tenant.");
+
         if (Status == TenantStatus.Active)
             return Error.Conflict("Tenant.AlreadyActive", "Tenant is already active.");
 
         Status = TenantStatus.Active;
+        return Result.Success;
+    }
+
+    public ErrorOr<Success> Deactivate()
+    {
+        if (Status == TenantStatus.Deactivated)
+            return Error.Conflict("Tenant.AlreadyDeactivated", "Tenant is already deactivated.");
+
+        Status = TenantStatus.Deactivated;
+        AddDomainEvent(new TenantDeactivatedDomainEvent(Id, Subdomain));
         return Result.Success;
     }
 }
@@ -139,5 +157,17 @@ public class TenantSuspendedDomainEvent : DomainEvent
     public TenantSuspendedDomainEvent(Guid tenantId)
     {
         TenantId = tenantId;
+    }
+}
+
+public class TenantDeactivatedDomainEvent : DomainEvent
+{
+    public Guid TenantId { get; }
+    public string Subdomain { get; }
+
+    public TenantDeactivatedDomainEvent(Guid tenantId, string subdomain)
+    {
+        TenantId = tenantId;
+        Subdomain = subdomain;
     }
 }

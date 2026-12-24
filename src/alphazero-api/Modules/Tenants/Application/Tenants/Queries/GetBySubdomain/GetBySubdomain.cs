@@ -28,7 +28,7 @@ public sealed class GetTenantBySubdomainQueryHandler(ITenantQueryService tenantQ
         var normalizedSubdomain = request.Subdomain!.Trim().ToLowerInvariant();
         var tenant = await tenantQueryService.GetBySubdomainAsync(normalizedSubdomain, cancellationToken);
         
-        if (tenant is null) 
+        if (tenant is null || string.Equals(tenant.Status, nameof(TenantStatus.Deactivated), StringComparison.Ordinal)) 
             return Error.NotFound("Tenant.NotFound", $"No academy found for subdomain '{normalizedSubdomain}'.");
 
         return tenant;

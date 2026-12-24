@@ -110,6 +110,12 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
                 "tenants:Manage", "app", "app"),
             ("PUT /tenants/{id}", await _client.PutAsJsonAsync($"/tenants/{randomId}", new { name = "Blocked" }),
                 "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+            ("PATCH /tenants/{id}/suspend", await _client.PatchAsync($"/tenants/{randomId}/suspend", content: null),
+                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+            ("PATCH /tenants/{id}/activate", await _client.PatchAsync($"/tenants/{randomId}/activate", content: null),
+                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+            ("PATCH /tenants/{id}/deactivate", await _client.PatchAsync($"/tenants/{randomId}/deactivate", content: null),
+                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
             ("DELETE /tenants/{id}", await _client.DeleteAsync($"/tenants/{randomId}"),
                 "tenants:Manage", "tenant", $"tenant/{randomId:D}")
         };
@@ -163,6 +169,15 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
 
         var deleteResponse = await _client.DeleteAsync($"/tenants/{tenantId}");
         deleteResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var suspendResponse = await _client.PatchAsync($"/tenants/{tenantId}/suspend", content: null);
+        suspendResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var activateResponse = await _client.PatchAsync($"/tenants/{tenantId}/activate", content: null);
+        activateResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var deactivateResponse = await _client.PatchAsync($"/tenants/{tenantId}/deactivate", content: null);
+        deactivateResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

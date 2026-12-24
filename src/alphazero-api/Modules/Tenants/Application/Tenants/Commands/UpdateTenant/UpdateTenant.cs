@@ -54,8 +54,17 @@ public sealed class UpdateTenantCommandHandler(
             return brandingResult.Errors;
         }
 
-        tenant.UpdateDetails(request.Name);
-        tenant.UpdateBranding(brandingResult.Value);
+        var detailsResult = tenant.UpdateDetails(request.Name);
+        if (detailsResult.IsError)
+        {
+            return detailsResult.Errors;
+        }
+
+        var updateBrandingResult = tenant.UpdateBranding(brandingResult.Value);
+        if (updateBrandingResult.IsError)
+        {
+            return updateBrandingResult.Errors;
+        }
 
         tenantRepository.Update(tenant);
         

@@ -97,4 +97,52 @@ public class UpdateTenantCommandHandlerTests
 
         _tenantRepository.Received(1).Update(tenant);
     }
+
+    [Fact]
+    public async Task Handle_WhenTenantIsSuspended_ShouldAllowUpdate()
+    {
+        var tenant = Tenant.Create("Suspended Academy", "suspended");
+        tenant.Suspend();
+        _tenantRepository.GetById(tenant.Id, Arg.Any<CancellationToken>()).Returns(tenant);
+
+        var command = new UpdateTenantCommand(
+            tenant.Id,
+            "Renamed While Suspended",
+            "#059669",
+            null,
+            null,
+            null,
+            null);
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        tenant.Name.Should().Be("Renamed While Suspended");
+        tenant.Branding.PrimaryColor.Should().Be("#059669");
+        _tenantRepository.Received(1).Update(tenant);
+    }
+
+    [Fact]
+    public async Task Handle_WhenTenantIsDeactivated_ShouldReturnConflictAndNotUpdateRepository()
+    {
+        var tenant = Tenant.Create("Deactivated Academy", "deactivated");
+        tenant.Deactivate();
+        _tenantRepository.GetById(tenant.Id, Arg.Any<CancellationToken>()).Returns(tenant);
+
+        var command = new UpdateTenantCommand(
+            tenant.Id,
+            "Should Fail",
+            "#059669",
+            null,
+            null,
+            null,
+            null);
+
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorOr.ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.Deactivated");
+        _tenantRepository.DidNotReceive().Update(Arg.Any<Tenant>());
+    }
 }

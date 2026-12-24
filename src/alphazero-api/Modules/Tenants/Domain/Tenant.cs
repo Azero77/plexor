@@ -77,13 +77,20 @@ public class Tenant : AggregateRoot, ISoftDeletable
         return tenant;
     }
 
-    public void UpdateDetails(string name)
+    public ErrorOr<Success> UpdateDetails(string name)
     {
+        if (Status == TenantStatus.Deactivated)
+            return Error.Conflict("Tenant.Deactivated", "Cannot update a deactivated tenant.");
+
         Name = name;
+        return Result.Success;
     }
 
     public ErrorOr<Success> UpdateBranding(TenantBranding branding)
     {
+        if (Status == TenantStatus.Deactivated)
+            return Error.Conflict("Tenant.Deactivated", "Cannot update branding of a deactivated tenant.");
+
         Branding = branding;
         AddDomainEvent(new TenantBrandingUpdatedDomainEvent(Id, Subdomain, Branding));
         return Result.Success;
@@ -98,7 +105,7 @@ public class Tenant : AggregateRoot, ISoftDeletable
             return Error.Conflict("Tenant.AlreadySuspended", "Tenant is already suspended.");
 
         Status = TenantStatus.Suspended;
-        AddDomainEvent(new TenantSuspendedDomainEvent(Id));
+        AddDomainEvent(new TenantSuspendedDomainEvent(Id, Subdomain));
         return Result.Success;
     }
 
@@ -111,6 +118,7 @@ public class Tenant : AggregateRoot, ISoftDeletable
             return Error.Conflict("Tenant.AlreadyActive", "Tenant is already active.");
 
         Status = TenantStatus.Active;
+        AddDomainEvent(new TenantActivatedDomainEvent(Id, Subdomain));
         return Result.Success;
     }
 
@@ -156,10 +164,24 @@ public class TenantBrandingUpdatedDomainEvent : DomainEvent
 public class TenantSuspendedDomainEvent : DomainEvent
 {
     public Guid TenantId { get; }
+    public string Subdomain { get; }
 
-    public TenantSuspendedDomainEvent(Guid tenantId)
+    public TenantSuspendedDomainEvent(Guid tenantId, string subdomain)
     {
         TenantId = tenantId;
+        Subdomain = subdomain;
+    }
+}
+
+public class TenantActivatedDomainEvent : DomainEvent
+{
+    public Guid TenantId { get; }
+    public string Subdomain { get; }
+
+    public TenantActivatedDomainEvent(Guid tenantId, string subdomain)
+    {
+        TenantId = tenantId;
+        Subdomain = subdomain;
     }
 }
 

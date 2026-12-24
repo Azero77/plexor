@@ -22,26 +22,14 @@ public sealed class CreateTenantCommandValidator : AbstractValidator<CreateTenan
     public CreateTenantCommandValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
-        RuleFor(x => x.Subdomain)
-            .NotEmpty()
-            .MaximumLength(Tenant.MaxSubdomainLength)
-            .Must(s => s is not null && Tenant.IsValidSubdomainFormat(s))
-            .When(x => !string.IsNullOrWhiteSpace(x.Subdomain), ApplyConditionTo.CurrentValidator)
-            .WithMessage(Tenant.SubdomainErrorMessage);
+        RuleFor(x => x.Subdomain).ValidSubdomain();
 
-        RuleFor(x => x.PrimaryColor)
-            .Matches(TenantBranding.HexColorPattern)
-            .When(x => !string.IsNullOrWhiteSpace(x.PrimaryColor))
-            .WithMessage(TenantBranding.PrimaryColorErrorMessage);
+        RuleFor(x => x.PrimaryColor).ValidHexColor(TenantBranding.PrimaryColorErrorMessage);
+        RuleFor(x => x.SecondaryColor).ValidHexColor(TenantBranding.SecondaryColorErrorMessage);
 
-        RuleFor(x => x.SecondaryColor)
-            .Matches(TenantBranding.HexColorPattern)
-            .When(x => !string.IsNullOrWhiteSpace(x.SecondaryColor))
-            .WithMessage(TenantBranding.SecondaryColorErrorMessage);
-
-        RuleFor(x => x.LogoUrl).MaximumLength(TenantBranding.MaxUrlLength).IsValidUrl();
-        RuleFor(x => x.DarkModeLogoUrl).MaximumLength(TenantBranding.MaxUrlLength).IsValidUrl();
-        RuleFor(x => x.FaviconUrl).MaximumLength(TenantBranding.MaxUrlLength).IsValidUrl();
+        RuleFor(x => x.LogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.DarkModeLogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.FaviconUrl).ValidBrandingUrl();
     }
 }
 
@@ -51,7 +39,7 @@ public sealed class CreateTenantCommandHandler(
 {
     public async Task<ErrorOr<Guid>> Handle(CreateTenantCommand request, CancellationToken cancellationToken)
     {
-        var normalizedSubdomain = request.Subdomain.Trim().ToLowerInvariant();
+        var normalizedSubdomain = Tenant.NormalizeSubdomain(request.Subdomain);
 
         if (!await tenantRepository.IsSubdomainUniqueAsync(normalizedSubdomain, cancellationToken))
         {

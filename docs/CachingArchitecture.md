@@ -107,14 +107,16 @@ Identity no longer uses `IMemoryCache`; all of the above goes through `ICachingS
 
 ## Tenants module
 
-`TenantBrandingUpdatedConsumer` invalidates the branding lookup when branding changes:
+`CachingTenantRepositoryDecorator` queues branding invalidations on `Update(Tenant)` and
+`Remove(Tenant)` (branding updates and soft-delete/deactivation), which are flushed post-commit by
+`EvictionSaveChangesInterceptor` and `EvictionTransactionInterceptor` registered on Tenants
+`AppDbContext`:
 
 - **Key:** `tenant:subdomain:{normalizedSubdomain}`.
 - **Tag:** `tenant-branding:{normalizedSubdomain}`.
 
-The consumer runs for both the MediatR notification (same process) and the bus message (cross
-process); the cache is optional in its constructor so older test compositions without caching
-still work.
+There is currently no read-side cache consumer for this key/tag pair in `src/` (eviction-only); it
+replaces the removed `TenantBrandingUpdatedConsumer` (see `docs/caching/CACHE-TREE.md` §3).
 
 ## VideoUploading module
 

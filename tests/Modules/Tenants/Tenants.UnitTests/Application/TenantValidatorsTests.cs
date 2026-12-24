@@ -67,4 +67,41 @@ public class TenantValidatorsTests
         _createValidator.Validate(new CreateTenantCommand("Academy", "  ALPHA-1  ")).IsValid.Should().BeTrue();
         _lookupValidator.Validate(new GetTenantBySubdomainQuery("  ALPHA-1  ")).IsValid.Should().BeTrue();
     }
+
+    [Theory]
+    [InlineData("alphazero")]
+    [InlineData("API")]
+    [InlineData("  admin  ")]
+    [InlineData("www")]
+    [InlineData("idsrv")]
+    public void CreateSubdomain_WhenReserved_ShouldFailWithSubdomainReservedCode(string subdomain)
+    {
+        var result = _createValidator.Validate(new CreateTenantCommand("Academy", subdomain));
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.ErrorCode == ReservedSubdomains.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("api-school")]
+    [InlineData("library")]
+    [InlineData("academy")]
+    [InlineData("portal")]
+    [InlineData("lms")]
+    [InlineData("courses")]
+    [InlineData("exams")]
+    [InlineData("math")]
+    public void CreateSubdomain_WhenUnreserved_ShouldBeValid(string subdomain)
+    {
+        _createValidator.Validate(new CreateTenantCommand("Academy", subdomain)).IsValid.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("alphazero")]
+    [InlineData("API")]
+    [InlineData("www")]
+    public void LookupSubdomain_WhenReserved_ShouldStillBeValid(string subdomain)
+    {
+        _lookupValidator.Validate(new GetTenantBySubdomainQuery(subdomain)).IsValid.Should().BeTrue();
+    }
 }

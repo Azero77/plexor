@@ -22,7 +22,9 @@ public sealed class CreateTenantCommandValidator : AbstractValidator<CreateTenan
     public CreateTenantCommandValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
-        RuleFor(x => x.Subdomain).ValidSubdomain();
+        RuleFor(x => x.Subdomain)
+            .ValidSubdomain()
+            .NotReservedSubdomain();
 
         RuleFor(x => x.PrimaryColor).ValidHexColor(TenantBranding.PrimaryColorErrorMessage);
         RuleFor(x => x.SecondaryColor).ValidHexColor(TenantBranding.SecondaryColorErrorMessage);

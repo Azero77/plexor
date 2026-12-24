@@ -14,14 +14,14 @@ This file details all audited endpoints, request/response models, FluentValidati
 - **Authorization:** `tenants:Manage` on `ResourceArn.AppUrn` (`az:app:global:app`)
 - **FluentValidation Rules (`CreateTenantCommandValidator`):**
   - `Name`: NotEmpty, MaximumLength(256)
-  - `Subdomain`: NotEmpty, MaximumLength(64), normalized to lowercase, matches `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$` (lowercase letters, digits, and interior hyphens only; no leading or trailing hyphens)
+  - `Subdomain`: NotEmpty, MaximumLength(64), normalized to lowercase, matches `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$` (lowercase letters, digits, and interior hyphens only; no leading or trailing hyphens), must not be in `ReservedSubdomains` (exact-match lowercase blocklist)
   - `PrimaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
   - `SecondaryColor`: Matches `^#([0-9A-Fa-f]{6})$` (when not empty)
   - `LogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
   - `DarkModeLogoUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
   - `FaviconUrl`: Optional/nullable; MaximumLength(512); when non-empty, must be an absolute `http` or `https` URL (`IsValidUrl()`)
 - **Error Codes & Status Mappings:**
-  - `400 Bad Request` (`ProblemDetails`): FluentValidation rules, `Branding.InvalidHexFormat`
+  - `400 Bad Request` (`ProblemDetails`): FluentValidation rules, `Tenant.SubdomainReserved` ("The subdomain '{Subdomain}' is reserved."), `Branding.InvalidHexFormat`
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
   - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
   - `409 Conflict` (`ProblemDetails`): `Tenant.SubdomainNotUnique` ("The subdomain '{Subdomain}' is already in use.")
@@ -99,10 +99,59 @@ This file details all audited endpoints, request/response models, FluentValidati
   - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
   - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
   - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
+  - `409 Conflict` (`ProblemDetails`): `Tenant.Deactivated` ("Cannot update a deactivated tenant." / "Cannot update branding of a deactivated tenant.")
 
 ---
 
-### 6. `DELETE /tenants/{Id}`
+### 6. `PATCH /tenants/{Id}/suspend`
+- **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/SuspendTenant/SuspendTenantEndpoint.cs`
+- **Endpoint:** `SuspendTenantEndpoint`
+- **Command:** `SuspendTenantCommand(Guid Id)`
+- **Request DTO:** `SuspendTenantRequest { Guid Id }`
+- **Response DTO:** None (`Send.NoContentAsync`)
+- **Success Status:** `204 NoContent` (transitions an `Active` academy to `Suspended` without deleting its data or branding)
+- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
+- **Error Codes & Status Mappings:**
+  - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
+  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
+  - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
+  - `409 Conflict` (`ProblemDetails`): `Tenant.AlreadySuspended` ("Tenant is already suspended."), `Tenant.Deactivated` ("Cannot suspend a deactivated tenant.")
+
+---
+
+### 7. `PATCH /tenants/{Id}/activate`
+- **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/ActivateTenant/ActivateTenantEndpoint.cs`
+- **Endpoint:** `ActivateTenantEndpoint`
+- **Command:** `ActivateTenantCommand(Guid Id)`
+- **Request DTO:** `ActivateTenantRequest { Guid Id }`
+- **Response DTO:** None (`Send.NoContentAsync`)
+- **Success Status:** `204 NoContent` (transitions a `Suspended` academy back to `Active`)
+- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
+- **Error Codes & Status Mappings:**
+  - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
+  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
+  - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
+  - `409 Conflict` (`ProblemDetails`): `Tenant.AlreadyActive` ("Tenant is already active."), `Tenant.Deactivated` ("Cannot activate a deactivated tenant.")
+
+---
+
+### 8. `PATCH /tenants/{Id}/deactivate`
+- **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/DeactivateTenant/DeactivateTenantEndpoint.cs`
+- **Endpoint:** `DeactivateTenantEndpoint`
+- **Command:** `DeactivateTenantCommand(Guid Id)`
+- **Request DTO:** `DeactivateTenantRequest { Guid Id }`
+- **Response DTO:** None (`Send.NoContentAsync`)
+- **Success Status:** `204 NoContent` (soft-deletes and permanently transitions `Status` to `Deactivated`; `Subdomain` remains permanently reserved — identical semantics to `DELETE /tenants/{Id}`)
+- **Authorization:** `tenants:Manage` on `ResourceArn.ForTenant(req.Id)` (`az:tenant:global:tenant/{id}`)
+- **Error Codes & Status Mappings:**
+  - `401 Unauthorized` (`ProblemDetails`): Unauthenticated request
+  - `403 Forbidden` (`ProblemDetails`): Missing `tenants:Manage` permission
+  - `404 Not Found` (`ProblemDetails`): `Tenant.NotFound` ("Tenant not found.")
+  - `409 Conflict` (`ProblemDetails`): `Tenant.AlreadyDeactivated` ("Tenant is already deactivated.")
+
+---
+
+### 9. `DELETE /tenants/{Id}`
 - **File:** `src/alphazero-api/Modules/Tenants/Presentation/Endpoints/DeleteTenant/DeleteTenantEndpoint.cs`
 - **Endpoint:** `DeleteTenantEndpoint`
 - **Command:** `DeleteTenantCommand(Guid Id)`

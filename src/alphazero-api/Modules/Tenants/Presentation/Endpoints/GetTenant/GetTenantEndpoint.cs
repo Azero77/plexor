@@ -8,9 +8,9 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.GetTenant;
 
-public record GetTenantRequest { public Guid Id { get; init; } }
+public sealed record GetTenantRequest { public Guid Id { get; init; } }
 
-public class GetTenantSummary : Summary<GetTenantEndpoint>
+public sealed class GetTenantSummary : Summary<GetTenantEndpoint>
 {
     public GetTenantSummary()
     {
@@ -23,7 +23,7 @@ public class GetTenantSummary : Summary<GetTenantEndpoint>
     }
 }
 
-public class GetTenantEndpoint(TenantsModule module) : Endpoint<GetTenantRequest, TenantDto>
+public sealed class GetTenantEndpoint(TenantsModule module) : Endpoint<GetTenantRequest, TenantDto>
 {
     public override void Configure()
     {

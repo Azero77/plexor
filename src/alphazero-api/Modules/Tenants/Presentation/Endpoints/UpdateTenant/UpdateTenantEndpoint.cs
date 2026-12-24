@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.UpdateTenant;
 
-public record UpdateTenantRequest
+public sealed record UpdateTenantRequest
 {
     public Guid Id { get; init; }
     public string Name { get; init; } = default!;
@@ -18,7 +18,7 @@ public record UpdateTenantRequest
     public string? FaviconUrl { get; init; }
 }
 
-public class UpdateTenantSummary : Summary<UpdateTenantEndpoint>
+public sealed class UpdateTenantSummary : Summary<UpdateTenantEndpoint>
 {
     public UpdateTenantSummary()
     {
@@ -32,7 +32,7 @@ public class UpdateTenantSummary : Summary<UpdateTenantEndpoint>
     }
 }
 
-public class UpdateTenantEndpoint(TenantsModule module) : Endpoint<UpdateTenantRequest>
+public sealed class UpdateTenantEndpoint(TenantsModule module) : Endpoint<UpdateTenantRequest>
 {
     public override void Configure()
     {

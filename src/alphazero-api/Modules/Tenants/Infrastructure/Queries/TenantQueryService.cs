@@ -28,6 +28,8 @@ public class TenantQueryService : ITenantQueryService
         _context = context;
     }
 
+    private const string LikeEscapeChar = @"\";
+
     public async Task<TenantDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
         return await _context.Set<Tenant>()
@@ -39,7 +41,7 @@ public class TenantQueryService : ITenantQueryService
 
     public async Task<TenantDto?> GetBySubdomainAsync(string subdomain, CancellationToken cancellationToken = default)
     {
-        var normalized = subdomain.ToLowerInvariant();
+        var normalized = subdomain.Trim().ToLowerInvariant();
 
         return await _context.Set<Tenant>()
             .AsNoTracking()
@@ -52,9 +54,12 @@ public class TenantQueryService : ITenantQueryService
     {
         var query = _context.Set<Tenant>().AsNoTracking();
 
-        if (!string.IsNullOrEmpty(search))
+        if (!string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(t => t.Name.Contains(search) || t.Subdomain.Contains(search));
+            var pattern = $"%{EscapeLikePattern(search.Trim())}%";
+            query = query.Where(t =>
+                EF.Functions.ILike(t.Name, pattern, LikeEscapeChar) ||
+                EF.Functions.ILike(t.Subdomain, pattern, LikeEscapeChar));
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -68,4 +73,9 @@ public class TenantQueryService : ITenantQueryService
 
         return new PagedResult<TenantDto>(items, totalCount, page, perPage);
     }
+
+    private static string EscapeLikePattern(string keyword) => keyword
+        .Replace(LikeEscapeChar, LikeEscapeChar + LikeEscapeChar)
+        .Replace("%", LikeEscapeChar + "%")
+        .Replace("_", LikeEscapeChar + "_");
 }

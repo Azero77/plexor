@@ -110,4 +110,13 @@ public class TenantBrandingTests
         branding.DarkModeLogoUrl.Should().Be("https://example.com/dark-logo.png");
         branding.FaviconUrl.Should().Be("https://example.com/favicon.ico");
     }
+
+    [Fact]
+    public void TenantBranding_ShouldNotExposePublicInstanceConstructors()
+    {
+        var publicConstructors = typeof(TenantBranding).GetConstructors(
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+
+        publicConstructors.Should().BeEmpty();
+    }
 }

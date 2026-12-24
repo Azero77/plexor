@@ -14,18 +14,24 @@ public static class TenantSeeder
 
         if (existingTenant is null)
         {
-            var branding = new TenantBranding(
+            var brandingResult = TenantBranding.Create(
                 primaryColor: "#0F172A",
                 secondaryColor: "#10B981",
                 logoUrl: "https://alphazero.academy/assets/logo.svg",
                 darkModeLogoUrl: "https://alphazero.academy/assets/logo-dark.svg",
                 faviconUrl: "https://alphazero.academy/favicon.ico");
 
+            if (brandingResult.IsError)
+            {
+                throw new InvalidOperationException(
+                    $"Invalid demo tenant branding seed data: {brandingResult.FirstError.Description}");
+            }
+
             var tenant = Tenant.CreateWithId(
                 DemoTenantId,
                 name: "AlphaZero Learning Academy",
                 subdomain: "alphazero",
-                branding: branding);
+                branding: brandingResult.Value);
 
             context.Tenants.Add(tenant);
             await context.SaveChangesAsync();

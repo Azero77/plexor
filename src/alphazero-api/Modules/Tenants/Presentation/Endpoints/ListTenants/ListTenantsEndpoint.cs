@@ -9,14 +9,14 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.ListTenants;
 
-public record ListTenantsRequest
+public sealed record ListTenantsRequest
 {
     public string? Q { get; init; }
     public int Page { get; init; } = 1;
     public int PerPage { get; init; } = 10;
 }
 
-public class ListTenantsSummary : Summary<ListTenantsEndpoint>
+public sealed class ListTenantsSummary : Summary<ListTenantsEndpoint>
 {
     public ListTenantsSummary()
     {
@@ -28,7 +28,7 @@ public class ListTenantsSummary : Summary<ListTenantsEndpoint>
     }
 }
 
-public class ListTenantsEndpoint(TenantsModule module) : Endpoint<ListTenantsRequest, PagedResult<TenantDto>>
+public sealed class ListTenantsEndpoint(TenantsModule module) : Endpoint<ListTenantsRequest, PagedResult<TenantDto>>
 {
     public override void Configure()
     {

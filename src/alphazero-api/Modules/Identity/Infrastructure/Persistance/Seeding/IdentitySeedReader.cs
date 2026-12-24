@@ -87,16 +87,38 @@ public static class IdentitySeedReader
         return (principals, managedPolicies);
     }
 
-    public static async Task SeedAsync(AppDbContext context)
+    public static async Task SeedAsync(AppDbContext context, bool includeDevUsers = false)
     {
         var (principals, managedPolicies) = GetData();
 
-        // Seed Managed Policies
+        if (!includeDevUsers)
+        {
+            principals = principals
+                .Where(p => p.PrincipalType != PrincipalType.User)
+                .ToList();
+
+            var referencedPolicyIds = principals
+                .SelectMany(p => p.Policies.OfType<ManagedPolicy>())
+                .Select(mp => mp.Id)
+                .ToHashSet();
+
+            managedPolicies = managedPolicies
+                .Where(mp => referencedPolicyIds.Contains(mp.Id))
+                .ToList();
+        }
+
+        // Seed or upsert Managed Policies
         foreach (var policy in managedPolicies)
         {
-            if (!await context.ManagedPolicies.AnyAsync(mp => mp.Id == policy.Id))
+            var existingPolicy = await context.ManagedPolicies.FirstOrDefaultAsync(mp => mp.Id == policy.Id);
+            if (existingPolicy == null)
             {
                 context.ManagedPolicies.Add(policy);
+            }
+            else if (existingPolicy.Name != policy.Name ||
+                     JsonSerializer.Serialize(existingPolicy.Statements) != JsonSerializer.Serialize(policy.Statements))
+            {
+                existingPolicy.Update(policy.Name, policy.Statements.ToList());
             }
         }
         await context.SaveChangesAsync();
@@ -104,10 +126,17 @@ public static class IdentitySeedReader
         // Load all tracked managed policies from database to prevent duplicate tracking issues
         var dbManagedPolicies = await context.ManagedPolicies.ToListAsync();
 
-        // Seed Principals
+        // Seed or synchronize Principals
         foreach (var principal in principals)
         {
-            var existingPrincipal = await context.Principals.FirstOrDefaultAsync(p => p.Id == principal.Id);
+            var desiredPolicies = dbManagedPolicies
+                .Where(mp => principal.Policies.OfType<ManagedPolicy>().Any(pmp => pmp.Id == mp.Id))
+                .ToList();
+
+            var existingPrincipal = await context.Principals
+                .Include(p => p.ManagedPolicies)
+                .FirstOrDefaultAsync(p => p.Id == principal.Id);
+
             if (existingPrincipal == null)
             {
                 var principalData = new PrincipalDataModel
@@ -120,9 +149,7 @@ public static class IdentitySeedReader
                     PrincipalScopePattern = principal.PrincipalScope?.Value,
                     TenantId = principal.TenantId,
                     InlinePolicies = principal.Policies.OfType<InlinePolicy>().ToList(),
-                    ManagedPolicies = dbManagedPolicies
-                        .Where(mp => principal.Policies.OfType<ManagedPolicy>().Any(pmp => pmp.Id == mp.Id))
-                        .ToList()
+                    ManagedPolicies = desiredPolicies
                 };
 
                 context.Principals.Add(principalData);
@@ -136,6 +163,18 @@ public static class IdentitySeedReader
                 existingPrincipal.PrincipalType = principal.PrincipalType;
                 existingPrincipal.PrincipalScopePattern = principal.PrincipalScope?.Value;
                 existingPrincipal.TenantId = principal.TenantId;
+
+                var existingPolicyIds = existingPrincipal.ManagedPolicies.Select(mp => mp.Id).ToHashSet();
+                var desiredPolicyIds = desiredPolicies.Select(mp => mp.Id).ToHashSet();
+
+                if (!existingPolicyIds.SetEquals(desiredPolicyIds))
+                {
+                    existingPrincipal.ManagedPolicies.Clear();
+                    foreach (var mp in desiredPolicies)
+                    {
+                        existingPrincipal.ManagedPolicies.Add(mp);
+                    }
+                }
             }
         }
         await context.SaveChangesAsync();

@@ -83,6 +83,16 @@ public class Program
         // Run migrations only when NOT in design-time (EF tools)
         // EF tools don't call Main if they find CreateBuilder, but we ensure safety here too.
         await app.RunMigrations(moduleInstances);
+        var identityModule = moduleInstances.OfType<AlphaZero.Modules.Identity.Presentation.IdentityModule>().FirstOrDefault();
+        if (identityModule is not null)
+        {
+            using var scope = identityModule.CreateScope();
+            var identityContext = scope.Resolve<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
+            await AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding.IdentitySeedReader.SeedAsync(
+                identityContext,
+                includeDevUsers: app.Environment.IsDevelopment());
+        }
+
         if (app.Environment.IsDevelopment())
         {
             var tenantsModule = moduleInstances.OfType<AlphaZero.Modules.Tenants.Presentation.TenantsModule>().FirstOrDefault();
@@ -91,14 +101,6 @@ public class Program
                 using var scope = tenantsModule.CreateScope();
                 var tenantsContext = scope.Resolve<AlphaZero.Modules.Tenants.Infrastructure.Persistance.AppDbContext>();
                 await AlphaZero.Modules.Tenants.Infrastructure.Persistance.Seeding.TenantSeeder.SeedAsync(tenantsContext);
-            }
-
-            var identityModule = moduleInstances.OfType<AlphaZero.Modules.Identity.Presentation.IdentityModule>().FirstOrDefault();
-            if (identityModule is not null)
-            {
-                using var scope = identityModule.CreateScope();
-                var identityContext = scope.Resolve<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
-                await AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding.IdentitySeedReader.SeedAsync(identityContext);
             }
         }
 

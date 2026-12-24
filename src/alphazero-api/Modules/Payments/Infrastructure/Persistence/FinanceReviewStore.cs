@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Finance;
 using AlphaZero.Modules.Payments.Application.Purchases;
 using AlphaZero.Modules.Payments.Domain.Catalog;
@@ -121,7 +122,8 @@ public sealed class FinanceReviewStore(AppDbContext context) : IFinanceReviewSto
             EvidenceReference = reviewCase.EvidenceReference,
             Resolution = reviewCase.Resolution,
             CreatedAt = reviewCase.CreatedAt,
-            ResolvedAt = reviewCase.ResolvedAt
+            ResolvedAt = reviewCase.ResolvedAt,
+            AdjustmentLines = SerializeAdjustmentLines(reviewCase.AdjustmentLines)
         }, cancellationToken);
 
     public async Task UpdateReviewCaseAsync(PaymentReviewCase reviewCase, CancellationToken cancellationToken)
@@ -366,6 +368,56 @@ public sealed class FinanceReviewStore(AppDbContext context) : IFinanceReviewSto
         return rows.ToDictionary(r => Enum.Parse<LedgerAccountRole>(r.Role), r => r.Id);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> GetLedgerAccountsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<Guid> accountIds,
+        CancellationToken cancellationToken)
+    {
+        if (accountIds.Count == 0)
+            return new Dictionary<Guid, LedgerAccountSummary>();
+
+        var ids = accountIds.Distinct().OrderBy(id => id).ToArray();
+        var rows = await context.LedgerAccounts.AsNoTracking()
+            .Where(a => ids.Contains(a.Id))
+            .OrderBy(a => a.Id)
+            .ToListAsync(cancellationToken);
+
+        return rows.ToDictionary(
+            r => r.Id,
+            r => new LedgerAccountSummary(
+                r.Id,
+                Enum.Parse<LedgerAccountRole>(r.Role),
+                r.TenantId,
+                r.ProviderAccountId,
+                r.Currency,
+                r.IsActive));
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, LedgerAccountSummary>> LockLedgerAccountsAsync(
+        Guid providerAccountId,
+        IReadOnlyCollection<Guid> accountIds,
+        CancellationToken cancellationToken)
+    {
+        if (accountIds.Count == 0)
+            return new Dictionary<Guid, LedgerAccountSummary>();
+
+        var ids = accountIds.Distinct().OrderBy(id => id).ToArray();
+        var rows = await context.LedgerAccounts
+            .FromSqlInterpolated($@"SELECT * FROM ""Payments"".""LedgerAccounts"" WHERE ""Id"" = ANY({ids}) ORDER BY ""Id"" FOR NO KEY UPDATE")
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        return rows.ToDictionary(
+            r => r.Id,
+            r => new LedgerAccountSummary(
+                r.Id,
+                Enum.Parse<LedgerAccountRole>(r.Role),
+                r.TenantId,
+                r.ProviderAccountId,
+                r.Currency,
+                r.IsActive));
+    }
+
     public Task<Guid> AddAuditAsync(
         Guid? tenantId,
         Guid aggregateId,
@@ -557,7 +609,8 @@ public sealed class FinanceReviewStore(AppDbContext context) : IFinanceReviewSto
         row.EvidenceReference,
         row.Resolution,
         row.CreatedAt,
-        row.ResolvedAt);
+        row.ResolvedAt,
+        DeserializeAdjustmentLineDtos(row.AdjustmentLines));
 
     private static PaymentReviewCase ToDomain(PaymentReviewCaseDataModel row) =>
         PaymentReviewCase.Reconstitute(
@@ -586,5 +639,32 @@ public sealed class FinanceReviewStore(AppDbContext context) : IFinanceReviewSto
             row.EvidenceReference,
             row.Resolution,
             row.CreatedAt,
-            row.ResolvedAt);
+            row.ResolvedAt,
+            DeserializeAdjustmentLines(row.AdjustmentLines));
+
+    private static readonly JsonSerializerOptions AdjustmentJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private static string? SerializeAdjustmentLines(IReadOnlyList<ManualAdjustmentLine>? lines)
+    {
+        if (lines is null) return null;
+        var dtos = lines.Select(l => new ManualAdjustmentLineDto(
+            l.AccountId, l.Direction.ToString(), l.Amount.Amount, l.Amount.Currency)).ToArray();
+        return JsonSerializer.Serialize(dtos, AdjustmentJsonOptions);
+    }
+
+    private static IReadOnlyList<ManualAdjustmentLineDto>? DeserializeAdjustmentLineDtos(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        return JsonSerializer.Deserialize<ManualAdjustmentLineDto[]>(json, AdjustmentJsonOptions);
+    }
+
+    private static IReadOnlyList<ManualAdjustmentLine>? DeserializeAdjustmentLines(string? json)
+    {
+        var dtos = DeserializeAdjustmentLineDtos(json);
+        if (dtos is null) return null;
+        return dtos.Select(d => new ManualAdjustmentLine(
+            d.AccountId,
+            Enum.Parse<LedgerDirection>(d.Direction),
+            Money.Create(d.Amount, d.Currency).Value)).ToArray();
+    }
 }

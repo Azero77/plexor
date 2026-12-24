@@ -335,11 +335,22 @@ public sealed class IngestVerifiedProviderWebhookHandler(IWebhookStore store, IP
     public async Task<ErrorOr<WebhookIngestResult>> Handle(IngestVerifiedProviderWebhook request,
         CancellationToken cancellationToken)
     {
-        var result = await store.IngestAsync(request.EventId, request.ProviderName, request.Verified,
-            request.PayloadJson, request.ReceivedAt, cancellationToken);
-        if (result.IsNew)
-            await publisher.Publish(new ProcessWebhookEventRequested(result.EventId), cancellationToken);
-        return result;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = await store.IngestAsync(request.EventId, request.ProviderName, request.Verified,
+                request.PayloadJson, request.ReceivedAt, cancellationToken);
+            if (result.IsNew)
+                await publisher.Publish(new ProcessWebhookEventRequested(result.EventId), cancellationToken);
+            return result;
+        }
+        finally
+        {
+            sw.Stop();
+            AlphaZero.Modules.Payments.Application.Observability.PaymentsTelemetry.WebhookIngestDurationMs.Record(
+                sw.Elapsed.TotalMilliseconds,
+                new KeyValuePair<string, object?>("provider", request.ProviderName));
+        }
     }
 }
 

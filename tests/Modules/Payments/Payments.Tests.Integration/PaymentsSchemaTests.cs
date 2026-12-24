@@ -65,7 +65,8 @@ public sealed class PaymentsSchemaTests : IAsyncLifetime
                 "20261121181625_AddPaymentsOutboxTables",
                 PaymentsSqlMigrationRunner.Slice3MigrationId,
                 PaymentsSqlMigrationRunner.Slice3ApplyUnappliedTargetIntentMigrationId,
-                PaymentsSqlMigrationRunner.Slice4MigrationId);
+                PaymentsSqlMigrationRunner.Slice4MigrationId,
+                PaymentsSqlMigrationRunner.Slice5MigrationId);
         (await ScalarAsync<bool>(connection, "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'Payments' AND table_name = 'PaymentReviewCases' AND column_name = 'ResolutionProviderTransactionId' AND is_nullable = 'YES');"))
             .Should().BeTrue();
         (await ScalarAsync<long>(connection, "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'Payments' AND table_name = 'PaymentReviewCases' AND column_name IN ('TargetUserId','TargetProductId','TargetPriceId','TargetProviderCurrencyRouteId') AND is_nullable = 'YES';"))
@@ -644,6 +645,118 @@ public sealed class PaymentsSchemaTests : IAsyncLifetime
         await ThrowsPostgresAsync(connection,
             "UPDATE \"Payments\".\"Disputes\" SET \"OutcomeNotes\"='tamper' WHERE \"Id\"=@id;",
             "55000", ("id", dispute2));
+    }
+
+    [Fact]
+    public async Task Slice5_migration_enforces_settlement_tx_uniqueness_hold_order_raw_hash_adjustment_lines_and_negative_daily_refunds()
+    {
+        await PaymentsSqlMigrationRunner.ApplyAsync(ConnectionString);
+        await PaymentsSqlMigrationRunner.ApplyAsync(ConnectionString);
+        await using var connection = await OpenAsync();
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. UQ_Settlements_ProviderTransactionId partial unique index exists and filters NULL
+        (await ScalarAsync<bool>(connection,
+            "SELECT to_regclass('\"Payments\".\"UQ_Settlements_ProviderTransactionId\"') IS NOT NULL;"))
+            .Should().BeTrue();
+        (await ScalarAsync<string>(connection,
+            "SELECT pg_get_expr(indpred, indrelid) FROM pg_index WHERE indexrelid = '\"Payments\".\"UQ_Settlements_ProviderTransactionId\"'::regclass;"))
+            .Should().Contain("IS NOT NULL");
+
+        // 2. CK_ProviderCurrencyRoutes_HoldOrder rejects DisputeHoldDays < ShortHoldDays
+        var providerAccount = Guid.NewGuid();
+        var routeId = Guid.NewGuid();
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"ProviderAccounts\" (\"Id\",\"ProviderName\",\"Environment\",\"ExternalAccountId\",\"Status\",\"CredentialSecretName\",\"WebhookSecretName\",\"CreatedAt\") VALUES (@id,'stripe','Test','acct_s5','Active','kv/s','kv/wh',@now);",
+            ("id", providerAccount), ("now", now));
+
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"ProviderCurrencyRoutes\" (\"Id\",\"ProviderAccountId\",\"IntegrationCurrency\",\"SettlementCurrency\",\"PresentmentMode\",\"IsEnabled\",\"ShortHoldDays\",\"ReserveRate\",\"DisputeHoldDays\",\"RequiresDailyReconciliation\") VALUES (@id,@provider,'USD','USD','Adaptive',true,30,0.10,14,false);",
+            "23514", ("id", Guid.NewGuid()), ("provider", providerAccount));
+
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"ProviderCurrencyRoutes\" (\"Id\",\"ProviderAccountId\",\"IntegrationCurrency\",\"SettlementCurrency\",\"PresentmentMode\",\"IsEnabled\",\"ShortHoldDays\",\"ReserveRate\",\"DisputeHoldDays\",\"RequiresDailyReconciliation\") VALUES (@id,@provider,'USD','USD','Adaptive',true,14,0.10,120,false);",
+            ("id", routeId), ("provider", providerAccount));
+
+        // 3. guard_risk_override enforces effective DisputeHoldDays >= effective ShortHoldDays
+        var tenantId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        // ShortHoldDays = 130 > route default DisputeHoldDays = 120
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"AcademyProviderRiskOverrides\" (\"Id\",\"TenantId\",\"ProviderCurrencyRouteId\",\"ShortHoldDays\",\"ReserveRate\",\"DisputeHoldDays\",\"UpdatedByUserId\",\"UpdatedAt\") VALUES (@id,@tenant,@route,130,NULL,NULL,@actor,@now);",
+            "23514", ("id", Guid.NewGuid()), ("tenant", tenantId), ("route", routeId), ("actor", actorId), ("now", now));
+
+        // Explicit inverted override (150 > 140)
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"AcademyProviderRiskOverrides\" (\"Id\",\"TenantId\",\"ProviderCurrencyRouteId\",\"ShortHoldDays\",\"ReserveRate\",\"DisputeHoldDays\",\"UpdatedByUserId\",\"UpdatedAt\") VALUES (@id,@tenant,@route,150,NULL,140,@actor,@now);",
+            "23514", ("id", Guid.NewGuid()), ("tenant", tenantId), ("route", routeId), ("actor", actorId), ("now", now));
+
+        // Valid sparse stricter override
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"AcademyProviderRiskOverrides\" (\"Id\",\"TenantId\",\"ProviderCurrencyRouteId\",\"ShortHoldDays\",\"ReserveRate\",\"DisputeHoldDays\",\"UpdatedByUserId\",\"UpdatedAt\") VALUES (@id,@tenant,@route,30,NULL,NULL,@actor,@now);",
+            ("id", Guid.NewGuid()), ("tenant", tenantId), ("route", routeId), ("actor", actorId), ("now", now));
+
+        // 4. WebhookEventPayloads.RawContentHash check constraint & immutability
+        var eventId = Guid.NewGuid();
+        var rawHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        var otherHash = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"WebhookEvents\" (\"Id\",\"ProviderName\",\"ProviderAccountId\",\"ExternalEventId\",\"EventType\",\"SignatureVerified\",\"Environment\",\"Livemode\",\"DeliveryCount\",\"ReceivedAt\") VALUES (@id,'stripe',@provider,'evt_s5_hash','charge.succeeded',true,'Test',false,1,@now);",
+            ("id", eventId), ("provider", providerAccount), ("now", now));
+
+        // Invalid hex rejected
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"WebhookEventPayloads\" (\"EventId\",\"Payload\",\"RawContentHash\",\"ArchiveState\") VALUES (@id,'{\"ok\":true}'::jsonb,'NOT-A-SHA256','Hot');",
+            "23514", ("id", eventId));
+
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"WebhookEventPayloads\" (\"EventId\",\"Payload\",\"ArchiveState\") VALUES (@id,'{\"ok\":true}'::jsonb,'Hot');",
+            ("id", eventId));
+
+        // Hot -> Uploading sets RawContentHash
+        await ExecuteAsync(connection,
+            "UPDATE \"Payments\".\"WebhookEventPayloads\" SET \"ArchiveState\"='Uploading', \"RawContentHash\"=@hash, \"LastArchiveAttemptAt\"=@now WHERE \"EventId\"=@id;",
+            ("id", eventId), ("hash", rawHash), ("now", now));
+
+        // Mutating RawContentHash once set fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"WebhookEventPayloads\" SET \"ArchiveState\"='Uploading', \"RawContentHash\"=@other, \"LastArchiveAttemptAt\"=@now WHERE \"EventId\"=@id;",
+            "55000", ("id", eventId), ("other", otherHash), ("now", now));
+
+        // Uploading -> Archived keeping RawContentHash succeeds
+        await ExecuteAsync(connection,
+            "UPDATE \"Payments\".\"WebhookEventPayloads\" SET \"ArchiveState\"='Archived', \"Payload\"=NULL, \"ArchiveObjectKey\"='payments/webhooks/stripe/2026/12/23/test.json', \"ContentHash\"=@other, \"ArchivedAt\"=@now WHERE \"EventId\"=@id;",
+            ("id", eventId), ("other", otherHash), ("now", now));
+
+        // 5. PaymentReviewCases.AdjustmentLines check constraint & immutability
+        var mcCaseId = Guid.NewGuid();
+        var mcLines = "[{\"accountId\":\"00000000-0000-0000-0000-000000000001\",\"direction\":\"Debit\",\"amount\":10},{\"accountId\":\"00000000-0000-0000-0000-000000000002\",\"direction\":\"Credit\",\"amount\":10}]";
+        var checkerId = Guid.NewGuid();
+
+        // ManualCorrection without AdjustmentLines fails
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"PaymentReviewCases\" (\"Id\",\"TenantId\",\"ProviderAccountId\",\"Amount\",\"Currency\",\"Type\",\"Status\",\"OpenedByUserId\",\"EvidenceReference\",\"CreatedAt\") VALUES (@id,@tenant,@provider,10.00,'USD','ManualCorrection','Open',@actor,'ev-mc',@now);",
+            "23514", ("id", Guid.NewGuid()), ("tenant", tenantId), ("provider", providerAccount), ("actor", actorId), ("now", now));
+
+        // Non-ManualCorrection with AdjustmentLines fails
+        await ThrowsPostgresAsync(connection,
+            "INSERT INTO \"Payments\".\"PaymentReviewCases\" (\"Id\",\"TenantId\",\"ProviderAccountId\",\"Amount\",\"Currency\",\"Type\",\"Status\",\"OpenedByUserId\",\"EvidenceReference\",\"AdjustmentLines\",\"CreatedAt\") VALUES (@id,@tenant,@provider,10.00,'USD','UnappliedReturn','Open',@actor,'ev-non-mc',@lines::jsonb,@now);",
+            "23514", ("id", Guid.NewGuid()), ("tenant", tenantId), ("provider", providerAccount), ("actor", actorId), ("lines", mcLines), ("now", now));
+
+        // Valid ManualCorrection inserts
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"PaymentReviewCases\" (\"Id\",\"TenantId\",\"ProviderAccountId\",\"Amount\",\"Currency\",\"Type\",\"Status\",\"OpenedByUserId\",\"EvidenceReference\",\"AdjustmentLines\",\"CreatedAt\") VALUES (@id,@tenant,@provider,10.00,'USD','ManualCorrection','Open',@actor,'ev-mc',@lines::jsonb,@now);",
+            ("id", mcCaseId), ("tenant", tenantId), ("provider", providerAccount), ("actor", actorId), ("lines", mcLines), ("now", now));
+
+        // Mutating AdjustmentLines on update fails
+        await ThrowsPostgresAsync(connection,
+            "UPDATE \"Payments\".\"PaymentReviewCases\" SET \"Status\"='Approved', \"ApprovedByUserId\"=@checker, \"AdjustmentLines\"='[]'::jsonb WHERE \"Id\"=@id;",
+            "55000", ("id", mcCaseId), ("checker", checkerId));
+
+        // 6. ProductDailyPurchases allows negative Refunded*Amount (for DisputeWon daily netting) with no >= 0 constraint
+        await ExecuteAsync(connection,
+            "INSERT INTO \"Payments\".\"ProductDailyPurchases\" (\"Id\",\"TenantId\",\"ProviderAccountId\",\"ProductId\",\"Day\",\"SettlementCurrency\",\"PurchaseCount\",\"GrossAmount\",\"CommissionAmount\",\"NetAcademyAmount\",\"RefundCount\",\"RefundedGrossAmount\",\"RefundedCommissionAmount\",\"RefundedNetAcademyAmount\",\"RefreshedAt\") VALUES (@id,@tenant,@provider,@product,'2026-12-23','USD',0,0,0,0,0,-100.00,-25.00,-75.00,@now);",
+            ("id", Guid.NewGuid()), ("tenant", tenantId), ("provider", providerAccount), ("product", Guid.NewGuid()), ("now", now));
     }
 
     private async Task<NpgsqlConnection> OpenAsync()

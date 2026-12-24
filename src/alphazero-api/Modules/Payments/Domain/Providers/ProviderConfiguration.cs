@@ -149,6 +149,9 @@ public sealed record ProviderCurrencyRoute(Guid Id, Guid ProviderAccountId, stri
             return Error.Validation("ProviderCurrencyRoute.SettlementCurrency", "Integration and settlement currency must match.");
         if (shortHoldDays < 0 || disputeHoldDays < 0 || reserveRate is < 0 or > 1)
             return Error.Validation("ProviderCurrencyRoute.Risk", "Route risk values are outside the supported range.");
+        if (disputeHoldDays < shortHoldDays)
+            return Error.Validation("ProviderCurrencyRoute.HoldOrder",
+                "DisputeHoldDays must be greater than or equal to ShortHoldDays.");
         if (string.Equals(provider?.Value, "sham-cash", StringComparison.Ordinal)
             && (shortHoldDays != 0 || reserveRate != 0m || disputeHoldDays != 0))
             return Error.Validation("ProviderCurrencyRoute.ShamCashRisk",

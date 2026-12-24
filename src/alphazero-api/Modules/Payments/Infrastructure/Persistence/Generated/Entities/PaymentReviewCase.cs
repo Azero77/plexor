@@ -53,6 +53,8 @@ public partial class PaymentReviewCaseDataModel
 
     public string EvidenceReference { get; set; } = null!;
 
+    public string? AdjustmentLines { get; set; }
+
     public string? Resolution { get; set; }
 
     public DateTime CreatedAt { get; set; }

@@ -11,6 +11,7 @@ namespace AlphaZero.Cdk.Stacks;
 public class StorageStackProps : StackProps
 {
     public string Environment { get; set; } = "dev";
+    public bool EnablePaymentsWebhookArchiveObjectLock { get; set; } = true;
 }
 
 public class StorageStack : Stack
@@ -19,6 +20,7 @@ public class StorageStack : Stack
     public IBucket DocumentInputBucketPrivate { get; }
     public IBucket DocumentInputBucketPublic { get; }
     public IBucket VideoTransientBucket { get; }
+    public IBucket PaymentsWebhookArchiveBucket { get; }
     public IQueue VideoPublishedQueue { get; }
     public IQueue VideoFailedQueue { get; }
     public IQueue VideoProgressQueue { get; }
@@ -96,6 +98,44 @@ public class StorageStack : Stack
                     Id = "ExpireTransientFilesAfter24Hours",
                     Enabled = true,
                     Expiration = Duration.Days(1)
+                }
+            }
+        });
+
+        // Pre-scrubbed Payments webhook archive bucket (ADR-0015): 90-day Object Lock Governance + lifecycle purge.
+        var enableObjectLock = props?.EnablePaymentsWebhookArchiveObjectLock ?? true;
+        if (Node.TryGetContext("enableObjectLock") is string objectLockCtx
+            && bool.TryParse(objectLockCtx, out var parsedObjectLock))
+        {
+            enableObjectLock = parsedObjectLock;
+        }
+
+        PaymentsWebhookArchiveBucket = new Bucket(this, "PaymentsWebhookArchiveBucket", new BucketProps
+        {
+            BucketName = $"alphazero-payments-webhook-archive-{env}",
+            Encryption = BucketEncryption.S3_MANAGED,
+            Versioned = true,
+            BlockPublicAccess = BlockPublicAccess.BLOCK_ALL,
+            EnforceSSL = true,
+            ObjectLockEnabled = enableObjectLock,
+            ObjectLockDefaultRetention = enableObjectLock
+                ? ObjectLockRetention.Governance(Duration.Days(90))
+                : null,
+            RemovalPolicy = enableObjectLock ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+            LifecycleRules = new[]
+            {
+                new LifecycleRule
+                {
+                    Id = "ExpireScrubbedWebhookArchivesAfter90Days",
+                    Enabled = true,
+                    Expiration = Duration.Days(90),
+                    NoncurrentVersionExpiration = Duration.Days(7)
+                },
+                new LifecycleRule
+                {
+                    Id = "CleanupExpiredWebhookArchiveDeleteMarkers",
+                    Enabled = true,
+                    ExpiredObjectDeleteMarker = true
                 }
             }
         });
@@ -197,6 +237,7 @@ public class StorageStack : Stack
         new CfnOutput(this, "DocumentInputS3BucketNamePrivate", new CfnOutputProps { Value = DocumentInputBucketPrivate.BucketName });
         new CfnOutput(this, "DocumentInputS3BucketNamePublic", new CfnOutputProps { Value = DocumentInputBucketPublic.BucketName });
         new CfnOutput(this, "TransientS3BucketName", new CfnOutputProps { Value = VideoTransientBucket.BucketName });
+        new CfnOutput(this, "PaymentsWebhookArchiveBucketName", new CfnOutputProps { Value = PaymentsWebhookArchiveBucket.BucketName });
         new CfnOutput(this, "VideoPublishedQueueUrl", new CfnOutputProps { Value = VideoPublishedQueue.QueueUrl });
         new CfnOutput(this, "VideoFailedQueueUrl", new CfnOutputProps { Value = VideoFailedQueue.QueueUrl });
         new CfnOutput(this, "VideoProgressQueueUrl", new CfnOutputProps { Value = VideoProgressQueue.QueueUrl });

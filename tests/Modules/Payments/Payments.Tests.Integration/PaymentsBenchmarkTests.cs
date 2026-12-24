@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using AlphaZero.Modules.Payments.Application.Analytics;
 using AlphaZero.Modules.Payments.Application.Purchases;
 using AlphaZero.Modules.Payments.Application.Webhooks;
 using AlphaZero.Modules.Payments.Domain.Providers;
@@ -21,11 +23,15 @@ using Xunit.Abstractions;
 namespace Payments.Tests.Integration;
 
 /// <summary>
-/// database.md §16.6 30-day 10x data-shaped PostgreSQL benchmark gate (issue #80 AC3).
+/// Parameterized database.md §16.6 PostgreSQL benchmark harness.
+/// Supports both a CI-safe smoke tier and the full 30-day @ 10x assumed peak-day baseline tier,
+/// measuring p50/p95 + table/index bytes + working set across all 7 §16.6 paths.
 /// </summary>
-[Trait("Category", "Benchmark")]
 public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLifetime
 {
+    private const double AssumedProvisionedStorageBytes = 50d * 1024 * 1024 * 1024; // 50 GiB (assumed)
+    private const double AssumedDatabaseRamBytes = 8d * 1024 * 1024 * 1024;          // 8 GiB (assumed)
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder()
         .WithImage("postgres:16.1-alpine3.19")
         .WithDatabase("payments_benchmark_test")
@@ -47,13 +53,48 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
+    [Trait("Category", "BenchmarkSmoke")]
+    public async Task Smoke_tier_benchmark_exercises_all_seven_section_16_6_paths()
+    {
+        var config = new BenchmarkTierConfig(
+            TierName: "smoke",
+            WebhookEvents: 600,
+            Purchases: 400,
+            WarmupIterations: 2,
+            MeasuredIterations: 8,
+            AssertFullReleaseThresholds: false);
+
+        var report = await RunBenchmarkAsync(config);
+        output.WriteLine(report);
+        report.Should().Contain("ASSUMED");
+        report.Should().Contain("Product confirmation");
+    }
+
+    [Fact]
+    [Trait("Category", "Benchmark")]
     public async Task Thirty_day_10x_data_shaped_benchmark_meets_section_16_6_p95_thresholds()
     {
-        var seed = await Seed10xDatasetAsync();
+        var config = new BenchmarkTierConfig(
+            TierName: "full-30d-10x",
+            WebhookEvents: 15_000,
+            Purchases: 10_000,
+            WarmupIterations: 5,
+            MeasuredIterations: 30,
+            AssertFullReleaseThresholds: true);
+
+        var report = await RunBenchmarkAsync(config);
+        output.WriteLine(report);
+        report.Should().Contain("ASSUMED");
+        report.Should().Contain("Product confirmation");
+    }
+
+    private async Task<string> RunBenchmarkAsync(BenchmarkTierConfig config)
+    {
+        var seed = await SeedDatasetAsync(config.WebhookEvents, config.Purchases);
         await using var services = BuildServices();
 
-        const int warmupIterations = 5;
-        const int measuredIterations = 30;
+        var warmupIterations = config.WarmupIterations;
+        var measuredIterations = config.MeasuredIterations;
 
         // 1. Verified webhook ingest including event/payload/outbox commit (p95 <= 100 ms)
         var ingestSamples = new List<double>(measuredIterations);
@@ -93,7 +134,6 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
                 ingestSamples.Add(sw.Elapsed.TotalMilliseconds);
         }
 
-        // Verify OutboxMessage rows were actually committed atomically for non-duplicate webhooks
         await using (var verifyConn = new NpgsqlConnection(ConnectionString))
         {
             await verifyConn.OpenAsync();
@@ -197,7 +237,44 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
                 if (i >= warmupIterations)
                     balanceSamples.Add(sw.Elapsed.TotalMilliseconds);
             }
+        }
 
+        // 5. Provider-account analytics slice rebuild for one peak day (p95 <= 5000 ms)
+        var analyticsSamples = new List<double>(measuredIterations);
+        var peakDay = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+        for (var i = 0; i < warmupIterations + measuredIterations; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            using (var scope = services.CreateScope())
+            {
+                var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+                var rebuild = await sender.Send(new RebuildProductDailyPurchases(
+                    FromDay: peakDay,
+                    ToDay: peakDay,
+                    TenantId: seed.HotTenantId,
+                    ProviderAccountId: seed.HotProviderAccountId));
+                rebuild.IsError.Should().BeFalse();
+            }
+            sw.Stop();
+
+            if (i >= warmupIterations)
+                analyticsSamples.Add(sw.Elapsed.TotalMilliseconds);
+        }
+
+        // 6 & 7. Storage footprint (table + index bytes projected 12x) & hottest index working set
+        string pgVersion = "unknown";
+        long webhookEventsBytes = 0;
+        long webhookPayloadsBytes = 0;
+        long providerTxBytes = 0;
+        long purchasesBytes = 0;
+        long ledgerLinesBytes = 0;
+        long totalHotTableAndIndexBytes = 0;
+        long hottestIndexBytes = 0;
+        string hottestIndexName = "n/a";
+
+        await using (var statsConn = new NpgsqlConnection(ConnectionString))
+        {
+            await statsConn.OpenAsync();
             await using var statsCmd = new NpgsqlCommand("""
                 SELECT version(),
                        pg_total_relation_size('"Payments"."WebhookEvents"'),
@@ -205,31 +282,82 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
                        pg_total_relation_size('"Payments"."ProviderTransactions"'),
                        pg_total_relation_size('"Payments"."Purchases"'),
                        pg_total_relation_size('"Payments"."LedgerLines"');
-                """, queryConn);
-            await using var reader = await statsCmd.ExecuteReaderAsync();
-            if (await reader.ReadAsync())
+                """, statsConn);
+            await using (var reader = await statsCmd.ExecuteReaderAsync())
             {
-                output.WriteLine($"PostgreSQL: {reader.GetString(0)}");
-                output.WriteLine(
-                    $"Table+Index bytes: WebhookEvents={reader.GetInt64(1)}, WebhookEventPayloads={reader.GetInt64(2)}, ProviderTransactions={reader.GetInt64(3)}, Purchases={reader.GetInt64(4)}, LedgerLines={reader.GetInt64(5)}");
+                if (await reader.ReadAsync())
+                {
+                    pgVersion = reader.GetString(0);
+                    webhookEventsBytes = reader.GetInt64(1);
+                    webhookPayloadsBytes = reader.GetInt64(2);
+                    providerTxBytes = reader.GetInt64(3);
+                    purchasesBytes = reader.GetInt64(4);
+                    ledgerLinesBytes = reader.GetInt64(5);
+                    totalHotTableAndIndexBytes = webhookEventsBytes + webhookPayloadsBytes + providerTxBytes + purchasesBytes + ledgerLinesBytes;
+                }
+            }
+
+            await using var idxCmd = new NpgsqlCommand("""
+                SELECT relname, pg_relation_size(indexrelid) AS idx_bytes
+                FROM pg_stat_user_indexes
+                WHERE schemaname = 'Payments'
+                ORDER BY idx_bytes DESC
+                LIMIT 1;
+                """, statsConn);
+            await using (var idxReader = await idxCmd.ExecuteReaderAsync())
+            {
+                if (await idxReader.ReadAsync())
+                {
+                    hottestIndexName = idxReader.GetString(0);
+                    hottestIndexBytes = idxReader.GetInt64(1);
+                }
             }
         }
+
+        // 12-month projection from 30-day sample (with explicit ASSUMED disclaimer)
+        var projected12MonthBytes = totalHotTableAndIndexBytes * 12d;
+        var storageRatioPct = (projected12MonthBytes / AssumedProvisionedStorageBytes) * 100d;
+        var ramRatioPct = (hottestIndexBytes * 12d / AssumedDatabaseRamBytes) * 100d;
 
         var (ingestP50, ingestP95) = ComputePercentiles(ingestSamples);
         var (redriveP50, redriveP95) = ComputePercentiles(redriveSamples);
         var (dedupeP50, dedupeP95) = ComputePercentiles(dedupeSamples);
         var (balanceP50, balanceP95) = ComputePercentiles(balanceSamples);
+        var (analyticsP50, analyticsP95) = ComputePercentiles(analyticsSamples);
 
-        output.WriteLine($"Benchmark 10x Seed (N={measuredIterations}, warmup={warmupIterations}, 30d): WebhookEvents={seed.WebhookEventCount}, ProviderTransactions={seed.ProviderTransactionCount}, Purchases={seed.PurchaseCount}, LedgerLines={seed.LedgerLineCount}");
-        output.WriteLine($"1. Verified webhook ingest+outbox: p50={ingestP50:F2} ms, p95={ingestP95:F2} ms (limit <= 100 ms)");
-        output.WriteLine($"2. Stale-event re-drive query:     p50={redriveP50:F2} ms, p95={redriveP95:F2} ms (limit <= 250 ms)");
-        output.WriteLine($"3. Movement dedupe contention:     p50={dedupeP50:F2} ms, p95={dedupeP95:F2} ms (limit <= 150 ms)");
-        output.WriteLine($"4. Derived payable balance (hot):  p50={balanceP50:F2} ms, p95={balanceP95:F2} ms (limit <= 200 ms)");
+        var sb = new StringBuilder();
+        sb.AppendLine($"# Payments §16.6 Benchmark Report — `{config.TierName}`");
+        sb.AppendLine();
+        sb.AppendLine("> **ASSUMED FORECAST DISCLAIMER:** The 12-month capacity forecast, 50 GiB storage baseline, and 8 GiB RAM baseline are **ASSUMED** pending formal **Product confirmation** of 12-month volume, payload size, and worst-case ProviderAccount skew.");
+        sb.AppendLine();
+        sb.AppendLine($"- **PostgreSQL:** `{pgVersion}`");
+        sb.AppendLine($"- **Dataset (30-day window):** `WebhookEvents={seed.WebhookEventCount}`, `ProviderTransactions={seed.ProviderTransactionCount}`, `Purchases={seed.PurchaseCount}`, `LedgerLines={seed.LedgerLineCount}`");
+        sb.AppendLine($"- **Iterations:** `warmup={warmupIterations}`, `measured={measuredIterations}`");
+        sb.AppendLine();
+        sb.AppendLine("| # | §16.6 Path | p50 | p95 | Threshold | Status |");
+        sb.AppendLine("|---|---|---:|---:|---:|---|");
+        sb.AppendLine($"| 1 | Verified webhook ingest + payload + outbox | {ingestP50:F2} ms | {ingestP95:F2} ms | <= 100 ms | {(ingestP95 <= 100 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 2 | Event claim/dedupe & stale-event re-drive | {redriveP50:F2} ms | {redriveP95:F2} ms | <= 250 ms | {(redriveP95 <= 250 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 3 | Movement dedupe under duplicate contention | {dedupeP50:F2} ms | {dedupeP95:F2} ms | <= 150 ms | {(dedupeP95 <= 150 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 4 | Derived payable / Settleable Balance (hot) | {balanceP50:F2} ms | {balanceP95:F2} ms | <= 200 ms | {(balanceP95 <= 200 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 5 | Analytics slice rebuild (1 peak day) | {analyticsP50:F2} ms | {analyticsP95:F2} ms | <= 5000 ms | {(analyticsP95 <= 5000 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 6 | 12-month projected hot footprint (assumed 50 GiB) | {totalHotTableAndIndexBytes:N0} B (30d) | {projected12MonthBytes:N0} B (12m) | <= 60% ({storageRatioPct:F2}%) | {(storageRatioPct <= 60 ? "PASS" : "FAIL")} |");
+        sb.AppendLine($"| 7 | Hottest index working set `{hottestIndexName}` (assumed 8 GiB) | {hottestIndexBytes:N0} B (30d) | {hottestIndexBytes * 12:N0} B (12m) | <= 50% ({ramRatioPct:F2}%) | {(ramRatioPct <= 50 ? "PASS" : "FAIL")} |");
+        sb.AppendLine();
+        sb.AppendLine($"Table+Index bytes (30d): `WebhookEvents={webhookEventsBytes:N0}`, `WebhookEventPayloads={webhookPayloadsBytes:N0}`, `ProviderTransactions={providerTxBytes:N0}`, `Purchases={purchasesBytes:N0}`, `LedgerLines={ledgerLinesBytes:N0}`.");
 
-        ingestP95.Should().BeLessThanOrEqualTo(100d, "database.md §16.6 verified webhook ingest p95 <= 100 ms");
-        redriveP95.Should().BeLessThanOrEqualTo(250d, "database.md §16.6 stale-event re-drive p95 <= 250 ms");
-        dedupeP95.Should().BeLessThanOrEqualTo(150d, "database.md §16.6 provider movement dedupe p95 <= 150 ms");
-        balanceP95.Should().BeLessThanOrEqualTo(200d, "database.md §16.6 derived payable balance p95 <= 200 ms");
+        if (config.AssertFullReleaseThresholds)
+        {
+            ingestP95.Should().BeLessThanOrEqualTo(100d, "database.md §16.6 verified webhook ingest p95 <= 100 ms");
+            redriveP95.Should().BeLessThanOrEqualTo(250d, "database.md §16.6 stale-event re-drive p95 <= 250 ms");
+            dedupeP95.Should().BeLessThanOrEqualTo(150d, "database.md §16.6 provider movement dedupe p95 <= 150 ms");
+            balanceP95.Should().BeLessThanOrEqualTo(200d, "database.md §16.6 derived payable balance p95 <= 200 ms");
+            analyticsP95.Should().BeLessThanOrEqualTo(5000d, "database.md §16.6 analytics slice rebuild p95 <= 5 s");
+            storageRatioPct.Should().BeLessThanOrEqualTo(60d, "database.md §16.6 12-month hot footprint <= 60% storage");
+            ramRatioPct.Should().BeLessThanOrEqualTo(50d, "database.md §16.6 hottest index working set <= 50% RAM");
+        }
+
+        return sb.ToString();
     }
 
     private static (double P50, double P95) ComputePercentiles(List<double> samples)
@@ -240,7 +368,7 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
         return (sorted[Math.Max(0, p50Index)], sorted[Math.Max(0, p95Index)]);
     }
 
-    private async Task<BenchmarkSeed> Seed10xDatasetAsync()
+    private async Task<BenchmarkSeed> SeedDatasetAsync(int webhookCount, int purchaseCount)
     {
         var hotProviderAccountId = Guid.NewGuid();
         var secondaryProviderAccountId = Guid.NewGuid();
@@ -315,19 +443,18 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
             await setupCmd.ExecuteNonQueryAsync();
         }
 
-        // Seed 15,000 WebhookEvents + WebhookEventPayloads (mix of Processed, Failed, and 200 stale NULL outcomes)
         await using (var whCmd = new NpgsqlCommand("""
             WITH gen AS (
                 SELECT g,
                        gen_random_uuid() AS id,
                        CASE WHEN g = 1 THEN @dupEvt ELSE 'wh_seed_' || g::text END AS ext_id,
                        CASE
-                           WHEN g <= 200 THEN NULL
-                           WHEN g <= 400 THEN 'Failed'
+                           WHEN g <= GREATEST(1, @whCount / 75) THEN NULL
+                           WHEN g <= GREATEST(2, @whCount / 37) THEN 'Failed'
                            ELSE 'Processed'
                        END AS outcome,
                        now() - ((g % 30) || ' days')::interval - interval '10 minutes' AS rec_at
-                FROM generate_series(1, 15000) AS g
+                FROM generate_series(1, @whCount) AS g
             ),
             ins_evt AS (
                 INSERT INTO "Payments"."WebhookEvents"
@@ -348,10 +475,10 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
             whCmd.Parameters.AddWithValue("hotAcct", hotProviderAccountId);
             whCmd.Parameters.AddWithValue("secAcct", secondaryProviderAccountId);
             whCmd.Parameters.AddWithValue("widePayload", widePayloadJson);
+            whCmd.Parameters.AddWithValue("whCount", webhookCount);
             await whCmd.ExecuteNonQueryAsync();
         }
 
-        // Seed 10,000 CheckoutSessions, ProviderTransactions, Purchases, LedgerEntries, and 40,000 LedgerLines
         await using (var txCmd = new NpgsqlCommand("""
             CREATE TEMP TABLE tmp_bench_rows ON COMMIT DROP AS
             SELECT
@@ -364,7 +491,7 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
                 'inv_bench_' || g::text AS ext_payment_id,
                 'sc_tx_' || g::text AS ext_tx_id,
                 now() - ((g % 30) || ' days')::interval - interval '5 minutes' AS occ_at
-            FROM generate_series(1, 10000) AS g;
+            FROM generate_series(1, @purchaseCount) AS g;
 
             INSERT INTO "Payments"."CheckoutSessions"
                 ("Id","TenantId","UserId","ProductId","PriceId","ProviderCurrencyRouteId","ExternalCheckoutId","Status","CreatedAt")
@@ -405,13 +532,13 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
                 ("Id","PurchaseId","TenantId","ProviderAccountId","Source","RequestedByUserId","ReasonCode","RevokeAccess","Amount","Currency","Status","CreatedAt")
             SELECT gen_random_uuid(), purchase_id, @hotTenant, @hotAcct, 'Platform', user_id, 'RequestedByCustomer', false, 20.00, 'SYP', 'Pending', occ_at
             FROM tmp_bench_rows
-            WHERE g <= 100;
+            WHERE g <= GREATEST(1, @purchaseCount / 100);
 
             INSERT INTO "Payments"."RefundRequests"
                 ("Id","PurchaseId","TenantId","RequestedByUserId","Status","Currency","CreatedAt")
             SELECT gen_random_uuid(), purchase_id, @hotTenant, user_id, 'Requested', 'SYP', occ_at
             FROM tmp_bench_rows
-            WHERE g BETWEEN 101 AND 125;
+            WHERE g BETWEEN GREATEST(2, @purchaseCount / 100 + 1) AND GREATEST(3, @purchaseCount / 80);
             """, conn, tx))
         {
             txCmd.Parameters.AddWithValue("hotTenant", hotTenantId);
@@ -423,6 +550,7 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
             txCmd.Parameters.AddWithValue("feeAcct", providerFeesAccountId);
             txCmd.Parameters.AddWithValue("revAcct", platformRevenueAccountId);
             txCmd.Parameters.AddWithValue("payableAcct", hotPayableAccountId);
+            txCmd.Parameters.AddWithValue("purchaseCount", purchaseCount);
             await txCmd.ExecuteNonQueryAsync();
         }
 
@@ -443,7 +571,7 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
             await analyzeCmd.ExecuteNonQueryAsync();
         }
 
-        var hotExtTxIds = Enumerable.Range(1, 50).Select(i => $"sc_tx_{i}").ToArray();
+        var hotExtTxIds = Enumerable.Range(1, Math.Min(50, purchaseCount)).Select(i => $"sc_tx_{i}").ToArray();
         return new BenchmarkSeed(
             hotProviderAccountId,
             hotTenantId,
@@ -451,10 +579,10 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
             duplicateExternalEventId,
             widePayloadJson,
             hotExtTxIds,
-            15_000,
-            10_000,
-            10_000,
-            40_000);
+            webhookCount,
+            purchaseCount,
+            purchaseCount,
+            purchaseCount * 4);
     }
 
     private ServiceProvider BuildServices()
@@ -475,6 +603,7 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
         services.AddLogging();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<IClock, Clock>();
+        services.AddSingleton(new AnalyticsOptions());
         services.AddDbContext<AppDbContext>(options => options.UseNpgsql(ConnectionString));
         services.AddMassTransit(x =>
         {
@@ -488,6 +617,14 @@ public sealed class PaymentsBenchmarkTests(ITestOutputHelper output) : IAsyncLif
         services.AddPaymentsPrivateInfrastructure(configuration);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
+
+    private sealed record BenchmarkTierConfig(
+        string TierName,
+        int WebhookEvents,
+        int Purchases,
+        int WarmupIterations,
+        int MeasuredIterations,
+        bool AssertFullReleaseThresholds);
 
     private sealed record BenchmarkSeed(
         Guid HotProviderAccountId,

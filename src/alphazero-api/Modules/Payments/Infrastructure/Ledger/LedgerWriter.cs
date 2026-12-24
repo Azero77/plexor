@@ -2,10 +2,12 @@ namespace AlphaZero.Modules.Payments.Infrastructure.Ledger;
 
 using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Ledger;
+using AlphaZero.Modules.Payments.Application.Observability;
 using AlphaZero.Modules.Payments.Domain;
 using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 public sealed class LedgerWriter(AppDbContext context) : ILedgerWriter
 {
@@ -56,8 +58,19 @@ public sealed class LedgerWriter(AppDbContext context) : ILedgerWriter
             })
         });
 
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $@"SELECT ""Payments"".post_ledger_entry({payload}::jsonb)", cancellationToken);
+        try
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $@"SELECT ""Payments"".post_ledger_entry({payload}::jsonb)", cancellationToken);
+        }
+        catch (PostgresException pgEx)
+        {
+            if (pgEx.SqlState is "55P03" or "40P01" or "40001")
+                PaymentsTelemetry.LedgerLockWaits.Add(1, new KeyValuePair<string, object?>("sqlstate", pgEx.SqlState));
+            else if (pgEx.SqlState is "P0001" or "23514")
+                PaymentsTelemetry.LedgerTriggerFailures.Add(1, new KeyValuePair<string, object?>("sqlstate", pgEx.SqlState));
+            throw;
+        }
 
         return posting.Id;
     }

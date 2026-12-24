@@ -138,7 +138,7 @@ ShamCash Academy liabilities may settle directly from the same-currency ShamCash
 4. confirmed outgoing `transaction_id` becomes the Provider Transaction;
 5. shared result phase locks the payable and posts Dr Academy Payable / Cr ShamCash Wallet exactly once. A post-transfer payable change creates a Critical finding and may leave a negative payable; confirmed cash is not omitted.
 
-Settlement is blocked until a successful daily `LedgerVsProvider` run with `FinishedAt` after the relevant capture covers that movement. Route policy then uses `ShortHoldDays = 0`, `ReserveRate = 0`, and `DisputeHoldDays = 0` because ordinary refunds/disputes are unsupported. Unapplied Funds remains outside Academy Payable.
+Only **uncovered** captures (`PaidAt > lastSyncedUntil` from the latest successful `LedgerVsProvider` run) are withheld at `100%` (non-overlapping with `ShortHoldDays`/`DisputeHoldDays`), so a brand-new sale never livelocks payout of already-reconciled funds. A **full payable block** (`SettleableBalance = 0`) applies strictly on account-level failures: `ProviderAccount.Status = Degraded`, an unresolved `Critical` `BalanceDrift` finding, or no successful `LedgerVsProvider` run within the staleness SLA (default `48h`, configurable via `Payments:Settlement:DailyReconciliationStalenessHours`, with a 24h warning alert). Route policy otherwise uses `ShortHoldDays = 0`, `ReserveRate = 0`, and `DisputeHoldDays = 0` because ordinary refunds/disputes are unsupported. Unapplied Funds remains outside Academy Payable.
 
 ---
 

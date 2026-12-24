@@ -1,12 +1,51 @@
 using AlphaZero.Modules.Payments.Application.Aftercare;
+using AlphaZero.Modules.Payments.Application.Analytics;
 using AlphaZero.Modules.Payments.Application.Catalog;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Finance;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
 using AlphaZero.Modules.Payments.Application.Settings;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using FluentValidation;
 
 namespace AlphaZero.Modules.Payments.Application.Validators;
+
+public sealed class OpenSettlementReviewValidator : AbstractValidator<OpenSettlementReview>
+{
+    public OpenSettlementReviewValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.PayableAccountId).NotEmpty();
+        RuleFor(x => x.SourceAccountId).NotEmpty();
+        RuleFor(x => x.DestinationSnapshot).NotEmpty();
+        RuleFor(x => x.Amount).GreaterThan(0);
+        RuleFor(x => x.Currency).NotEmpty().Length(3);
+        RuleFor(x => x.OpenedByUserId).NotEmpty();
+        RuleFor(x => x.EvidenceReference).NotEmpty().MaximumLength(512);
+        RuleFor(x => x.ProviderSupportReference).MaximumLength(255).When(x => x.ProviderSupportReference is not null);
+    }
+}
+
+public sealed class RevalidateSettlementIntentValidator : AbstractValidator<RevalidateSettlementIntent>
+{
+    public RevalidateSettlementIntentValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+    }
+}
+
+public sealed class RecordSettlementValidator : AbstractValidator<RecordSettlement>
+{
+    public RecordSettlementValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+        RuleFor(x => x.RecordedByUserId).NotEmpty();
+        RuleFor(x => x.ExternalReference).NotEmpty().MaximumLength(255);
+        RuleFor(x => x.EvidenceReference).NotEmpty().MaximumLength(512);
+        RuleFor(x => x.Notes).MaximumLength(512).When(x => x.Notes is not null);
+    }
+}
 
 public sealed class CreatePriceValidator : AbstractValidator<CreatePrice>
 {
@@ -36,6 +75,19 @@ public sealed class UpdateAcademyPaymentSettingsValidator : AbstractValidator<Up
         RuleFor(x => x.TenantId).NotEmpty();
         RuleFor(x => x.CommissionShare).InclusiveBetween(0m, 1m);
         RuleFor(x => x.RefundWindowDays).InclusiveBetween((short)0, (short)365).When(x => x.RefundWindowDays.HasValue);
+        RuleFor(x => x.ActorUserId).NotEmpty();
+    }
+}
+
+public sealed class UpsertAcademyProviderRiskOverrideValidator : AbstractValidator<UpsertAcademyProviderRiskOverride>
+{
+    public UpsertAcademyProviderRiskOverrideValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.RouteId).NotEmpty();
+        RuleFor(x => x.ShortHoldDays).GreaterThanOrEqualTo((short)0).When(x => x.ShortHoldDays.HasValue);
+        RuleFor(x => x.DisputeHoldDays).GreaterThanOrEqualTo((short)0).When(x => x.DisputeHoldDays.HasValue);
+        RuleFor(x => x.ReserveRate).InclusiveBetween(0m, 1m).When(x => x.ReserveRate.HasValue);
         RuleFor(x => x.ActorUserId).NotEmpty();
     }
 }
@@ -278,5 +330,88 @@ public sealed class ReversePurchaseFromSupportValidator : AbstractValidator<Reve
         RuleFor(x => x.EvidenceReference).NotEmpty().MaximumLength(512);
         RuleFor(x => x.ActorUserId).NotEmpty();
         RuleFor(x => x.Resolution).MaximumLength(1024).When(x => x.Resolution is not null);
+    }
+}
+
+public sealed class ResolveManualCorrectionValidator : AbstractValidator<ResolveManualCorrection>
+{
+    public ResolveManualCorrectionValidator()
+    {
+        RuleFor(x => x.CaseId).NotEmpty();
+        RuleFor(x => x.ActorUserId).NotEmpty();
+        RuleFor(x => x.Resolution).MaximumLength(1024).When(x => x.Resolution is not null);
+    }
+}
+
+public sealed class RebuildProductDailyPurchasesValidator : AbstractValidator<RebuildProductDailyPurchases>
+{
+    public RebuildProductDailyPurchasesValidator()
+    {
+        RuleFor(x => x.FromDay)
+            .LessThanOrEqualTo(x => x.ToDay!.Value)
+            .When(x => x.FromDay.HasValue && x.ToDay.HasValue);
+    }
+}
+
+public sealed class GetRevenueAnalyticsValidator : AbstractValidator<GetRevenueAnalytics>
+{
+    public GetRevenueAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+    }
+}
+
+public sealed class ListAnalyticsTransactionsValidator : AbstractValidator<ListAnalyticsTransactions>
+{
+    public ListAnalyticsTransactionsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay)
+            .LessThanOrEqualTo(x => x.ToDay!.Value)
+            .When(x => x.FromDay.HasValue && x.ToDay.HasValue);
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class GetAnalyticsTransactionDetailValidator : AbstractValidator<GetAnalyticsTransactionDetail>
+{
+    public GetAnalyticsTransactionDetailValidator()
+    {
+        RuleFor(x => x.PurchaseId).NotEmpty();
+    }
+}
+
+public sealed class GetRefundRateAnalyticsValidator : AbstractValidator<GetRefundRateAnalytics>
+{
+    public GetRefundRateAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+    }
+}
+
+public sealed class GetTopProductsAnalyticsValidator : AbstractValidator<GetTopProductsAnalytics>
+{
+    public GetTopProductsAnalyticsValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
+        RuleFor(x => x.FromDay).LessThanOrEqualTo(x => x.ToDay);
+        RuleFor(x => x.Limit).InclusiveBetween(1, 100);
+    }
+}
+
+public sealed class GetSettlementPositionAnalyticsValidator : AbstractValidator<GetSettlementPositionAnalytics>
+{
+    public GetSettlementPositionAnalyticsValidator()
+    {
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.SettlementCurrency).NotEmpty().Length(3);
     }
 }

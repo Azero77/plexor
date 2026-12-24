@@ -2,6 +2,7 @@ using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Aftercare;
 using AlphaZero.Modules.Payments.Application.Checkout;
 using AlphaZero.Modules.Payments.Application.Ledger;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Domain;
 using AlphaZero.Modules.Payments.Domain.Aftercare;
 using AlphaZero.Modules.Payments.Domain.Catalog;
@@ -36,7 +37,8 @@ public sealed record OpenPaymentReview(
     bool? RevokeAccess,
     Guid OpenedByUserId,
     string? ProviderSupportReference,
-    string EvidenceReference) : ICommand<PaymentReviewCaseDto>, ITransactionalCommand;
+    string EvidenceReference,
+    IReadOnlyList<ManualAdjustmentLineInput>? AdjustmentLines = null) : ICommand<PaymentReviewCaseDto>, ITransactionalCommand;
 
 public sealed class OpenPaymentReviewHandler(
     IFinanceReviewStore store,
@@ -54,6 +56,7 @@ public sealed class OpenPaymentReviewHandler(
         if (amountResult.IsError) return amountResult.Errors;
         var amount = amountResult.Value;
 
+        IReadOnlyList<ManualAdjustmentLine>? parsedAdjustmentLines = null;
         Guid? effectiveTenantId;
         if (caseType is PaymentReviewCaseType.ApplyUnappliedFunds or PaymentReviewCaseType.UnappliedReturn)
         {
@@ -154,6 +157,45 @@ public sealed class OpenPaymentReviewHandler(
 
             effectiveTenantId = purchase.TenantId;
         }
+        else if (caseType == PaymentReviewCaseType.ManualCorrection)
+        {
+            if (request.TenantId is null || request.TenantId == Guid.Empty)
+                return Error.Validation("PaymentReviewCase.Tenant", "TenantId is required for ManualCorrection.");
+
+            if (request.AdjustmentLines is null || request.AdjustmentLines.Count < 2)
+                return Error.Validation("PaymentReviewCase.AdjustmentLines",
+                    "ManualCorrection requires at least two adjustment lines.");
+
+            var lines = new List<ManualAdjustmentLine>(request.AdjustmentLines.Count);
+            foreach (var input in request.AdjustmentLines)
+            {
+                if (input.AccountId == Guid.Empty)
+                    return Error.Validation("PaymentReviewCase.AdjustmentLinesAccount",
+                        "Every adjustment line must specify a valid AccountId.");
+
+                if (!Enum.TryParse<LedgerDirection>(input.Direction?.Trim(), ignoreCase: true, out var direction))
+                    return Error.Validation("PaymentReviewCase.AdjustmentLinesDirection",
+                        $"Invalid adjustment line direction '{input.Direction}'.");
+
+                var lineMoney = Money.Create(input.Amount, input.Currency?.Trim().ToUpperInvariant() ?? string.Empty);
+                if (lineMoney.IsError) return lineMoney.Errors;
+
+                lines.Add(new ManualAdjustmentLine(input.AccountId, direction, lineMoney.Value));
+            }
+
+            var accountIds = lines.Select(l => l.AccountId).Distinct().OrderBy(id => id).ToArray();
+            var accounts = await store.GetLedgerAccountsAsync(request.ProviderAccountId, accountIds, cancellationToken);
+            var accountValidation = ManualCorrectionAccountPolicy.ValidateAndBuildLedgerLines(
+                request.TenantId.Value,
+                request.ProviderAccountId,
+                amount.Currency,
+                lines,
+                accounts);
+            if (accountValidation.IsError) return accountValidation.Errors;
+
+            parsedAdjustmentLines = lines;
+            effectiveTenantId = request.TenantId.Value;
+        }
         else
         {
             return Error.Validation("PaymentReview.UnsupportedType",
@@ -198,6 +240,16 @@ public sealed class OpenPaymentReviewHandler(
                 amount,
                 request.ReasonCode ?? string.Empty,
                 request.RevokeAccess ?? false,
+                request.OpenedByUserId,
+                request.ProviderSupportReference,
+                request.EvidenceReference,
+                now),
+            PaymentReviewCaseType.ManualCorrection => PaymentReviewCase.OpenManualCorrection(
+                caseId,
+                effectiveTenantId!.Value,
+                request.ProviderAccountId,
+                amount,
+                parsedAdjustmentLines!,
                 request.OpenedByUserId,
                 request.ProviderSupportReference,
                 request.EvidenceReference,
@@ -335,6 +387,8 @@ public sealed record DecidePaymentReview(
 public sealed class DecidePaymentReviewHandler(
     IFinanceReviewStore store,
     IAftercareStore aftercareStore,
+    ISettlementStore settlementStore,
+    SettlementOptions settlementOptions,
     IClock clock) : IRequestHandler<DecidePaymentReview, ErrorOr<PaymentReviewCaseDto>>
 {
     public async Task<ErrorOr<PaymentReviewCaseDto>> Handle(
@@ -449,6 +503,58 @@ public sealed class DecidePaymentReviewHandler(
             await aftercareStore.AddRefundAsync(refundResult.Value, cancellationToken);
             createdRefundId = refundResult.Value.Id;
         }
+        else if (request.Approve && reviewCase.Type == PaymentReviewCaseType.Settlement)
+        {
+            if (reviewCase.TenantId is null || reviewCase.PayableAccountId is null || reviewCase.SourceAccountId is null)
+            {
+                return Error.Conflict(
+                    "Settlement.InvalidReviewIntent",
+                    "Settlement review case is missing required Tenant, PayableAccount, or SourceAccount intent.");
+            }
+
+            var payableAccount = await settlementStore.LockPayableAccountAsync(
+                reviewCase.PayableAccountId.Value, cancellationToken);
+            if (payableAccount is null
+                || payableAccount.Role != LedgerAccountRole.AcademyPayable
+                || payableAccount.TenantId != reviewCase.TenantId
+                || payableAccount.ProviderAccountId != reviewCase.ProviderAccountId
+                || !string.Equals(payableAccount.Currency, reviewCase.Amount.Currency, StringComparison.Ordinal))
+            {
+                return Error.Conflict(
+                    "Settlement.InvalidPayableAccount",
+                    "Settlement payable account no longer matches the review case intent.");
+            }
+
+            var snapshot = await settlementStore.GetSettlementPolicyDataAsync(
+                reviewCase.TenantId.Value,
+                reviewCase.ProviderAccountId,
+                payableAccount.Id,
+                reviewCase.Amount.Currency,
+                cancellationToken);
+            if (snapshot is null)
+            {
+                return Error.Conflict(
+                    "Settlement.RoutePolicyMissing",
+                    "No ProviderCurrencyRoute exists for this Settlement provider account and currency.");
+            }
+
+            var evaluation = SettlementPolicyEvaluator.EvaluateFromSnapshot(snapshot, settlementOptions, now);
+            if (evaluation.IsError) return evaluation.Errors;
+
+            if (evaluation.Value.IsAccountBlocked)
+            {
+                return Error.Conflict(
+                    "Settlement.AccountBlocked",
+                    $"Settlement cannot be approved while account is blocked ({evaluation.Value.AccountBlockReason}).");
+            }
+
+            if (reviewCase.Amount.Amount > evaluation.Value.SettleableBalance)
+            {
+                return Error.Conflict(
+                    "Settlement.InsufficientSettleableBalance",
+                    $"Requested settlement amount {reviewCase.Amount.Amount} {reviewCase.Amount.Currency} exceeds settleable balance {evaluation.Value.SettleableBalance} {reviewCase.Amount.Currency}.");
+            }
+        }
 
         if (createdRefundId is null)
             await store.UpdateReviewCaseAsync(reviewCase, cancellationToken);
@@ -496,7 +602,9 @@ internal static class PaymentReviewCaseDtoMappers
         reviewCase.EvidenceReference,
         reviewCase.Resolution,
         reviewCase.CreatedAt,
-        reviewCase.ResolvedAt);
+        reviewCase.ResolvedAt,
+        reviewCase.AdjustmentLines?.Select(l => new ManualAdjustmentLineDto(
+            l.AccountId, l.Direction.ToString(), l.Amount.Amount, l.Amount.Currency)).ToArray());
 }
 
 public sealed record ApplyUnappliedFundsResult(

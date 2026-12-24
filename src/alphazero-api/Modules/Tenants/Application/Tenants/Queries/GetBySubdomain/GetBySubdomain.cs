@@ -12,12 +12,7 @@ public sealed class GetTenantBySubdomainQueryValidator : AbstractValidator<GetTe
 {
     public GetTenantBySubdomainQueryValidator()
     {
-        RuleFor(x => x.Subdomain)
-            .NotEmpty()
-            .MaximumLength(Tenant.MaxSubdomainLength)
-            .Must(s => s is not null && Tenant.IsValidSubdomainFormat(s))
-            .When(x => !string.IsNullOrWhiteSpace(x.Subdomain), ApplyConditionTo.CurrentValidator)
-            .WithMessage(Tenant.SubdomainErrorMessage);
+        RuleFor(x => x.Subdomain).ValidSubdomain();
     }
 }
 
@@ -25,7 +20,7 @@ public sealed class GetTenantBySubdomainQueryHandler(ITenantQueryService tenantQ
 {
     public async Task<ErrorOr<TenantDto>> Handle(GetTenantBySubdomainQuery request, CancellationToken cancellationToken)
     {
-        var normalizedSubdomain = request.Subdomain!.Trim().ToLowerInvariant();
+        var normalizedSubdomain = Tenant.NormalizeSubdomain(request.Subdomain!);
         var tenant = await tenantQueryService.GetBySubdomainAsync(normalizedSubdomain, cancellationToken);
         
         if (tenant is null || string.Equals(tenant.Status, nameof(TenantStatus.Deactivated), StringComparison.Ordinal)) 

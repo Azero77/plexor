@@ -11,8 +11,11 @@ public class Tenant : AggregateRoot, ISoftDeletable
     public const string SubdomainErrorMessage = "Subdomain must contain only lowercase letters, numbers, and interior hyphens (cannot start or end with a hyphen).";
     private static readonly Regex SubdomainRegex = new(SubdomainPattern, RegexOptions.Compiled);
 
+    public static string NormalizeSubdomain(string subdomain) =>
+        subdomain.Trim().ToLowerInvariant();
+
     public static bool IsValidSubdomainFormat(string subdomain) =>
-        SubdomainRegex.IsMatch(subdomain.Trim().ToLowerInvariant());
+        SubdomainRegex.IsMatch(NormalizeSubdomain(subdomain));
 
     public string Name { get; private set; } = default!;
     public string Subdomain { get; private set; } = default!;
@@ -47,7 +50,7 @@ public class Tenant : AggregateRoot, ISoftDeletable
         var tenant = new Tenant(
             Guid.NewGuid(),
             name,
-            subdomain.ToLowerInvariant(),
+            NormalizeSubdomain(subdomain),
             branding ?? TenantBranding.Default,
             TenantStatus.Active,
             DateTime.UtcNow);
@@ -66,7 +69,7 @@ public class Tenant : AggregateRoot, ISoftDeletable
         var tenant = new Tenant(
             id,
             name,
-            subdomain.ToLowerInvariant(),
+            NormalizeSubdomain(subdomain),
             branding ?? TenantBranding.Default,
             TenantStatus.Active,
             DateTime.UtcNow);

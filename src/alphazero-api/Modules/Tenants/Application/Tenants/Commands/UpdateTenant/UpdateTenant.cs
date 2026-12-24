@@ -24,27 +24,12 @@ public sealed class UpdateTenantCommandValidator : AbstractValidator<UpdateTenan
         RuleFor(x => x.Id).NotEmpty();
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
 
-        RuleFor(x => x.PrimaryColor)
-            .Matches(TenantBranding.HexColorPattern)
-            .When(x => !string.IsNullOrWhiteSpace(x.PrimaryColor))
-            .WithMessage(TenantBranding.PrimaryColorErrorMessage);
+        RuleFor(x => x.PrimaryColor).ValidHexColor(TenantBranding.PrimaryColorErrorMessage);
+        RuleFor(x => x.SecondaryColor).ValidHexColor(TenantBranding.SecondaryColorErrorMessage);
 
-        RuleFor(x => x.SecondaryColor)
-            .Matches(TenantBranding.HexColorPattern)
-            .When(x => !string.IsNullOrWhiteSpace(x.SecondaryColor))
-            .WithMessage(TenantBranding.SecondaryColorErrorMessage);
-
-        RuleFor(x => x.LogoUrl)
-            .MaximumLength(TenantBranding.MaxUrlLength)
-            .IsValidUrl();
-
-        RuleFor(x => x.DarkModeLogoUrl)
-            .MaximumLength(TenantBranding.MaxUrlLength)
-            .IsValidUrl();
-
-        RuleFor(x => x.FaviconUrl)
-            .MaximumLength(TenantBranding.MaxUrlLength)
-            .IsValidUrl();
+        RuleFor(x => x.LogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.DarkModeLogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.FaviconUrl).ValidBrandingUrl();
     }
 }
 

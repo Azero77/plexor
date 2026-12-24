@@ -28,6 +28,7 @@ public sealed class LookupTenantSummary : Summary<LookupTenantEndpoint>
         Summary = "Looks up tenant by subdomain";
         Description = "Publicly resolves academy branding and metadata based on the subdomain. Response is cached at the edge.";
         Response<LookupTenantResponse>(200, "Tenant details and dynamic branding retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Invalid or missing subdomain");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found (Tenant.NotFound)");
     }
 }

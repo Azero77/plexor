@@ -42,7 +42,7 @@ public class QueryConventionTests
         typeof(AlphaZero.Modules.Courses.Application.Courses.Queries.GetCourse.GetCourseQuery).Assembly,
         typeof(AlphaZero.Modules.Assessments.Application.IAssessmentsApplicationMarker).Assembly,
         typeof(AlphaZero.Modules.Library.Application.Libraries.Queries.ListLibraries.ListLibrariesQuery).Assembly,
-        typeof(AlphaZero.Modules.Tenants.Application.Tenants.Queries.ListTenants.ListTenantsQuery).Assembly,
+        typeof(AlphaZero.Modules.Tenants.Application.ITenantsModule).Assembly,
         typeof(AlphaZero.Modules.Payments.Application.IPaymentsModule).Assembly,
         typeof(AlphaZero.Modules.Identity.Application.IIdentityModule).Assembly,
         typeof(AlphaZero.Modules.Documents.Application.IDocumentsApplicationMarker).Assembly,

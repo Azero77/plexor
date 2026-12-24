@@ -41,7 +41,7 @@ public class TenantQueryService : ITenantQueryService
 
     public async Task<TenantDto?> GetBySubdomainAsync(string subdomain, CancellationToken cancellationToken = default)
     {
-        var normalized = subdomain.Trim().ToLowerInvariant();
+        var normalized = Tenant.NormalizeSubdomain(subdomain);
 
         return await _context.Set<Tenant>()
             .AsNoTracking()

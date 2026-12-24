@@ -192,4 +192,32 @@ public class TenantAggregateTests
         result.FirstError.Code.Should().Be("Tenant.Deactivated");
         tenant.Status.Should().Be(TenantStatus.Deactivated);
     }
+
+    [Theory]
+    [InlineData("  ALPHA  ", "alpha")]
+    [InlineData("\tAlpha-Academy-1\r\n", "alpha-academy-1")]
+    public void NormalizeSubdomain_ShouldTrimAndLowercase(string raw, string expected)
+    {
+        Tenant.NormalizeSubdomain(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Create_ShouldTrimAndLowercaseSubdomain()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "  ALPHA-1  ");
+
+        tenant.Subdomain.Should().Be("alpha-1");
+        var createdEvent = (TenantCreatedDomainEvent)tenant.PopDomainEvents().Single();
+        createdEvent.Subdomain.Should().Be("alpha-1");
+    }
+
+    [Fact]
+    public void CreateWithId_ShouldTrimAndLowercaseSubdomain()
+    {
+        var id = Guid.NewGuid();
+        var tenant = Tenant.CreateWithId(id, "Alpha Academy", "  ALPHA-2  ");
+
+        tenant.Id.Should().Be(id);
+        tenant.Subdomain.Should().Be("alpha-2");
+    }
 }

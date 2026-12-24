@@ -23,6 +23,7 @@ public sealed class ListTenantsSummary : Summary<ListTenantsEndpoint>
         Summary = "Lists academy tenants";
         Description = "Retrieves a paginated list of registered academy tenants.";
         Response<PagedResult<TenantDto>>(200, "Tenants retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Invalid pagination or search parameters");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:View permission)");
     }

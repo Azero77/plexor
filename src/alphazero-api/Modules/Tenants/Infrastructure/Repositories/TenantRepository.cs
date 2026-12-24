@@ -15,13 +15,15 @@ public class TenantRepository : BaseRepository<AppDbContext, Tenant>, ITenantRep
 
     public async Task<bool> IsSubdomainUniqueAsync(string subdomain, CancellationToken ct = default)
     {
+        var normalized = Tenant.NormalizeSubdomain(subdomain);
         return !await _context.Tenants
             .IgnoreQueryFilters([DbContstants.SoftDeleteFilter])
-            .AnyAsync(x => x.Subdomain == subdomain.ToLowerInvariant(), ct);
+            .AnyAsync(x => x.Subdomain == normalized, ct);
     }
 
     public async Task<Tenant?> GetBySubdomainAsync(string subdomain, CancellationToken ct = default)
     {
-        return await _context.Tenants.FirstOrDefaultAsync(x => x.Subdomain == subdomain.ToLowerInvariant(), ct);
+        var normalized = Tenant.NormalizeSubdomain(subdomain);
+        return await _context.Tenants.FirstOrDefaultAsync(x => x.Subdomain == normalized, ct);
     }
 }

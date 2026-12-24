@@ -141,16 +141,16 @@ platform-wide rows with no tenant column).
 ## 3. Tenants module — branding family
 
 **Module:** `src/alphazero-api/Modules/Tenants` · **Style: queue → interceptor flush**
-**Registry:** `Infrastructure/Caching/TenantCacheKeys.cs` · **Decorator:** `Infrastructure/Caching/CachingTenantRepositoryDecorator.cs`
+**Registry:** `Infrastructure/Caching/TenantCacheKeys.cs` · **Reader:** `Infrastructure/Caching/CachedTenantQueryService.cs` · **Decorator:** `Infrastructure/Caching/CachingTenantRepositoryDecorator.cs`
 
 ```
 (global — no tenant segment)
-└── tenant:subdomain:{normalizedSubdomain}   + tag tenant-branding:{normalizedSubdomain}
+└── tenant:subdomain:{normalizedSubdomain}   (1 h, positive-hit only)  ◄── carries tag tenant-branding:{normalizedSubdomain}
 ```
 
-| Key / tag | Read by | Evicted by | Notes |
-|---|---|---|---|
-| `tenant:subdomain:{normalizedSubdomain}` + tag `tenant-branding:{normalizedSubdomain}` | **No reader in `src/` today** — the subdomain-lookup writer/reader is not present at the moment; this pair is *eviction-only* | `CachingTenantRepositoryDecorator` queues both key and tag on `Update(Tenant)` and `Remove(Tenant)` (branding update and soft-delete/deactivation); flushed post-commit via `EvictionSaveChangesInterceptor` and `EvictionTransactionInterceptor` registered on Tenants `AppDbContext` | Replaces the removed `TenantBrandingUpdatedConsumer` (which ran pre-commit / was unreachable on the bus). If you reintroduce a branding lookup, cache it under exactly these shapes |
+| Key / tag | TTL | Read by | Evicted by | Notes |
+|---|---|---|---|---|
+| `tenant:subdomain:{normalizedSubdomain}` + tag `tenant-branding:{normalizedSubdomain}` | 1 h | `CachedTenantQueryService.GetBySubdomainAsync` (`Infrastructure/Caching/CachedTenantQueryService.cs:30-42`) — caches positive non-`Deactivated` lookups only | `CachingTenantRepositoryDecorator` queues both key and tag on `Update(Tenant)` and `Remove(Tenant)` (details/branding updates, suspend, activate, deactivate, and soft-delete); flushed post-commit via `EvictionSaveChangesInterceptor` and `EvictionTransactionInterceptor` registered on Tenants `AppDbContext` | `null`/miss and `Deactivated` results are **never** cached (`ShouldCache` predicate). Replaces the removed `TenantBrandingUpdatedConsumer` |
 
 ---
 
@@ -185,7 +185,7 @@ platform-wide rows with no tenant column).
 | Tag string | Module | Granularity | Carried by | Queued by |
 |---|---|---|---|---|
 | `courses:views:{tenantN}` | Courses | tenant-wide public-view family | public-view read entry only | subject write decorator only |
-| `tenant-branding:{normalizedSubdomain}` | Tenants | per-subdomain | (no reader today) | `CachingTenantRepositoryDecorator` (`Update`/`Remove`, flushed post-commit via `EvictionSaveChangesInterceptor`) |
+| `tenant-branding:{normalizedSubdomain}` | Tenants | per-subdomain | `CachedTenantQueryService.GetBySubdomainAsync` | `CachingTenantRepositoryDecorator` (`Update`/`Remove`, flushed post-commit via `EvictionSaveChangesInterceptor`) |
 
 (Identity and VideoUploading use no tags; they have small, enumerable key spaces.)
 
@@ -206,4 +206,4 @@ staleness is the same TTL bound (single-instance in-process eviction today; trac
 | Courses registries | `Modules/Courses/Infrastructure/Caching/{CourseCacheKeys,CourseCacheTags}.cs` |
 | Courses read/write decorators | `Modules/Courses/Infrastructure/Caching/{CachedCourseQueryService,CachedSubjectQueryService,Caching*RepositoryDecorator}.cs` |
 | Identity registry + decorators | `Modules/Identity/Infrastructure/Repositories/{IdentityCacheKeys,CachingTenantUserPrincipalAssignmentRepository,PublicKeyProvider}.cs`, `Infrastructure/Models/ConditionDefinition.cs` |
-| Tenants / VideoUploading sites | `Tenants/Infrastructure/Caching/{TenantCacheKeys,CachingTenantRepositoryDecorator}.cs`, `VideoUploading/Infrastructure/Services/DefaultVideoEncryptionService.cs` |
+| Tenants / VideoUploading sites | `Tenants/Infrastructure/Caching/{TenantCacheKeys,CachedTenantQueryService,CachingTenantRepositoryDecorator}.cs`, `VideoUploading/Infrastructure/Services/DefaultVideoEncryptionService.cs` |

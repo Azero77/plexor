@@ -1,9 +1,12 @@
 using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Infrastructure;
+using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Presentation;
 using Autofac;
 using MassTransit;
+using MassTransit.DependencyInjection;
+using MassTransit.EntityFrameworkCoreIntegration;
 using Microsoft.Extensions.DependencyInjection;
 using AlphaZero.Shared.Infrastructure;
 
@@ -33,6 +36,9 @@ public class TenantsModule : AppModule, ITenantsModule
     {
         ThrowIfConfigurationMissing(nameof(RegisterPrivate));
         moduleServices.AddTenantsPrivateInfrastructure(Configuration!);
+        moduleServices.AddScoped<IScopedBusContextProvider<IBus>, EntityFrameworkScopedBusContextProvider<IBus, AppDbContext>>();
+        moduleServices.AddScoped<IPublishEndpoint>(sp =>
+            sp.GetRequiredService<IScopedBusContextProvider<IBus>>().Context.PublishEndpoint);
     }
 
     public override void ConfigureModuleBus(IBusRegistrationConfigurator configuration)

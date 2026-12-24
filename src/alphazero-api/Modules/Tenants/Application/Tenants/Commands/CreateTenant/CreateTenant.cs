@@ -24,9 +24,7 @@ public sealed class CreateTenantCommandValidator : AbstractValidator<CreateTenan
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
         RuleFor(x => x.Subdomain)
             .ValidSubdomain()
-            .Must(s => !ReservedSubdomains.IsReserved(s))
-            .WithErrorCode(ReservedSubdomains.ErrorCode)
-            .WithMessage(x => $"The subdomain '{Tenant.NormalizeSubdomain(x.Subdomain)}' is reserved.");
+            .NotReservedSubdomain();
 
         RuleFor(x => x.PrimaryColor).ValidHexColor(TenantBranding.PrimaryColorErrorMessage);
         RuleFor(x => x.SecondaryColor).ValidHexColor(TenantBranding.SecondaryColorErrorMessage);

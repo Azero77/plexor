@@ -6,7 +6,13 @@ namespace AlphaZero.Modules.Tenants.Domain;
 public record TenantBranding
 {
     public const string DefaultPrimaryColor = "#2563eb";
-    private static readonly Regex HexColorRegex = new(@"^#([0-9A-Fa-f]{6})$", RegexOptions.Compiled);
+    public const string HexColorPattern = @"^#([0-9A-Fa-f]{6})$";
+    public const string InvalidHexFormatErrorCode = "Branding.InvalidHexFormat";
+    public const string PrimaryColorErrorMessage = "Primary color must be a valid 6-character hex color (e.g. #2563eb).";
+    public const string SecondaryColorErrorMessage = "Secondary color must be a valid 6-character hex color (e.g. #2563eb).";
+    public const int MaxUrlLength = 512;
+
+    private static readonly Regex HexColorRegex = new(HexColorPattern, RegexOptions.Compiled);
 
     public string PrimaryColor { get; init; }
     public string? SecondaryColor { get; init; }
@@ -20,7 +26,7 @@ public record TenantBranding
         PrimaryColor = DefaultPrimaryColor;
     }
 
-    public TenantBranding(
+    private TenantBranding(
         string primaryColor,
         string? secondaryColor = null,
         string? logoUrl = null,
@@ -46,7 +52,7 @@ public record TenantBranding
         var resolvedPrimary = string.IsNullOrWhiteSpace(primaryColor) ? DefaultPrimaryColor : primaryColor.Trim();
         if (!HexColorRegex.IsMatch(resolvedPrimary))
         {
-            return Error.Validation("Branding.InvalidHexFormat", "Primary color must be a valid 6-character hex color (e.g. #2563eb).");
+            return Error.Validation(InvalidHexFormatErrorCode, PrimaryColorErrorMessage);
         }
 
         string? resolvedSecondary = null;
@@ -55,7 +61,7 @@ public record TenantBranding
             var trimmedSecondary = secondaryColor.Trim();
             if (!HexColorRegex.IsMatch(trimmedSecondary))
             {
-                return Error.Validation("Branding.InvalidHexFormat", "Secondary color must be a valid 6-character hex color (e.g. #2563eb).");
+                return Error.Validation(InvalidHexFormatErrorCode, SecondaryColorErrorMessage);
             }
             resolvedSecondary = trimmedSecondary;
         }

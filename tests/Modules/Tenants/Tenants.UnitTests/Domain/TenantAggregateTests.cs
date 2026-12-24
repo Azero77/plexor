@@ -1,4 +1,6 @@
 using AlphaZero.Modules.Tenants.Domain;
+using AlphaZero.Shared.Domain;
+using ErrorOr;
 using FluentAssertions;
 using Xunit;
 
@@ -65,5 +67,157 @@ public class TenantAggregateTests
         brandingEvent.TenantId.Should().Be(tenant.Id);
         brandingEvent.Subdomain.Should().Be("mit");
         brandingEvent.Branding.PrimaryColor.Should().Be("#059669");
+    }
+
+    [Fact]
+    public void Create_ShouldImplementSoftDeletableAndStartNotDeleted()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+
+        tenant.Should().BeAssignableTo<ISoftDeletable>();
+        tenant.IsDeleted.Should().BeFalse();
+        tenant.OnDeleted.Should().BeNull();
+    }
+
+    [Fact]
+    public void Suspend_FromActive_ShouldTransitionToSuspendedAndEmitEvent()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.PopDomainEvents();
+
+        var result = tenant.Suspend();
+
+        result.IsError.Should().BeFalse();
+        tenant.Status.Should().Be(TenantStatus.Suspended);
+        tenant.PopDomainEvents().Should().ContainSingle(e => e is TenantSuspendedDomainEvent);
+    }
+
+    [Fact]
+    public void Suspend_WhenAlreadySuspended_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Suspend();
+
+        var result = tenant.Suspend();
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.AlreadySuspended");
+    }
+
+    [Fact]
+    public void Activate_FromSuspended_ShouldTransitionToActive()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Suspend();
+
+        var result = tenant.Activate();
+
+        result.IsError.Should().BeFalse();
+        tenant.Status.Should().Be(TenantStatus.Active);
+    }
+
+    [Fact]
+    public void Activate_WhenAlreadyActive_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+
+        var result = tenant.Activate();
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.AlreadyActive");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Deactivate_FromActiveOrSuspended_ShouldTransitionToDeactivatedAndEmitEvent(bool suspendFirst)
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        if (suspendFirst)
+        {
+            tenant.Suspend();
+        }
+        tenant.PopDomainEvents();
+
+        var result = tenant.Deactivate();
+
+        result.IsError.Should().BeFalse();
+        tenant.Status.Should().Be(TenantStatus.Deactivated);
+        var events = tenant.PopDomainEvents().ToList();
+        events.Should().ContainSingle(e => e is TenantDeactivatedDomainEvent);
+        var deactivated = (TenantDeactivatedDomainEvent)events.Single();
+        deactivated.TenantId.Should().Be(tenant.Id);
+        deactivated.Subdomain.Should().Be("alpha");
+    }
+
+    [Fact]
+    public void Deactivate_WhenAlreadyDeactivated_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Deactivate();
+
+        var result = tenant.Deactivate();
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.AlreadyDeactivated");
+    }
+
+    [Fact]
+    public void Activate_WhenDeactivated_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Deactivate();
+
+        var result = tenant.Activate();
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.Deactivated");
+        tenant.Status.Should().Be(TenantStatus.Deactivated);
+    }
+
+    [Fact]
+    public void Suspend_WhenDeactivated_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Deactivate();
+
+        var result = tenant.Suspend();
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.Deactivated");
+        tenant.Status.Should().Be(TenantStatus.Deactivated);
+    }
+
+    [Theory]
+    [InlineData("  ALPHA  ", "alpha")]
+    [InlineData("\tAlpha-Academy-1\r\n", "alpha-academy-1")]
+    public void NormalizeSubdomain_ShouldTrimAndLowercase(string raw, string expected)
+    {
+        Tenant.NormalizeSubdomain(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Create_ShouldTrimAndLowercaseSubdomain()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "  ALPHA-1  ");
+
+        tenant.Subdomain.Should().Be("alpha-1");
+        var createdEvent = (TenantCreatedDomainEvent)tenant.PopDomainEvents().Single();
+        createdEvent.Subdomain.Should().Be("alpha-1");
+    }
+
+    [Fact]
+    public void CreateWithId_ShouldTrimAndLowercaseSubdomain()
+    {
+        var id = Guid.NewGuid();
+        var tenant = Tenant.CreateWithId(id, "Alpha Academy", "  ALPHA-2  ");
+
+        tenant.Id.Should().Be(id);
+        tenant.Subdomain.Should().Be("alpha-2");
     }
 }

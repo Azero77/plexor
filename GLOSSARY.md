@@ -11,8 +11,20 @@ AlphaZero itself — the SaaS operator that hosts academies. The seller of recor
 _Avoid_: the SaaS, the system
 
 **Academy**:
-One academy hosted on the platform. The codebase models this as a Tenant.
+One academy hosted on the platform. The codebase models this as a Tenant. An Academy starts Active, may move back and forth between Active and Suspended, and ends permanently when Deactivated; removing an Academy deactivates it and reserves its Subdomain permanently.
 _Avoid_: organization, workspace, school
+
+**Subdomain**:
+The unique, lowercase hostname label that identifies an Academy on the Platform. Once assigned to an Academy, it stays permanently reserved even after the Academy is Deactivated.
+_Avoid_: slug, tenant id, domain when referring to the label alone
+
+**Suspended Academy**:
+An Academy temporarily paused by the Platform. It remains discoverable so learners see its status, and can be reactivated back to Active.
+_Avoid_: deleted academy, disabled account
+
+**Deactivated Academy**:
+An Academy permanently ended and removed from public lookup. Deactivation is terminal — a Deactivated Academy cannot be reactivated or suspended, and its Subdomain cannot be reused.
+_Avoid_: archived academy, hard-deleted tenant
 
 **Student**:
 A learner who pays for and consumes access to academy resources.

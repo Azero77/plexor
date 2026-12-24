@@ -1,6 +1,7 @@
+using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Shared.Infrastructure.Repositores;
 
-namespace AlphaZero.Modules.Tenants.Domain;
+namespace AlphaZero.Modules.Tenants.Application;
 
 public interface ITenantRepository : IRepository<Tenant>
 {

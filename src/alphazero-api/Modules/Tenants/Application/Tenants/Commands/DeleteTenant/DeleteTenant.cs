@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Shared.Application;
 using ErrorOr;
@@ -14,8 +15,11 @@ public sealed class DeleteTenantCommandHandler(
 {
     public async Task<ErrorOr<Success>> Handle(DeleteTenantCommand request, CancellationToken cancellationToken)
     {
-        var tenant = await tenantRepository.GetById(request.Id);
+        var tenant = await tenantRepository.GetById(request.Id, cancellationToken);
         if (tenant is null) return Error.NotFound("Tenant.NotFound", "Tenant not found.");
+
+        var deactivateResult = tenant.Deactivate();
+        if (deactivateResult.IsError) return deactivateResult.Errors;
 
         tenantRepository.Remove(tenant);
         

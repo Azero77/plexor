@@ -16,13 +16,12 @@ Related documents:
 
 ## 0. How to read this tree
 
-Three eviction styles exist, and every entry below says which one governs it:
+Two eviction styles exist, and every entry below says which one governs it:
 
 | Style | Mechanism | Used by |
 |---|---|---|
-| **Queue → interceptor flush** | A write decorator queues key sets in `IEvictionProvider`; the two EF Core interceptors in `UnitOfWork.cs` call `RemoveAsync` per key / `RemoveByTagAsync` per tag at the save/commit point | Courses only |
+| **Queue → interceptor flush** | A write decorator queues key sets in `IEvictionProvider`; the two EF Core interceptors in `UnitOfWork.cs` call `RemoveAsync` per key / `RemoveByTagAsync` per tag at the save/commit point | Courses, Tenants |
 | **Synchronous repository eviction** | A write decorator calls `ICachingService.Evict`/`RemoveAsync` directly at its write site | Identity |
-| **Consumer / explicit removal** | A consumer removes key + tag when the owning event arrives | Tenants (branding) |
 
 Plus the implicit fourth column: **TTL-only** — entries with no eviction site age out by expiry.
 
@@ -141,16 +140,17 @@ platform-wide rows with no tenant column).
 
 ## 3. Tenants module — branding family
 
-**Module:** `src/alphazero-api/Modules/Tenants` · **Style: consumer-driven removal**
+**Module:** `src/alphazero-api/Modules/Tenants` · **Style: queue → interceptor flush**
+**Registry:** `Infrastructure/Caching/TenantCacheKeys.cs` · **Decorator:** `Infrastructure/Caching/CachingTenantRepositoryDecorator.cs`
 
 ```
 (global — no tenant segment)
 └── tenant:subdomain:{normalizedSubdomain}   + tag tenant-branding:{normalizedSubdomain}
 ```
 
-| Key / tag | Read by | Removed by | Notes |
+| Key / tag | Read by | Evicted by | Notes |
 |---|---|---|---|
-| `tenant:subdomain:{normalizedSubdomain}` + tag `tenant-branding:{normalizedSubdomain}` | **No reader in `src/` today** — the subdomain-lookup writer/reader is not present at the moment; this pair is *eviction-only* | `TenantBrandingUpdatedConsumer` (`:44-48`) — `RemoveAsync(key)` **and** `RemoveByTagAsync(tag)` for both the MediatR notification and the bus message | Cache dependency is optional in the consumer (older test compositions work without it); failures logged/swallowed, `OperationCanceledException` rethrown. If you reintroduce a branding lookup, cache it under exactly these shapes |
+| `tenant:subdomain:{normalizedSubdomain}` + tag `tenant-branding:{normalizedSubdomain}` | **No reader in `src/` today** — the subdomain-lookup writer/reader is not present at the moment; this pair is *eviction-only* | `CachingTenantRepositoryDecorator` queues both key and tag on `Update(Tenant)` and `Remove(Tenant)` (branding update and soft-delete/deactivation); flushed post-commit via `EvictionSaveChangesInterceptor` and `EvictionTransactionInterceptor` registered on Tenants `AppDbContext` | Replaces the removed `TenantBrandingUpdatedConsumer` (which ran pre-commit / was unreachable on the bus). If you reintroduce a branding lookup, cache it under exactly these shapes |
 
 ---
 
@@ -173,12 +173,11 @@ platform-wide rows with no tenant column).
 
 **Eviction styles at a glance:**
 
-- Courses: queued key sets → flush at EF save/commit (interceptors in `UnitOfWork.cs`); failure
+- Courses & Tenants: queued key sets → flush at EF save/commit (interceptors in `UnitOfWork.cs`); failure
   semantics per `docs/caching/README.md` §3 (standalone-failure → discard, rollback → discard,
   ambiguous commit-path failure → flush, ambient `System.Transactions` → throw, cache outage →
   logged/swallowed).
 - Identity: synchronous `Evict`/`RemoveAsync` at write sites.
-- Tenants: consumer removes key + tag on the update event.
 - VideoUploading + Identity device keys + condition definitions: TTL is the only invalidator.
 
 **Tag inventory: exactly two tag strings exist in the entire platform**
@@ -186,7 +185,7 @@ platform-wide rows with no tenant column).
 | Tag string | Module | Granularity | Carried by | Queued by |
 |---|---|---|---|---|
 | `courses:views:{tenantN}` | Courses | tenant-wide public-view family | public-view read entry only | subject write decorator only |
-| `tenant-branding:{normalizedSubdomain}` | Tenants | per-subdomain | (no reader today) | — (consumer removes with the key) |
+| `tenant-branding:{normalizedSubdomain}` | Tenants | per-subdomain | (no reader today) | `CachingTenantRepositoryDecorator` (`Update`/`Remove`, flushed post-commit via `EvictionSaveChangesInterceptor`) |
 
 (Identity and VideoUploading use no tags; they have small, enumerable key spaces.)
 
@@ -207,4 +206,4 @@ staleness is the same TTL bound (single-instance in-process eviction today; trac
 | Courses registries | `Modules/Courses/Infrastructure/Caching/{CourseCacheKeys,CourseCacheTags}.cs` |
 | Courses read/write decorators | `Modules/Courses/Infrastructure/Caching/{CachedCourseQueryService,CachedSubjectQueryService,Caching*RepositoryDecorator}.cs` |
 | Identity registry + decorators | `Modules/Identity/Infrastructure/Repositories/{IdentityCacheKeys,CachingTenantUserPrincipalAssignmentRepository,PublicKeyProvider}.cs`, `Infrastructure/Models/ConditionDefinition.cs` |
-| Tenants / VideoUploading sites | `Tenants/Infrastructure/Consumers/TenantBrandingUpdatedConsumer.cs`, `VideoUploading/Infrastructure/Services/DefaultVideoEncryptionService.cs` |
+| Tenants / VideoUploading sites | `Tenants/Infrastructure/Caching/{TenantCacheKeys,CachingTenantRepositoryDecorator}.cs`, `VideoUploading/Infrastructure/Services/DefaultVideoEncryptionService.cs` |

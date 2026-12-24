@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Application.Tenants.Commands.CreateTenant;
 using AlphaZero.Modules.Tenants.Domain;
 using FluentAssertions;

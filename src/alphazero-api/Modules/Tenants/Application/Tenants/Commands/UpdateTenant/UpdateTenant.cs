@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Shared.Application;
 using ErrorOr;
@@ -16,34 +17,19 @@ public record UpdateTenantCommand(
     string? DarkModeLogoUrl,
     string? FaviconUrl) : ICommand<Success>;
 
-public class UpdateTenantCommandValidator : AbstractValidator<UpdateTenantCommand>
+public sealed class UpdateTenantCommandValidator : AbstractValidator<UpdateTenantCommand>
 {
     public UpdateTenantCommandValidator()
     {
         RuleFor(x => x.Id).NotEmpty();
         RuleFor(x => x.Name).NotEmpty().MaximumLength(256);
 
-        RuleFor(x => x.PrimaryColor)
-            .Matches(@"^#([0-9A-Fa-f]{6})$")
-            .When(x => !string.IsNullOrWhiteSpace(x.PrimaryColor))
-            .WithMessage("Primary color must be a valid 6-character hex color (e.g. #2563eb).");
+        RuleFor(x => x.PrimaryColor).ValidHexColor(TenantBranding.PrimaryColorErrorMessage);
+        RuleFor(x => x.SecondaryColor).ValidHexColor(TenantBranding.SecondaryColorErrorMessage);
 
-        RuleFor(x => x.SecondaryColor)
-            .Matches(@"^#([0-9A-Fa-f]{6})$")
-            .When(x => !string.IsNullOrWhiteSpace(x.SecondaryColor))
-            .WithMessage("Secondary color must be a valid 6-character hex color (e.g. #2563eb).");
-
-        RuleFor(x => x.LogoUrl)
-            .MaximumLength(512)
-            .IsValidUrl();
-
-        RuleFor(x => x.DarkModeLogoUrl)
-            .MaximumLength(512)
-            .IsValidUrl();
-
-        RuleFor(x => x.FaviconUrl)
-            .MaximumLength(512)
-            .IsValidUrl();
+        RuleFor(x => x.LogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.DarkModeLogoUrl).ValidBrandingUrl();
+        RuleFor(x => x.FaviconUrl).ValidBrandingUrl();
     }
 }
 
@@ -53,7 +39,7 @@ public sealed class UpdateTenantCommandHandler(
 {
     public async Task<ErrorOr<Success>> Handle(UpdateTenantCommand request, CancellationToken cancellationToken)
     {
-        var tenant = await tenantRepository.GetById(request.Id);
+        var tenant = await tenantRepository.GetById(request.Id, cancellationToken);
         if (tenant is null) return Error.NotFound("Tenant.NotFound", "Tenant not found.");
 
         var brandingResult = TenantBranding.Create(
@@ -69,11 +55,7 @@ public sealed class UpdateTenantCommandHandler(
         }
 
         tenant.UpdateDetails(request.Name);
-        var updateResult = tenant.UpdateBranding(brandingResult.Value);
-        if (updateResult.IsError)
-        {
-            return updateResult.Errors;
-        }
+        tenant.UpdateBranding(brandingResult.Value);
 
         tenantRepository.Update(tenant);
         

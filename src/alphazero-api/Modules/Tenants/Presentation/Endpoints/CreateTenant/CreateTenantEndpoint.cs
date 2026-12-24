@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.CreateTenant;
 
-public record CreateTenantRequest
+public sealed record CreateTenantRequest
 {
     public string Name { get; init; } = default!;
     public string Subdomain { get; init; } = default!;
@@ -18,9 +18,9 @@ public record CreateTenantRequest
     public string? FaviconUrl { get; init; }
 }
 
-public record CreateTenantResponse(Guid Id);
+public sealed record CreateTenantResponse(Guid Id);
 
-public class CreateTenantSummary : Summary<CreateTenantEndpoint>
+public sealed class CreateTenantSummary : Summary<CreateTenantEndpoint>
 {
     public CreateTenantSummary()
     {
@@ -34,7 +34,7 @@ public class CreateTenantSummary : Summary<CreateTenantEndpoint>
     }
 }
 
-public class CreateTenantEndpoint(TenantsModule module) : Endpoint<CreateTenantRequest, CreateTenantResponse>
+public sealed class CreateTenantEndpoint(TenantsModule module) : Endpoint<CreateTenantRequest, CreateTenantResponse>
 {
     public override void Configure()
     {
@@ -64,6 +64,6 @@ public class CreateTenantEndpoint(TenantsModule module) : Endpoint<CreateTenantR
             return;
         }
 
-        await Send.CreatedAtAsync($"/tenants/{result.Value}", new CreateTenantResponse(result.Value), cancellation: ct);
+        await Send.CreatedAtAsync($"/tenants/{result.Value}", responseBody: new CreateTenantResponse(result.Value), cancellation: ct);
     }
 }

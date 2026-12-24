@@ -35,6 +35,12 @@
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Library\Application\Application.csproj" />
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Tenants\Domain\Domain.csproj" />
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Tenants\Application\Application.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Payments\Domain\Domain.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Payments\Application\Application.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Identity\Domain\Domain.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Identity\Application\Application.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Documents\Domain\Domain.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Documents\Application\Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

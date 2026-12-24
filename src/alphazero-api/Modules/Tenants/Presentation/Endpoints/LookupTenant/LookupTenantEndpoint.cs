@@ -1,38 +1,39 @@
 using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetBySubdomain;
-using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Tenants.Presentation.Endpoints.LookupTenant;
 
-public record LookupTenantRequest { public string Subdomain { get; init; } = default!; }
+public sealed record LookupTenantRequest { public string? Subdomain { get; init; } }
 
-public record LookupTenantBranding(
+public sealed record LookupTenantBranding(
     string PrimaryColor,
     string? SecondaryColor,
     string? LogoUrl,
     string? DarkModeLogoUrl,
     string? FaviconUrl);
 
-public record LookupTenantResponse(
+public sealed record LookupTenantResponse(
     Guid Id,
     string Subdomain,
     string Name,
+    string Status,
     LookupTenantBranding Branding);
 
-public class LookupTenantSummary : Summary<LookupTenantEndpoint>
+public sealed class LookupTenantSummary : Summary<LookupTenantEndpoint>
 {
     public LookupTenantSummary()
     {
         Summary = "Looks up tenant by subdomain";
         Description = "Publicly resolves academy branding and metadata based on the subdomain. Response is cached at the edge.";
         Response<LookupTenantResponse>(200, "Tenant details and dynamic branding retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Invalid or missing subdomain");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found (Tenant.NotFound)");
     }
 }
 
-public class LookupTenantEndpoint(TenantsModule module) : Endpoint<LookupTenantRequest, LookupTenantResponse>
+public sealed class LookupTenantEndpoint(TenantsModule module) : Endpoint<LookupTenantRequest, LookupTenantResponse>
 {
     public override void Configure()
     {
@@ -58,8 +59,9 @@ public class LookupTenantEndpoint(TenantsModule module) : Endpoint<LookupTenantR
             tenant.Id,
             tenant.Subdomain,
             tenant.Name,
+            tenant.Status,
             new LookupTenantBranding(
-                tenant.PrimaryColor ?? TenantBranding.DefaultPrimaryColor,
+                tenant.PrimaryColor,
                 tenant.SecondaryColor,
                 tenant.LogoUrl,
                 tenant.DarkModeLogoUrl,

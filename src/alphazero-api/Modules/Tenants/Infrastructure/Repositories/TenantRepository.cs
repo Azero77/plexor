@@ -1,5 +1,7 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
+using AlphaZero.Shared.Infrastructure.Database;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,11 +15,15 @@ public class TenantRepository : BaseRepository<AppDbContext, Tenant>, ITenantRep
 
     public async Task<bool> IsSubdomainUniqueAsync(string subdomain, CancellationToken ct = default)
     {
-        return !await _context.Tenants.AnyAsync(x => x.Subdomain == subdomain.ToLowerInvariant(), ct);
+        var normalized = Tenant.NormalizeSubdomain(subdomain);
+        return !await _context.Tenants
+            .IgnoreQueryFilters([DbContstants.SoftDeleteFilter])
+            .AnyAsync(x => x.Subdomain == normalized, ct);
     }
 
     public async Task<Tenant?> GetBySubdomainAsync(string subdomain, CancellationToken ct = default)
     {
-        return await _context.Tenants.FirstOrDefaultAsync(x => x.Subdomain == subdomain.ToLowerInvariant(), ct);
+        var normalized = Tenant.NormalizeSubdomain(subdomain);
+        return await _context.Tenants.FirstOrDefaultAsync(x => x.Subdomain == normalized, ct);
     }
 }

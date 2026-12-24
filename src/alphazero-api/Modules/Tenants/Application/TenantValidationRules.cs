@@ -18,6 +18,12 @@ public static class TenantValidationRules
             .Must(s => string.IsNullOrWhiteSpace(s) || Tenant.IsValidSubdomainFormat(s))
             .WithMessage(Tenant.SubdomainErrorMessage);
 
+    public static IRuleBuilderOptions<T, string?> NotReservedSubdomain<T>(this IRuleBuilder<T, string?> rule) =>
+        rule
+            .Must(s => !ReservedSubdomains.IsReserved(s))
+            .WithErrorCode(ReservedSubdomains.ErrorCode)
+            .WithMessage((_, s) => $"The subdomain '{(s is null ? string.Empty : Tenant.NormalizeSubdomain(s))}' is reserved.");
+
     public static IRuleBuilderOptions<T, string?> ValidHexColor<T>(this IRuleBuilder<T, string?> rule, string errorMessage) =>
         rule
             .Must(c => string.IsNullOrWhiteSpace(c) || Regex.IsMatch(c, TenantBranding.HexColorPattern))

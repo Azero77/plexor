@@ -86,9 +86,13 @@ public sealed class HybridCachingService : ICachingService
         }
     }
 
+    // HybridCache has no non-exception API to conditionally skip caching a factory result while
+    // keeping stampede coalescing intact; throwing this internal sentinel aborts storage and
+    // shares the single factory execution across concurrent waiters.
     private sealed class SkipCacheException<T>(T value) : Exception
     {
         public T Value { get; } = value;
+        public override string? StackTrace => null;
     }
 
     public async Task RemoveAsync(CacheKey key, CancellationToken cancellationToken = default)

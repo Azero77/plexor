@@ -77,10 +77,15 @@ public class Tenant : AggregateRoot, ISoftDeletable
         return tenant;
     }
 
+    private Error? EnsureNotDeactivated(string message) =>
+        Status == TenantStatus.Deactivated
+            ? Error.Conflict("Tenant.Deactivated", message)
+            : null;
+
     public ErrorOr<Success> UpdateDetails(string name)
     {
-        if (Status == TenantStatus.Deactivated)
-            return Error.Conflict("Tenant.Deactivated", "Cannot update a deactivated tenant.");
+        if (EnsureNotDeactivated("Cannot update a deactivated tenant.") is { } error)
+            return error;
 
         Name = name;
         return Result.Success;
@@ -88,8 +93,8 @@ public class Tenant : AggregateRoot, ISoftDeletable
 
     public ErrorOr<Success> UpdateBranding(TenantBranding branding)
     {
-        if (Status == TenantStatus.Deactivated)
-            return Error.Conflict("Tenant.Deactivated", "Cannot update branding of a deactivated tenant.");
+        if (EnsureNotDeactivated("Cannot update branding of a deactivated tenant.") is { } error)
+            return error;
 
         Branding = branding;
         AddDomainEvent(new TenantBrandingUpdatedDomainEvent(Id, Subdomain, Branding));
@@ -98,8 +103,8 @@ public class Tenant : AggregateRoot, ISoftDeletable
 
     public ErrorOr<Success> Suspend()
     {
-        if (Status == TenantStatus.Deactivated)
-            return Error.Conflict("Tenant.Deactivated", "Cannot suspend a deactivated tenant.");
+        if (EnsureNotDeactivated("Cannot suspend a deactivated tenant.") is { } error)
+            return error;
 
         if (Status == TenantStatus.Suspended)
             return Error.Conflict("Tenant.AlreadySuspended", "Tenant is already suspended.");
@@ -111,8 +116,8 @@ public class Tenant : AggregateRoot, ISoftDeletable
 
     public ErrorOr<Success> Activate()
     {
-        if (Status == TenantStatus.Deactivated)
-            return Error.Conflict("Tenant.Deactivated", "Cannot activate a deactivated tenant.");
+        if (EnsureNotDeactivated("Cannot activate a deactivated tenant.") is { } error)
+            return error;
 
         if (Status == TenantStatus.Active)
             return Error.Conflict("Tenant.AlreadyActive", "Tenant is already active.");

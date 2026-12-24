@@ -116,7 +116,7 @@ public static class IdentitySeedReader
                 context.ManagedPolicies.Add(policy);
             }
             else if (existingPolicy.Name != policy.Name ||
-                     JsonSerializer.Serialize(existingPolicy.Statements) != JsonSerializer.Serialize(policy.Statements))
+                     !StatementsEqual(existingPolicy.Statements, policy.Statements))
             {
                 existingPolicy.Update(policy.Name, policy.Statements.ToList());
             }
@@ -178,5 +178,86 @@ public static class IdentitySeedReader
             }
         }
         await context.SaveChangesAsync();
+    }
+
+    private static bool StatementsEqual(
+        IReadOnlyCollection<ManagedPolicyStatement> left,
+        IReadOnlyCollection<ManagedPolicyStatement> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+
+        var remaining = right.ToList();
+        foreach (var statement in left)
+        {
+            var matchIndex = remaining.FindIndex(candidate => StatementEqual(statement, candidate));
+            if (matchIndex < 0)
+                return false;
+
+            remaining.RemoveAt(matchIndex);
+        }
+
+        return true;
+    }
+
+    private static bool StatementEqual(ManagedPolicyStatement left, ManagedPolicyStatement right) =>
+        string.Equals(left.Sid, right.Sid, StringComparison.Ordinal) &&
+        left.Effect == right.Effect &&
+        ActionsEqual(left.Actions, right.Actions) &&
+        ConditionEqual(left.Condition, right.Condition);
+
+    private static bool ActionsEqual(IReadOnlyCollection<string> left, IReadOnlyCollection<string> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+
+        var leftSorted = left.OrderBy(static a => a, StringComparer.Ordinal);
+        var rightSorted = right.OrderBy(static a => a, StringComparer.Ordinal);
+        return leftSorted.SequenceEqual(rightSorted, StringComparer.Ordinal);
+    }
+
+    private static bool ConditionEqual(IConditionNode? left, IConditionNode? right)
+    {
+        if (ReferenceEquals(left, right))
+            return true;
+        if (left is null || right is null || left.GetType() != right.GetType())
+            return false;
+
+        return (left, right) switch
+        {
+            (ConditionNode l, ConditionNode r) =>
+                string.Equals(l.Property, r.Property, StringComparison.Ordinal) &&
+                l.Operator == r.Operator &&
+                JsonElement.DeepEquals(l.Value, r.Value),
+            (ConditionReferenceNode l, ConditionReferenceNode r) =>
+                string.Equals(l.ReferenceName, r.ReferenceName, StringComparison.Ordinal),
+            (NotNode l, NotNode r) =>
+                ConditionEqual(l.Condition, r.Condition),
+            (AndNode l, AndNode r) =>
+                ConditionListEqual(l.Conditions, r.Conditions),
+            (OrNode l, OrNode r) =>
+                ConditionListEqual(l.Conditions, r.Conditions),
+            _ => false
+        };
+    }
+
+    private static bool ConditionListEqual(
+        IReadOnlyCollection<IConditionNode> left,
+        IReadOnlyCollection<IConditionNode> right)
+    {
+        if (left.Count != right.Count)
+            return false;
+
+        var remaining = right.ToList();
+        foreach (var node in left)
+        {
+            var matchIndex = remaining.FindIndex(candidate => ConditionEqual(node, candidate));
+            if (matchIndex < 0)
+                return false;
+
+            remaining.RemoveAt(matchIndex);
+        }
+
+        return true;
     }
 }

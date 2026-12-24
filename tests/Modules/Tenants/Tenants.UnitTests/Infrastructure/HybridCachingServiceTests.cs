@@ -110,4 +110,58 @@ public sealed class HybridCachingServiceTests
         results.Should().AllBeEquivalentTo((string?)null);
         calls.Should().Be(1);
     }
+
+    [Fact]
+    public async Task GetOrCreateAsync_WithShouldCache_ConcurrentNullMissesCoalesceAndDoNotCacheNull()
+    {
+        await using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var cache = scope.ServiceProvider.GetRequiredService<ICachingService>();
+        var key = CacheKey.Create("test", Guid.NewGuid().ToString("N"));
+        var policy = new CachePolicy(TimeSpan.FromMinutes(5));
+        var calls = 0;
+        var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var task1 = cache.GetOrCreateAsync(
+            key,
+            policy,
+            [],
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return gate.Task;
+            },
+            shouldCache: static v => v is not null);
+
+        var task2 = cache.GetOrCreateAsync(
+            key,
+            policy,
+            [],
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return gate.Task;
+            },
+            shouldCache: static v => v is not null);
+
+        gate.SetResult(null);
+        var concurrentResults = await Task.WhenAll(task1, task2);
+
+        concurrentResults.Should().AllBeEquivalentTo((string?)null);
+        calls.Should().Be(1);
+
+        var subsequent = await cache.GetOrCreateAsync(
+            key,
+            policy,
+            [],
+            _ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<string?>("resolved");
+            },
+            shouldCache: static v => v is not null);
+
+        subsequent.Should().Be("resolved");
+        calls.Should().Be(2);
+    }
 }

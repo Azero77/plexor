@@ -179,6 +179,15 @@ public sealed class RecordingCachingService(
         CancellationToken cancellationToken = default) =>
         inner.GetOrCreateAsync(key, policy, tags, factory, cancellationToken);
 
+    public Task<T> GetOrCreateAsync<T>(
+        CacheKey key,
+        CachePolicy policy,
+        IReadOnlyCollection<CacheTag> tags,
+        Func<CancellationToken, Task<T>> factory,
+        Func<T, bool> shouldCache,
+        CancellationToken cancellationToken = default) =>
+        inner.GetOrCreateAsync(key, policy, tags, factory, shouldCache, cancellationToken);
+
     public Task RemoveAsync(CacheKey key, CancellationToken cancellationToken = default)
     {
         recorder.RecordKey(key);

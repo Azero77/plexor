@@ -49,6 +49,48 @@ public sealed class HybridCachingService : ICachingService
             cancellationToken);
     }
 
+    public async Task<T> GetOrCreateAsync<T>(
+        CacheKey key,
+        CachePolicy policy,
+        IReadOnlyCollection<CacheTag> tags,
+        Func<CancellationToken, Task<T>> factory,
+        Func<T, bool> shouldCache,
+        CancellationToken cancellationToken = default)
+    {
+        var options = new HybridCacheEntryOptions
+        {
+            Expiration = policy.TimeToLive,
+            LocalCacheExpiration = policy.TimeToLive
+        };
+
+        try
+        {
+            return await _cache.GetOrCreateAsync<(Func<CancellationToken, Task<T>> Factory, Func<T, bool> ShouldCache), T>(
+                key.Value,
+                (factory, shouldCache),
+                static async (state, token) =>
+                {
+                    var value = await state.Factory(token);
+                    if (!state.ShouldCache(value))
+                        throw new SkipCacheException<T>(value);
+
+                    return value;
+                },
+                options,
+                tags.Select(static tag => tag.Value),
+                cancellationToken);
+        }
+        catch (SkipCacheException<T> ex)
+        {
+            return ex.Value;
+        }
+    }
+
+    private sealed class SkipCacheException<T>(T value) : Exception
+    {
+        public T Value { get; } = value;
+    }
+
     public async Task RemoveAsync(CacheKey key, CancellationToken cancellationToken = default)
         => await _cache.RemoveAsync(key.Value, cancellationToken);
 

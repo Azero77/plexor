@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Modules.Tenants.Presentation.Endpoints.CreateTenant;
 using AlphaZero.Modules.Tenants.Tests.Integration.Abstractions;
+using Autofac;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -133,13 +135,8 @@ public sealed class TenantSoftDeleteAndLifecycleTests(TenantsApiFactory factory)
         }
 
         // Suspended -> 200 with status = "Suspended" and preserved Cache-Control header.
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var tenant = await db.Tenants.SingleAsync(t => t.Id == tenantId);
-            tenant.Suspend().IsError.Should().BeFalse();
-            await db.SaveChangesAsync();
-        }
+        (await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         using (var req = new HttpRequestMessage(HttpMethod.Get, $"/tenants/lookup?subdomain={subdomain}"))
         {
@@ -153,11 +150,15 @@ public sealed class TenantSoftDeleteAndLifecycleTests(TenantsApiFactory factory)
         }
 
         // Deactivated (even if not soft-deleted) -> 404.
-        using (var scope = factory.Services.CreateScope())
+        var tenantsModule = factory.Services.GetRequiredService<ITenantsModule>();
+        await using (var scope = tenantsModule.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var tenant = await db.Tenants.SingleAsync(t => t.Id == tenantId);
-            tenant.Deactivate().IsError.Should().BeFalse();
+            var db = scope.Resolve<AppDbContext>();
+            var repo = scope.Resolve<ITenantRepository>();
+            var tenant = await repo.GetById(tenantId);
+            tenant.Should().NotBeNull();
+            tenant!.Deactivate().IsError.Should().BeFalse();
+            repo.Update(tenant);
             await db.SaveChangesAsync();
         }
 

@@ -1,5 +1,4 @@
 using AlphaZero.Modules.Tenants.Application.Queries;
-using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetTenant;
 using AlphaZero.Shared.Queries;
 using ErrorOr;
 using MediatR;

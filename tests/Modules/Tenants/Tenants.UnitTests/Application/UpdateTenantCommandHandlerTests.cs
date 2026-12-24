@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Tenants.Application;
 using AlphaZero.Modules.Tenants.Application.Tenants.Commands.UpdateTenant;
 using AlphaZero.Modules.Tenants.Domain;
 using FluentAssertions;
@@ -23,7 +24,7 @@ public class UpdateTenantCommandHandlerTests
     {
         // Arrange
         var tenantId = Guid.NewGuid();
-        _tenantRepository.GetById(tenantId).Returns((Tenant?)null);
+        _tenantRepository.GetById(tenantId, Arg.Any<CancellationToken>()).Returns((Tenant?)null);
 
         var command = new UpdateTenantCommand(
             tenantId,
@@ -47,7 +48,7 @@ public class UpdateTenantCommandHandlerTests
     {
         // Arrange
         var tenant = Tenant.Create("Existing Academy", "existing");
-        _tenantRepository.GetById(tenant.Id).Returns(tenant);
+        _tenantRepository.GetById(tenant.Id, Arg.Any<CancellationToken>()).Returns(tenant);
 
         var command = new UpdateTenantCommand(
             tenant.Id,
@@ -71,7 +72,7 @@ public class UpdateTenantCommandHandlerTests
     {
         // Arrange
         var tenant = Tenant.Create("Existing Academy", "existing");
-        _tenantRepository.GetById(tenant.Id).Returns(tenant);
+        _tenantRepository.GetById(tenant.Id, Arg.Any<CancellationToken>()).Returns(tenant);
 
         var command = new UpdateTenantCommand(
             tenant.Id,

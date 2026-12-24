@@ -4,7 +4,7 @@ using AlphaZero.Shared.Infrastructure.Tenats;
 using MassTransit;
 using NSubstitute;
 
-namespace Tenants.UnitTests.Infrastructure.Messaging;
+namespace AlphaZero.Modules.Tenants.UnitTests.Infrastructure.Messaging;
 
 public class TenantConsumeFilterTests
 {

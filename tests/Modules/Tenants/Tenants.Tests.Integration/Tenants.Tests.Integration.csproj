@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <PreserveCompilationContext>true</PreserveCompilationContext>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/alphazero-api/AlphaZero.API/AlphaZero.API.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/AlphaZero.Shared/AlphaZero.Shared.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Tenants/Domain/Domain.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Tenants/Application/Application.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Tenants/Infrastructure/Infrastructure.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Tenants/Presentation/Presentation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="FluentAssertions" />
+  </ItemGroup>
+</Project>

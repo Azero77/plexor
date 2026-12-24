@@ -37,6 +37,7 @@ public static class DependencyInjection
     {
         services.AddScoped<ITenantRepository, TenantRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
+        services.AddSingleton<IDbConstraintErrorMapper, TenantsDbConstraintErrorMapper>();
         services.AddScoped<AlphaZero.Modules.Tenants.Application.Queries.ITenantQueryService, AlphaZero.Modules.Tenants.Infrastructure.Queries.TenantQueryService>();
 
         var applicationAssembly = typeof(ITenantsModule).Assembly;

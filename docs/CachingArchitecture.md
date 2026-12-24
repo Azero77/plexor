@@ -107,16 +107,21 @@ Identity no longer uses `IMemoryCache`; all of the above goes through `ICachingS
 
 ## Tenants module
 
+`CachedTenantQueryService` provides read-through caching for `ITenantQueryService.GetBySubdomainAsync`
+with a **1 hour** positive-hit TTL. `null`/miss results and `Deactivated` academies are never
+cached (using the opt-in `ShouldCache` predicate overload on `ICachingService` /
+`HybridCachingService`, preserving `HybridCache` stampede coalescing).
+
 `CachingTenantRepositoryDecorator` queues branding invalidations on `Update(Tenant)` and
-`Remove(Tenant)` (branding updates and soft-delete/deactivation), which are flushed post-commit by
-`EvictionSaveChangesInterceptor` and `EvictionTransactionInterceptor` registered on Tenants
-`AppDbContext`:
+`Remove(Tenant)` (details/branding updates, suspend, activate, deactivate, and soft-delete),
+which are flushed post-commit by `EvictionSaveChangesInterceptor` and
+`EvictionTransactionInterceptor` registered on Tenants `AppDbContext`:
 
 - **Key:** `tenant:subdomain:{normalizedSubdomain}`.
 - **Tag:** `tenant-branding:{normalizedSubdomain}`.
+- **TTL:** 1 hour (positive non-`Deactivated` hits only; no `null`/miss caching).
 
-There is currently no read-side cache consumer for this key/tag pair in `src/` (eviction-only); it
-replaces the removed `TenantBrandingUpdatedConsumer` (see `docs/caching/CACHE-TREE.md` §3).
+Replaces the removed `TenantBrandingUpdatedConsumer` (see `docs/caching/CACHE-TREE.md` §3).
 
 ## VideoUploading module
 

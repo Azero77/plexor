@@ -168,4 +168,160 @@ public sealed class TenantSoftDeleteAndLifecycleTests(TenantsApiFactory factory)
             res.StatusCode.Should().Be(HttpStatusCode.NotFound);
         }
     }
+
+    [Fact]
+    public async Task LifecycleEndpoints_TransitionActiveToSuspendedToActiveToDeactivated_WithDeleteParity()
+    {
+        using var client = factory.CreateClient();
+        var subdomain = $"life-{Guid.NewGuid():N}"[..20];
+
+        var createResponse = await client.PostAsJsonAsync("/tenants", new
+        {
+            name = "Lifecycle Academy",
+            subdomain,
+            primaryColor = "#1E3A8A",
+            secondaryColor = "#F59E0B"
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var tenantId = (await createResponse.Content.ReadFromJsonAsync<CreateTenantResponse>())!.Id;
+
+        // Active -> Suspended
+        var suspendResponse = await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null);
+        suspendResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"/tenants/lookup?subdomain={subdomain}"))
+        {
+            req.Headers.Add("X-Test-Anonymous", "true");
+            var res = await client.SendAsync(req);
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            json.GetProperty("status").GetString().Should().Be("Suspended");
+        }
+
+        // PUT allowed while Suspended
+        var updateWhileSuspended = await client.PutAsJsonAsync($"/tenants/{tenantId}", new
+        {
+            name = "Lifecycle Academy Updated",
+            primaryColor = "#0EA5E9",
+            secondaryColor = "#F59E0B"
+        });
+        updateWhileSuspended.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // Suspended -> Active
+        var activateResponse = await client.PatchAsync($"/tenants/{tenantId}/activate", content: null);
+        activateResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"/tenants/lookup?subdomain={subdomain}"))
+        {
+            req.Headers.Add("X-Test-Anonymous", "true");
+            var res = await client.SendAsync(req);
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            var json = await res.Content.ReadFromJsonAsync<JsonElement>();
+            json.GetProperty("status").GetString().Should().Be("Active");
+            json.GetProperty("name").GetString().Should().Be("Lifecycle Academy Updated");
+        }
+
+        // Active -> Deactivated (parity with DELETE)
+        var deactivateResponse = await client.PatchAsync($"/tenants/{tenantId}/deactivate", content: null);
+        deactivateResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var getResponse = await client.GetAsync($"/tenants/{tenantId}");
+        getResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"/tenants/lookup?subdomain={subdomain}"))
+        {
+            req.Headers.Add("X-Test-Anonymous", "true");
+            var res = await client.SendAsync(req);
+            res.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var persisted = await db.Tenants
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .SingleOrDefaultAsync(t => t.Id == tenantId);
+
+            persisted.Should().NotBeNull();
+            persisted!.IsDeleted.Should().BeTrue();
+            persisted.OnDeleted.Should().NotBeNull();
+            persisted.Status.Should().Be(TenantStatus.Deactivated);
+            persisted.Branding.PrimaryColor.Should().Be("#0EA5E9");
+        }
+
+        var reuseResponse = await client.PostAsJsonAsync("/tenants", new
+        {
+            name = "Reused Subdomain",
+            subdomain,
+            primaryColor = "#2563EB"
+        });
+        reuseResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await reuseResponse.Content.ReadAsStringAsync()).Should().Contain("Tenant.SubdomainNotUnique");
+    }
+
+    [Fact]
+    public async Task LifecycleEndpoints_ReturnStrict409ConflictsAnd404WhenMissing()
+    {
+        using var client = factory.CreateClient();
+        var missingId = Guid.NewGuid();
+
+        // Missing -> 404 Tenant.NotFound
+        foreach (var action in new[] { "suspend", "activate", "deactivate" })
+        {
+            var missingRes = await client.PatchAsync($"/tenants/{missingId}/{action}", content: null);
+            missingRes.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await missingRes.Content.ReadAsStringAsync()).Should().Contain("Tenant.NotFound");
+        }
+
+        var subdomain = $"conf-{Guid.NewGuid():N}"[..20];
+        var createResponse = await client.PostAsJsonAsync("/tenants", new
+        {
+            name = "Conflict Academy",
+            subdomain,
+            primaryColor = "#1E3A8A"
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var tenantId = (await createResponse.Content.ReadFromJsonAsync<CreateTenantResponse>())!.Id;
+
+        // Active -> Activate => 409 Tenant.AlreadyActive
+        var alreadyActive = await client.PatchAsync($"/tenants/{tenantId}/activate", content: null);
+        alreadyActive.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await alreadyActive.Content.ReadAsStringAsync()).Should().Contain("Tenant.AlreadyActive");
+
+        // Suspend then Suspend again => 409 Tenant.AlreadySuspended
+        (await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var alreadySuspended = await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null);
+        alreadySuspended.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await alreadySuspended.Content.ReadAsStringAsync()).Should().Contain("Tenant.AlreadySuspended");
+
+        // Deactivate (without soft-delete) to verify 409 guards on Deactivated state.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var tenant = await db.Tenants.SingleAsync(t => t.Id == tenantId);
+            tenant.Deactivate().IsError.Should().BeFalse();
+            await db.SaveChangesAsync();
+        }
+
+        var suspendDeactivated = await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null);
+        suspendDeactivated.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await suspendDeactivated.Content.ReadAsStringAsync()).Should().Contain("Tenant.Deactivated");
+
+        var activateDeactivated = await client.PatchAsync($"/tenants/{tenantId}/activate", content: null);
+        activateDeactivated.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await activateDeactivated.Content.ReadAsStringAsync()).Should().Contain("Tenant.Deactivated");
+
+        var deactivateAgain = await client.PatchAsync($"/tenants/{tenantId}/deactivate", content: null);
+        deactivateAgain.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await deactivateAgain.Content.ReadAsStringAsync()).Should().Contain("Tenant.AlreadyDeactivated");
+
+        var updateDeactivated = await client.PutAsJsonAsync($"/tenants/{tenantId}", new
+        {
+            name = "Blocked Update",
+            primaryColor = "#0EA5E9"
+        });
+        updateDeactivated.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await updateDeactivated.Content.ReadAsStringAsync()).Should().Contain("Tenant.Deactivated");
+    }
 }

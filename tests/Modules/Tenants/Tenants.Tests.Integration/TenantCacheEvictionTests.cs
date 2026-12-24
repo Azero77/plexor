@@ -59,6 +59,30 @@ public sealed class TenantCacheEvictionTests(TenantsApiFactory factory)
     }
 
     [Fact]
+    public async Task LifecycleEndpoints_SuspendActivateDeactivate_FlushSubdomainKeyAndBrandingTag_AfterCommit()
+    {
+        using var client = factory.CreateClient();
+        var recorder = factory.Services.GetRequiredService<CacheEvictionRecorder>();
+        var subdomain = $"evict-lcy-{Guid.NewGuid():N}"[..20];
+        var expectedKey = $"tenant:subdomain:{subdomain}";
+        var expectedTag = $"tenant-branding:{subdomain}";
+
+        var tenantId = await CreateTenantAsync(client, "Evict Lifecycle Academy", subdomain);
+
+        (await client.PatchAsync($"/tenants/{tenantId}/suspend", content: null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        recorder.RemovedKeys.Count(k => k == expectedKey).Should().Be(1);
+        recorder.RemovedTags.Count(t => t == expectedTag).Should().Be(1);
+
+        (await client.PatchAsync($"/tenants/{tenantId}/activate", content: null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        recorder.RemovedKeys.Count(k => k == expectedKey).Should().Be(2);
+        recorder.RemovedTags.Count(t => t == expectedTag).Should().Be(2);
+
+        (await client.PatchAsync($"/tenants/{tenantId}/deactivate", content: null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        recorder.RemovedKeys.Count(k => k == expectedKey).Should().Be(3);
+        recorder.RemovedTags.Count(t => t == expectedTag).Should().Be(3);
+    }
+
+    [Fact]
     public async Task ExplicitTransaction_DoesNotFlushBeforeCommit_AndFlushesAfterCommit()
     {
         using var client = factory.CreateClient();

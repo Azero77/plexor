@@ -89,7 +89,11 @@ public class TenantAggregateTests
 
         result.IsError.Should().BeFalse();
         tenant.Status.Should().Be(TenantStatus.Suspended);
-        tenant.PopDomainEvents().Should().ContainSingle(e => e is TenantSuspendedDomainEvent);
+        var events = tenant.PopDomainEvents().ToList();
+        events.Should().ContainSingle(e => e is TenantSuspendedDomainEvent);
+        var suspended = (TenantSuspendedDomainEvent)events.Single();
+        suspended.TenantId.Should().Be(tenant.Id);
+        suspended.Subdomain.Should().Be("alpha");
     }
 
     [Fact]
@@ -106,15 +110,21 @@ public class TenantAggregateTests
     }
 
     [Fact]
-    public void Activate_FromSuspended_ShouldTransitionToActive()
+    public void Activate_FromSuspended_ShouldTransitionToActiveAndEmitEvent()
     {
         var tenant = Tenant.Create("Alpha Academy", "alpha");
         tenant.Suspend();
+        tenant.PopDomainEvents();
 
         var result = tenant.Activate();
 
         result.IsError.Should().BeFalse();
         tenant.Status.Should().Be(TenantStatus.Active);
+        var events = tenant.PopDomainEvents().ToList();
+        events.Should().ContainSingle(e => e is TenantActivatedDomainEvent);
+        var activated = (TenantActivatedDomainEvent)events.Single();
+        activated.TenantId.Should().Be(tenant.Id);
+        activated.Subdomain.Should().Be("alpha");
     }
 
     [Fact]
@@ -177,6 +187,74 @@ public class TenantAggregateTests
         result.FirstError.Type.Should().Be(ErrorType.Conflict);
         result.FirstError.Code.Should().Be("Tenant.Deactivated");
         tenant.Status.Should().Be(TenantStatus.Deactivated);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpdateDetails_WhenActiveOrSuspended_ShouldSucceed(bool suspendFirst)
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        if (suspendFirst)
+        {
+            tenant.Suspend();
+        }
+
+        var result = tenant.UpdateDetails("Updated Academy");
+
+        result.IsError.Should().BeFalse();
+        tenant.Name.Should().Be("Updated Academy");
+    }
+
+    [Fact]
+    public void UpdateDetails_WhenDeactivated_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Deactivate();
+
+        var result = tenant.UpdateDetails("Updated Academy");
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.Deactivated");
+        tenant.Name.Should().Be("Alpha Academy");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpdateBranding_WhenActiveOrSuspended_ShouldSucceedAndEmitEvent(bool suspendFirst)
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        if (suspendFirst)
+        {
+            tenant.Suspend();
+        }
+        tenant.PopDomainEvents();
+        var branding = TenantBranding.Create("#059669", "#F97316").Value;
+
+        var result = tenant.UpdateBranding(branding);
+
+        result.IsError.Should().BeFalse();
+        tenant.Branding.PrimaryColor.Should().Be("#059669");
+        tenant.PopDomainEvents().Should().ContainSingle(e => e is TenantBrandingUpdatedDomainEvent);
+    }
+
+    [Fact]
+    public void UpdateBranding_WhenDeactivated_ShouldReturnConflict()
+    {
+        var tenant = Tenant.Create("Alpha Academy", "alpha");
+        tenant.Deactivate();
+        tenant.PopDomainEvents();
+        var branding = TenantBranding.Create("#059669", "#F97316").Value;
+
+        var result = tenant.UpdateBranding(branding);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Tenant.Deactivated");
+        tenant.Branding.PrimaryColor.Should().Be(TenantBranding.Default.PrimaryColor);
+        tenant.PopDomainEvents().Should().BeEmpty();
     }
 
     [Fact]

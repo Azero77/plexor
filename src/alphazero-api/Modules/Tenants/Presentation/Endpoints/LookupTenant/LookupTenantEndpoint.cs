@@ -18,6 +18,7 @@ public sealed record LookupTenantResponse(
     Guid Id,
     string Subdomain,
     string Name,
+    string Status,
     LookupTenantBranding Branding);
 
 public sealed class LookupTenantSummary : Summary<LookupTenantEndpoint>
@@ -57,6 +58,7 @@ public sealed class LookupTenantEndpoint(TenantsModule module) : Endpoint<Lookup
             tenant.Id,
             tenant.Subdomain,
             tenant.Name,
+            tenant.Status,
             new LookupTenantBranding(
                 tenant.PrimaryColor,
                 tenant.SecondaryColor,

@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Tenants.Domain;
+using AlphaZero.Shared.Infrastructure.Database;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -52,5 +53,16 @@ public class TenantConfiguration : IEntityTypeConfiguration<Tenant>
 
         builder.Property(x => x.CreatedAt)
             .IsRequired();
+
+        builder.Property(x => x.IsDeleted)
+            .IsRequired()
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.OnDeleted);
+
+        builder.HasIndex(x => x.IsDeleted)
+            .HasFilter("\"IsDeleted\" = FALSE");
+
+        builder.HasQueryFilter(DbContstants.SoftDeleteFilter, x => !x.IsDeleted);
     }
 }

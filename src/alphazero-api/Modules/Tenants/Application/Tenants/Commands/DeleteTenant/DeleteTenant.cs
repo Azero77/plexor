@@ -18,6 +18,9 @@ public sealed class DeleteTenantCommandHandler(
         var tenant = await tenantRepository.GetById(request.Id, cancellationToken);
         if (tenant is null) return Error.NotFound("Tenant.NotFound", "Tenant not found.");
 
+        var deactivateResult = tenant.Deactivate();
+        if (deactivateResult.IsError) return deactivateResult.Errors;
+
         tenantRepository.Remove(tenant);
         
         logger.LogWarning("Tenant {TenantId} has been deleted.", tenant.Id);

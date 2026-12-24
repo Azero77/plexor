@@ -27,6 +27,8 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         Environment.SetEnvironmentVariable("Testing:BypassIAM", "true");
     }
 
+    protected virtual bool OwnsDatabase => true;
+
     public string DbConnectionString => _dbContainer.GetConnectionString();
 
     private readonly PostgreSqlContainer _dbContainer = new PostgreSqlBuilder()
@@ -40,6 +42,9 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        if (!OwnsDatabase)
+            return;
+
         await _dbContainer.StartAsync();
         Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", _dbContainer.GetConnectionString());
         Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", _dbContainer.GetConnectionString());
@@ -112,7 +117,8 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public new async Task DisposeAsync()
     {
-        await _dbContainer.DisposeAsync();
+        if (OwnsDatabase)
+            await _dbContainer.DisposeAsync();
         await base.DisposeAsync();
     }
 }

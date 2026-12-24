@@ -303,4 +303,53 @@ public class TenantsValidationAndQueryTests(TenantsApiFactory factory)
 
         updateResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
+
+    [Theory]
+    [InlineData("alphazero")]
+    [InlineData("API")]
+    [InlineData("www")]
+    [InlineData("  admin  ")]
+    public async Task CreateTenant_WhenSubdomainReserved_Returns400WithSubdomainReservedError(string reservedSubdomain)
+    {
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/tenants", new
+        {
+            name = "Reserved Subdomain Academy",
+            subdomain = reservedSubdomain
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain(ReservedSubdomains.ErrorCode);
+    }
+
+    [Fact]
+    public async Task CreateTenant_WhenSubdomainIsUnreservedCompoundOfReservedLabel_Returns201()
+    {
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/tenants", new
+        {
+            name = "API School Academy",
+            subdomain = UniqueSubdomain("api-school")
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task LookupTenant_WhenSubdomainIsAlphazero_Returns200()
+    {
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/tenants/lookup?subdomain=alphazero");
+        request.Headers.Add("X-Test-Anonymous", "true");
+
+        var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var lookup = await response.Content.ReadFromJsonAsync<LookupTenantResponse>();
+        lookup.Should().NotBeNull();
+        lookup!.Subdomain.Should().Be("alphazero");
+    }
 }

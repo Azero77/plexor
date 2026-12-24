@@ -21,26 +21,16 @@ public sealed class GetTenantBySubdomainQueryValidator : AbstractValidator<GetTe
     }
 }
 
-public sealed class GetTenantBySubdomainQueryHandler(ITenantRepository tenantRepository) : IRequestHandler<GetTenantBySubdomainQuery, ErrorOr<TenantDto>>
+public sealed class GetTenantBySubdomainQueryHandler(ITenantQueryService tenantQueryService) : IRequestHandler<GetTenantBySubdomainQuery, ErrorOr<TenantDto>>
 {
     public async Task<ErrorOr<TenantDto>> Handle(GetTenantBySubdomainQuery request, CancellationToken cancellationToken)
     {
         var normalizedSubdomain = request.Subdomain!.Trim().ToLowerInvariant();
-        var tenant = await tenantRepository.GetBySubdomainAsync(normalizedSubdomain, cancellationToken);
+        var tenant = await tenantQueryService.GetBySubdomainAsync(normalizedSubdomain, cancellationToken);
         
         if (tenant is null) 
             return Error.NotFound("Tenant.NotFound", $"No academy found for subdomain '{normalizedSubdomain}'.");
 
-        return new TenantDto(
-            tenant.Id,
-            tenant.Name,
-            tenant.Subdomain,
-            tenant.Branding.LogoUrl,
-            tenant.Branding.PrimaryColor,
-            tenant.Branding.SecondaryColor,
-            tenant.Branding.DarkModeLogoUrl,
-            tenant.Branding.FaviconUrl,
-            tenant.Status.ToString(),
-            tenant.CreatedAt);
+        return tenant;
     }
 }

@@ -24,7 +24,7 @@ public sealed class ListTenantsSummary : Summary<ListTenantsEndpoint>
         Description = "Retrieves a paginated list of registered academy tenants.";
         Response<PagedResult<TenantDto>>(200, "Tenants retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:Manage permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:View permission)");
     }
 }
 
@@ -33,7 +33,7 @@ public sealed class ListTenantsEndpoint(TenantsModule module) : Endpoint<ListTen
     public override void Configure()
     {
         Get("/tenants");
-        this.AccessControl("tenants:Manage", req => ResourceArn.AppUrn);
+        this.AccessControl("tenants:View", req => ResourceArn.AppUrn);
         Description(d => d.WithTags("Tenants"));
         Summary(new ListTenantsSummary());
     }

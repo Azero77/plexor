@@ -1,5 +1,4 @@
 using AlphaZero.Modules.Tenants.Application.Tenants.Queries.GetBySubdomain;
-using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
@@ -59,7 +58,7 @@ public sealed class LookupTenantEndpoint(TenantsModule module) : Endpoint<Lookup
             tenant.Subdomain,
             tenant.Name,
             new LookupTenantBranding(
-                tenant.PrimaryColor ?? TenantBranding.DefaultPrimaryColor,
+                tenant.PrimaryColor,
                 tenant.SecondaryColor,
                 tenant.LogoUrl,
                 tenant.DarkModeLogoUrl,

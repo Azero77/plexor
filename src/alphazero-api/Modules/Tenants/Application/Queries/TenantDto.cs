@@ -5,7 +5,7 @@ public record TenantDto(
     string Name,
     string Subdomain,
     string? LogoUrl,
-    string? PrimaryColor,
+    string PrimaryColor,
     string? SecondaryColor,
     string? DarkModeLogoUrl,
     string? FaviconUrl,

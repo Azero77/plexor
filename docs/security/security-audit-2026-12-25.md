@@ -1,6 +1,6 @@
 # Security audit, 2026-12-25: scope and coverage
 
-Status: **in progress**
+Status: **complete**, with the coverage limits listed under "Not covered"
 
 This repository is public, so this document records only what was reviewed and how. Findings, their number, and
 their locations are not published here. They are delivered to the repository owner privately.
@@ -25,11 +25,11 @@ code, not reproduced exploits.
 | Unit review | Complete, 102 of 102 units |
 | Second check of the unit review | Complete |
 | Cross-unit pass, round 1, with second check | Complete |
-| Lifecycle pass (sessions, tokens, codes, grants) | In progress |
-| History lens | Pending |
-| Variant search | Pending |
-| Chain step | Pending |
-| Final report | Pending |
+| Lifecycle pass (sessions, tokens, codes, grants), with second check | Complete |
+| History lens, with second check | Complete |
+| Variant search, with second check | Complete |
+| Chain step, with second check | Complete |
+| Final report | Complete, delivered privately |
 
 ## Not covered
 
@@ -37,5 +37,6 @@ code, not reproduced exploits.
   `packages.lock.json`.
 - Cross-unit pass, round 2, and the dependency-parser pass, which need dependency source code.
 - An entry-point pass over all routes as one set. The endpoint files were read in the unit review.
+- Variant search beyond 10 confirmed findings, which is the limit of the skill for one run.
 - Settings of deployed AWS, Cloudflare, and proxy services, which the repository does not show.
 - `.env.example`: the repository root has no such file.

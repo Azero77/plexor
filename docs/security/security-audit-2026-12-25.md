@@ -3,7 +3,7 @@
 Status: **complete**, with the coverage limits listed under "Not covered"
 
 This repository is public, so this document records only what was reviewed and how. Findings, their number, and
-their locations are not published here. They are delivered to the repository owner privately.
+their locations are not published here. They were given privately to the person who requested the audit.
 
 ## What was reviewed
 

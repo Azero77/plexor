@@ -14,7 +14,7 @@ public record DrmInfo(
     string? playReadyUrl = null,
     string? token = null);
 
-public record GetStreaminInfoForVideoQuery(Guid VideoId) : IRequest<ErrorOr<StreamingInfoResponseDTO>>;
+public record GetStreaminInfoForVideoQuery(Guid VideoId, string? Ticket = null) : IRequest<ErrorOr<StreamingInfoResponseDTO>>;
 
 public sealed class GetStreaminInfoForVideoQueryHandler(IStreamingService streamingService) : IRequestHandler<GetStreaminInfoForVideoQuery, ErrorOr<StreamingInfoResponseDTO>>
 {

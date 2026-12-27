@@ -1,3 +1,4 @@
+using AlphaZero.Modules.VideoUploading.Application;
 using AlphaZero.Modules.VideoUploading.Application.Streaming.Queries;
 using AlphaZero.Modules.VideoUploading.Application.Repositories;
 using Aspire.Shared;
@@ -38,10 +39,18 @@ public class DatabaseCloudFlareCdnVideoStreamingService(AWSResources resources, 
             ? $"http://{domain}/{video.PlaybackUrl}"
             : $"http://{domain}/streaming/{videoId}/master.m3u8";
 
+        var encryptionMethod = string.IsNullOrWhiteSpace(video.Metadata?.EncryptionMethod)
+            ? VideoEncryptionMethod.None.ToString()
+            : video.Metadata.EncryptionMethod;
+
+        var licenseUrl = string.Equals(encryptionMethod, VideoEncryptionMethod.None.ToString(), StringComparison.OrdinalIgnoreCase)
+            ? null
+            : $"/api/video/keys/{videoId}";
+
         var response = new StreamingInfoResponseDTO(
             url: streamingUrl,
-            encryptionMethod: "ClearKey",
-            licenseUrl: $"/api/video/keys/{videoId}");
+            encryptionMethod: encryptionMethod,
+            licenseUrl: licenseUrl);
 
         return response.ToErrorOr();
     }

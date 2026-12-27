@@ -6,7 +6,12 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 
 - **Authorization model:** every endpoint except the three `AllowAnonymous()` browse endpoints is wrapped in `AccessControl(permission, resourceArnFactory)`, evaluated by the global IAM preprocessor. The permission and resource ARN are listed per endpoint. Unless noted, errors are FastEndpoints `ProblemDetails`: `400` validation, `401` unauthenticated, `403` missing permission, `404` not found, `409` conflict, `422` unprocessable.
 - **Conditional/dev behavior:** no endpoint in this module is feature-flagged. The global `Testing:BypassIAM` config swaps `IAMPreprocessor` for `IAMDevPreprocessor`. `GetCourseCatalog`, `GetCourseOverview`, `GetCourseView` are anonymous but apply visibility rules (published-only / unpublished masked as 404). `GetCourseOverview` supports `ETag` / `If-None-Match` → `304`.
-- **Deferred from MVP:** lesson-specific community threads, comments, verified answers, moderation, and the Public Square (no Community module or endpoints in the MVP).
+- **Deferred from MVP:**
+  - Lesson-specific community threads, comments, verified answers, moderation, and the Public Square (no Community module or endpoints in the MVP; ADR-0016 P3).
+  - Video watch-progress sync, ≥80% watch + quiz-pass completion gate, and lesson drop-off analytics (ADR-0016 D0.1 — MVP uses the `VARBIT` completion bitmask only).
+  - Bulk/batch upload endpoints (ADR-0016 D0.4 — use existing single-file upload endpoints).
+  - `Grade` entity / `/courses/grades` taxonomy (ADR-0016 D0.5 — encode grade level in `Subject.Name` if desired).
+  - Per-asset / per-lesson editorial `ReviewStatus` (ADR-0016 D0.8 — MVP uses course-level QA only).
 - **Pagination:** `Page >= 1`, `PerPage` in `1..100` (defaults 1 / 10) on paged endpoints.
 - **Note:** `docs/api-audit/02-courses.md` is stale (old `/enrollements` spelling, missing endpoints, wrong response codes). This file reflects current source.
 
@@ -15,7 +20,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 | Method | Route | Auth | Purpose |
 |---|---|---|---|
 | POST | `/courses` | `courses:Create` (tenant) | Create draft course |
-| GET | `/courses` | `courses:View` (tenant) | List courses (paged) |
+| GET | `/courses` | `courses:View` (`az:course:{tid}:root`) | List courses (paged, filterable by `subjectId` & `status`) |
 | GET | `/courses/catalog` | Anonymous | Browse published catalog |
 | GET | `/courses/{Id}` | `courses:View` (course) | Admin course structure |
 | PUT | `/courses/{CourseId}` | `courses:Edit` (course) | Update course metadata |
@@ -76,11 +81,11 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 
 ### 2. `GET /courses`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/List/ListCourses.cs` (`ListCoursesEndpoint`)
-- **Purpose:** Paged tenant course list, optionally filtered by subject.
-- **Auth:** `courses:View` on `ResourceArn.Create("courses", tenantId, "*")`.
-- **Query:** `ListCoursesRequest { Guid? SubjectId, int Page = 1, int PerPage = 10 }` — `Page >= 1`, `PerPage` 1..100.
-- **Response:** `200 OK` `PagedResult<CourseSummaryDto>` where `CourseSummaryDto { Guid Id, string Title, string? Description, Guid SubjectId, string Status }`.
-- **Errors:** `400` paging validation; `401`; `403`.
+- **Purpose:** Paged tenant course list / manager review queue, optionally filtered by subject and status.
+- **Auth:** `courses:View` on `ResourceArn.ForServiceRoot("course", tenantId)` (`az:course:{tid}:root`).
+- **Query:** `ListCoursesRequest { Guid? SubjectId, string? Status, int Page = 1, int PerPage = 10 }` — `Page >= 1`, `PerPage` 1..100, `Status` optional (`Draft | UnderReview | Approved | Published | Archived`, case-insensitive; numeric or unknown values return `400`).
+- **Response:** `200 OK` `PagedResult<CourseSummaryDto>` where `CourseSummaryDto { Guid Id, string Title, string? Description, Guid SubjectId, string Status, string? RejectionReason, DateTime? RejectedOn }`.
+- **Errors:** `400` paging or status validation; `401`; `403`.
 
 ### 3. `GET /courses/catalog`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/Catalog/GetCourseCatalog.cs` (`GetCourseCatalogEndpoint`)
@@ -96,7 +101,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 - **Purpose:** Returns full course structure (sections → items → resources) for admin/edit views.
 - **Auth:** `courses:View` on `ResourceArn.ForCourse(tenantId, req.Id)`.
 - **Route:** `Guid Id`; `GetCourseQueryValidator` requires non-empty.
-- **Response:** `200 OK` `CourseResponse { Guid Id, string Title, string? Description, Guid SubjectId, string Status, List<SectionResponse> Sections }`; `SectionResponse { Guid Id, string Title, int Order, List<ItemResponse> Items }`; `ItemResponse { Guid Id, string Title, string Type, int Order, int BitIndex, List<ResourceResponse> Resources }`; `ResourceResponse { string Arn, string Type, int Order, JsonElement Metadata }`.
+- **Response:** `200 OK` `CourseResponse { Guid Id, string Title, string? Description, Guid SubjectId, string Status, List<SectionResponse> Sections, string? RejectionReason, DateTime? RejectedOn }`; `SectionResponse { Guid Id, string Title, int Order, List<ItemResponse> Items }`; `ItemResponse { Guid Id, string Title, string Type, int Order, int BitIndex, List<ResourceResponse> Resources }`; `ResourceResponse { string Arn, string Type, int Order, JsonElement Metadata }`.
 - **Errors:** `401`; `403`; `404` `Course.NotFound`.
 
 ### 5. `PUT /courses/{CourseId}`
@@ -316,7 +321,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 
 ### 29. `PATCH /courses/{CourseId}/approve`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/State/Approve.cs` (`ApproveCourseEndpoint`)
-- **Purpose:** Transitions `UnderReview` → `Approved`.
+- **Purpose:** Transitions `UnderReview` → `Approved`, clears any prior rejection feedback, and publishes `CourseApprovedIntegrationEvent` via the module outbox.
 - **Auth:** `courses:Approve` on `ResourceArn.ForCourse(tenantId, req.CourseId)`.
 - **Input:** `ApproveCourseRequest { Guid CourseId }` — NotEmpty.
 - **Response:** `204 No Content`.
@@ -324,9 +329,9 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 
 ### 30. `PATCH /courses/{CourseId}/reject`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/State/Reject.cs` (`RejectCourseEndpoint`)
-- **Purpose:** Rejects a course under review back to `Draft` with reason.
+- **Purpose:** Rejects a course under review back to `Draft`, persists trimmed `RejectionReason` and `RejectedOn` (cleared on next submit-for-review / approve / publish; ADR-0016 D0.8), and publishes `CourseRejectedIntegrationEvent` via the module outbox.
 - **Auth:** `courses:Reject` on `ResourceArn.ForCourse(tenantId, req.CourseId)`.
-- **Input:** `RejectCourseRequest { Guid CourseId, string Reason }` — `CourseId` NotEmpty, `Reason` NotEmpty.
+- **Input:** `RejectCourseRequest { Guid CourseId, string Reason }` — `CourseId` NotEmpty, `Reason` NotEmpty / non-whitespace.
 - **Response:** `204 No Content`.
 - **Errors:** `400` `Course.RejectionReason`; `401`; `403`; `404` `Course.NotFound`; `409` `Course.Status`.
 

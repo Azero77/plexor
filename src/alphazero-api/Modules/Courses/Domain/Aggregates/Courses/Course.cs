@@ -12,6 +12,9 @@ public class Course : TenantOwnedAggregate, ISoftDeletable
     public string? Description { get; private set; }
     public Guid SubjectId { get; private set; }
     public CourseStatus Status { get; private set; }
+    public string? RejectionReason { get; private set; }
+    public DateTime? RejectedOn { get; private set; }
+    public Guid? LastSubmittedBy { get; private set; }
     public int NextAvailableBitIndex { get; private set; }
 
     /// <summary>
@@ -235,12 +238,15 @@ public class Course : TenantOwnedAggregate, ISoftDeletable
         }
     }
 
-    public ErrorOr<Success> SubmitForReview()
+    public ErrorOr<Success> SubmitForReview(Guid? submittedBy = null)
     {
         if (Status != CourseStatus.Draft) return Error.Conflict("Course.Status", "Only draft courses can be reviewed.");
         if (_sections.Count == 0 || _sections.All(s => s.Items.Count == 0)) 
             return Error.Validation("Course.Empty", "Course must have content before review.");
         Status = CourseStatus.UnderReview;
+        RejectionReason = null;
+        RejectedOn = null;
+        LastSubmittedBy = submittedBy;
         return Result.Success;
     }
 
@@ -250,6 +256,9 @@ public class Course : TenantOwnedAggregate, ISoftDeletable
             return Error.Conflict("Course.Status", "Only courses under review can be approved.");
         
         Status = CourseStatus.Approved;
+        RejectionReason = null;
+        RejectedOn = null;
+        AddDomainEvent(new CourseApprovedDomainEvent(Id, TenantId, Title, LastSubmittedBy, DateTime.UtcNow));
         return Result.Success;
     }
 
@@ -257,15 +266,22 @@ public class Course : TenantOwnedAggregate, ISoftDeletable
     {
         if (Status != CourseStatus.UnderReview) 
             return Error.Conflict("Course.Status", "Only courses under review can be rejected.");
-        if(string.IsNullOrEmpty(reason))
+        if (string.IsNullOrWhiteSpace(reason))
             return Error.Validation("Course.RejectionReason", "Rejection reason is required.");
+        var trimmedReason = reason.Trim();
+        var rejectedOn = DateTime.UtcNow;
         Status = CourseStatus.Draft;
+        RejectionReason = trimmedReason;
+        RejectedOn = rejectedOn;
+        AddDomainEvent(new CourseRejectedDomainEvent(Id, TenantId, Title, LastSubmittedBy, trimmedReason, rejectedOn));
         return Result.Success;
     }
 
     internal ErrorOr<Success> Publish()
     {
         Status = CourseStatus.Published;
+        RejectionReason = null;
+        RejectedOn = null;
         AddDomainEvent(new CoursePublishedDomainEvent(Id));
         foreach (var plan in _plans.Where(plan => !plan.IsRemoved))
         {

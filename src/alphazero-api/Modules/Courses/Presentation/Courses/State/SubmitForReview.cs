@@ -48,7 +48,8 @@ public class SubmitForReviewEndpoint : Endpoint<SubmitForReviewRequest>
 
     public override async Task HandleAsync(SubmitForReviewRequest req, CancellationToken ct)
     {
-        var command = new SubmitCourseForReviewCommand(req.CourseId);
+        var submitterId = User.ToPrincipalDTO()?.PrincipalId ?? User.ToTenantUserDTO()?.UserId;
+        var command = new SubmitCourseForReviewCommand(req.CourseId, submitterId);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)

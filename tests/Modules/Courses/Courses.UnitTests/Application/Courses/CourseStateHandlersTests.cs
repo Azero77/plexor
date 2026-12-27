@@ -124,6 +124,33 @@ public class CourseStateHandlersTests
         // Assert
         result.IsError.Should().BeFalse();
         course.Status.Should().Be(CourseStatus.Draft);
+        course.RejectionReason.Should().Be("Incomplete content");
+        course.RejectedOn.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task SubmitForReview_Should_RecordSubmitter_AndClearRejectionFeedback()
+    {
+        // Arrange
+        var submitterId = Guid.NewGuid();
+        var course = Course.Create(Guid.NewGuid(), Guid.NewGuid(), "Title", "Desc", Guid.NewGuid()).Value;
+        course.AddSection("S1");
+        course.Sections.First().AddItem(Guid.NewGuid(), "L1", "Video", course.AllocateNextBitIndex(), new[] { new VideoCurriculumResource(Guid.NewGuid(), 0, Guid.NewGuid(), 120) });
+        course.SubmitForReview(Guid.NewGuid());
+        course.Reject("Needs fixes");
+
+        SetupQuery(course.Id, course);
+        var command = new SubmitCourseForReviewCommand(course.Id, submitterId);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeFalse();
+        course.Status.Should().Be(CourseStatus.UnderReview);
+        course.LastSubmittedBy.Should().Be(submitterId);
+        course.RejectionReason.Should().BeNull();
+        course.RejectedOn.Should().BeNull();
     }
 
     [Fact]

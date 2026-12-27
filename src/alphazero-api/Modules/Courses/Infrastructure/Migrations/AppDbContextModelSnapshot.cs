@@ -43,11 +43,21 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("LastSubmittedBy")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("NextAvailableBitIndex")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("OnDeleted")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RejectedOn")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
 
                     b.Property<string>("Status")
                         .IsRequired()

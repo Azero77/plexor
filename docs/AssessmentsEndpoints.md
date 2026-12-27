@@ -1,7 +1,7 @@
 # Assessments Module — HTTP Endpoints
 
 Source of truth: `src/alphazero-api/Modules/Assessments/Presentation`.
-The module exposes **6 HTTP endpoints**, all FastEndpoints classes discovered by `MapModulesEndpoint` (`AlphaZero.API/Program.cs`), which scans the module's Presentation assembly for `IEndpoint` implementations. There are no SignalR hubs, minimal APIs, or other HTTP surfaces in this module.
+The module exposes **9 HTTP endpoints**, all FastEndpoints classes discovered by `MapModulesEndpoint` (`AlphaZero.API/Program.cs`), which scans the module's Presentation assembly for `IEndpoint` implementations. There are no SignalR hubs, minimal APIs, or other HTTP surfaces in this module.
 
 Module registration (`AssessmentsModule.cs`):
 - Global: registers Assessments DbContext (schema `Assessments`) and singleton `IAssessmentsModule`.
@@ -12,10 +12,13 @@ Module registration (`AssessmentsModule.cs`):
 
 | Method | Route | Auth | Purpose |
 |---|---|---|---|
-| POST | `/assessments` | Permission `assessments:Create` on tenant ARN | Create an assessment (Draft) with optional initial content |
-| GET | `/assessments` | Anonymous | List assessments in the current tenant (paginated) |
-| GET | `/assessments/{Id}` | Anonymous | Get an assessment, optionally a specific content version |
-| PUT | `/assessments/{AssessmentId}/content` | Permission `assessments:Edit` on assessment ARN | Add a new content version snapshot |
+| POST | `/assessments` | Permission `assessments:Create` on tenant ARN | Create an MCQ assessment (`Draft`) with optional initial content |
+| GET | `/assessments` | Permission `assessments:View` on `az:assessment:{tid}:root` | List assessments in the current tenant (staff-only, paginated, optional `status` filter) |
+| GET | `/assessments/{Id}` | Permission `assessments:View` on `az:assessment:{tid}:assessment/{Id}` | Get an assessment, optionally a specific content version (staff-only) |
+| PUT | `/assessments/{AssessmentId}` | Permission `assessments:Edit` on `az:assessment:{tid}:assessment/{AssessmentId}` | Update assessment metadata (`title`, `description`, `passingScore`) |
+| PUT | `/assessments/{AssessmentId}/content` | Permission `assessments:Edit` on `az:assessment:{tid}:assessment/{AssessmentId}` | Add a new content version snapshot |
+| PATCH | `/assessments/{AssessmentId}/publish` | Permission `assessments:Publish` on `az:assessment:{tid}:assessment/{AssessmentId}` | Publish a `Draft` assessment (`Teacher`/`TenantCourseManager` only) |
+| PATCH | `/assessments/{AssessmentId}/archive` | Permission `assessments:Archive` on `az:assessment:{tid}:assessment/{AssessmentId}` | Archive a `Draft` or `Published` assessment (`Teacher`/`TenantCourseManager` only) |
 | GET | `/assessments/submissions` | Permission `assessments:ViewSubmissions` on assessment or tenant ARN | List non-in-progress submissions (paginated, filterable) |
 | POST | `/assessments/submissions/{SubmissionId}/submit` | Permission `assessments:Submit` on submission ARN | Submit answers, grade automatically, or mark for manual review |
 
@@ -25,7 +28,7 @@ Module registration (`AssessmentsModule.cs`):
 - **Authorization implementation:** Protected endpoints use `AccessControl(action, request, tenantId => ResourceArn...)` metadata, enforced by the global `IAMPreprocessor` before the handler.
   - Missing/invalid authentication, missing tenant context (`Auth.TenantMissing`), or failed permission evaluation returns **403 Forbidden** via `SendForbiddenAsync`. The endpoint summaries/docs mention `401` for unauthenticated requests, but the actual preprocessor returns 403. `401` is only reachable if IAM is bypassed (`Testing:BypassIAM=true`) and a handler returns `Tenant.NotFound`.
   - When `Testing:BypassIAM=true` (configuration), `IAMDevPreprocessor` skips permission evaluation entirely.
-- **Anonymous endpoints:** `GET /assessments` and `GET /assessments/{Id}` call `AllowAnonymous()` and carry no `AccessControl` metadata, so IAM does not challenge them.
+- **No anonymous endpoints (ADR-0017 D2.4):** `GET /assessments` and `GET /assessments/{Id}` are staff-only (`assessments:View`). Students never call `GET /assessments/{Id}`.
 - **Tenant resolution:** `HttpTenantProvider` uses the `tid` JWT claim first, then the `X-TenantId` header. Data access has global tenant/soft-delete filters; with no resolvable tenant, reads return empty/404.
 - **Error body shape:** Errors returned by handlers via `SendErrorResponseAsync` use the unified body:
   ```json
@@ -44,29 +47,29 @@ Module registration (`AssessmentsModule.cs`):
 
 - **Endpoint:** `POST /assessments`
 - **Class / file:** `CreateAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Create/CreateAssessment.cs`
-- **Purpose:** Creates a new assessment in `Draft` status with metadata and, optionally, an initial content version. Returns the new ID.
-- **Auth:** Permission `assessments:Create` on `ResourceArn.ForTenant(tenantId)` (`az:tenant:global:tenant/{tenantId}`). Uses tenant resolved from request context.
+- **Purpose:** Creates a new MCQ assessment in `Draft` status with metadata and, optionally, an initial content version. Returns the new ID.
+- **Auth:** Permission `assessments:Create` on `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenant/{tenantId}`). Uses tenant resolved from request context.
 - **Request body:** `CreateAssessmentRequest`
   | Field | Type | Notes / validation |
   |---|---|---|
   | `title` | `string` | Required, non-empty, max 256 (`CreateAssessmentCommandValidator`); domain also rejects blank (`Assessment.Title`). |
   | `description` | `string?` | Optional (DB max 1024). |
-  | `type` | `string` | Required, case-insensitive enum name: `MCQ`, `Handwritten`, `Hybrid`. |
+  | `type` | `string` | Required, case-insensitive enum name: `MCQ`, `Handwritten`, `Hybrid`. Only `MCQ` is supported in MVP (D0.9). |
   | `passingScore` | `decimal` | Required; `>= 0`. |
-  | `initialContent` | `AssessmentContent?` | Optional. `{ version: string = "1.0", items: AssessmentItem[] }`; see content shape below. |
+  | `initialContent` | `AssessmentContent?` | Optional. `{ version: string = "1.0", items: AssessmentItem[] }`; content validation errors are propagated. |
 - **Response:** `201 Created`, body `{ "id": "guid" }` (`CreateAssessmentResponse(Guid Id)`), `Location: /assessments/{id}`.
 - **Notable errors:**
-  - `400` — validation: title empty/too long, negative passing score, invalid type; domain `Assessment.Title`, `Assessment.PassingScore`. (Content validation errors for `initialContent` are *not* propagated in the handler — the `UpdateContent` result is discarded; for `Hybrid`, creating a validator throws `NotImplementedException`, producing `500`.)
+  - `400` — validation: title empty/too long, negative passing score, invalid type; `Assessment.UnsupportedType` for `Handwritten`/`Hybrid` (D0.9); `Assessment.Content` when `initialContent` contains non-MCQ questions.
   - `403` — unauthenticated, missing tenant context, or missing `assessments:Create`.
   - `401` — only if IAM bypassed and `Tenant.NotFound` returned by handler.
-- **Notes:** No publish endpoint exists here; the assessment remains `Draft`.
+- **Notes:** LaTeX/math formatting stays opaque client-rendered `renderData` (D0.9).
 
 ### 2. Get assessment
 
 - **Endpoint:** `GET /assessments/{Id}`
 - **Class / file:** `GetAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Get/GetAssessmentEndpoint.cs`
-- **Purpose:** Returns assessment metadata plus its current content snapshot, or a specific content version when `version` is supplied.
-- **Auth:** Anonymous (`AllowAnonymous()`); tenant resolved from `tid` claim or `X-TenantId` header for scoping.
+- **Purpose:** Returns assessment metadata plus its current content snapshot, or a specific content version when `version` is supplied. Staff-only (D2.4).
+- **Auth:** Permission `assessments:View` on `ResourceArn.ForAssessment(tenantId, id)` (`az:assessment:{tenantId}:assessment/{id}`).
 - **Request inputs:** `GetAssessmentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|
@@ -74,6 +77,7 @@ Module registration (`AssessmentsModule.cs`):
   | Query | `version` | `int?` | Optional 1-based content version number. |
 - **Response:** `200 OK`, `AssessmentDetailsDto`: `id (Guid)`, `title (string)`, `description (string?)`, `type (string: MCQ|Handwritten|Hybrid)`, `passingScore (decimal)`, `status (string: Draft|Published|Archived)`, `versionNumber (int)`, `content (AssessmentContent?)`.
 - **Notable errors:**
+  - `403` — unauthenticated, missing tenant context, or missing `assessments:View` (Students are rejected).
   - `404` — `Assessment.NotFound`; `Assessment.VersionNotFound` when a requested version does not exist.
   - `400` — binding error for malformed `id`/`version` (ProblemDetails).
 - **Notes:** `versionNumber` is `0` and `content` is `null` when no current version/content exists. Version not found is represented internally with `-1` but converted to `404`.
@@ -82,38 +86,84 @@ Module registration (`AssessmentsModule.cs`):
 
 - **Endpoint:** `GET /assessments`
 - **Class / file:** `ListAssessmentsEndpoint` — `Presentation/Endpoints/Assessments/List/ListAssessmentsEndpoint.cs`
-- **Purpose:** Returns a paginated list of assessments for the resolved tenant, ordered by title.
-- **Auth:** Anonymous (`AllowAnonymous()`); tenant resolved from `tid` claim or `X-TenantId` header.
+- **Purpose:** Returns a paginated list of assessments for the resolved tenant, ordered by title, optionally filtered by status. Staff-only (D2.4).
+- **Auth:** Permission `assessments:View` on `ResourceArn.ForServiceRoot("assessment", tenantId)` (`az:assessment:{tenantId}:root`).
 - **Request inputs (query):** `ListAssessmentsRequest`
   | Field | Type | Default | Notes |
   |---|---|---|---|
-  | `page` | `int` | `1` | No FluentValidation/pagination constraint applied. |
-  | `perPage` | `int` | `10` | No FluentValidation/pagination constraint applied. |
+  | `status` | `string?` | `null` | Optional case-insensitive `AssessmentStatus`: `Draft`, `Published`, `Archived`. Invalid values return `400`. |
+  | `page` | `int` | `1` | Must be `>= 1`. |
+  | `perPage` | `int` | `10` | Must be in `1..100`. |
 - **Response:** `200 OK`, `PagedResult<AssessmentDto>` where each item is `id (Guid)`, `title (string)`, `description (string?)`, `type (string)`, `passingScore (decimal)`, `status (string)`.
-- **Notable errors:** None from handler; returns `200` with empty items when no tenant/assessments. Invalid query binding yields `400`.
-- **Notes:** Sorting is `OrderBy(a => a.Title)`. There is no status/type filter.
+- **Notable errors:**
+  - `400` — invalid `page`, `perPage`, or `status`.
+  - `403` — unauthenticated, missing tenant context, or missing `assessments:View` (Students are rejected).
+- **Notes:** Sorting is `OrderBy(a => a.Title)`.
 
-### 4. Update assessment content
+### 4. Update assessment metadata
+
+- **Endpoint:** `PUT /assessments/{AssessmentId}`
+- **Class / file:** `UpdateAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Update/UpdateAssessmentEndpoint.cs`
+- **Purpose:** Updates title, description, and passing score of a non-archived assessment.
+- **Auth:** Permission `assessments:Edit` on `ResourceArn.ForAssessment(tenantId, assessmentId)`.
+- **Request inputs:** `UpdateAssessmentRequest`
+  | Location | Field | Type | Notes |
+  |---|---|---|---|
+  | Route | `assessmentId` | `Guid` | Required, non-empty. |
+  | Body | `title` | `string` | Required, non-empty, max 256. |
+  | Body | `description` | `string?` | Optional, max 1024. |
+  | Body | `passingScore` | `decimal` | Required, `>= 0`. |
+- **Response:** `204 No Content`.
+- **Notable errors:**
+  - `400` — validation failure.
+  - `403` — missing `assessments:Edit`.
+  - `404` — `Assessment.NotFound`.
+  - `409` — `Assessment.Status` if `Archived`.
+
+### 5. Update assessment content
 
 - **Endpoint:** `PUT /assessments/{AssessmentId}/content`
 - **Class / file:** `UpdateAssessmentContentEndpoint` — `Presentation/Endpoints/Assessments/UpdateContent/UpdateAssessmentContent.cs`
-- **Purpose:** Appends a new immutable content version snapshot to an existing assessment and makes it current.
+- **Purpose:** Appends a new immutable content version snapshot to an existing MCQ assessment and makes it current.
 - **Auth:** Permission `assessments:Edit` on `ResourceArn.ForAssessment(tenantId, assessmentId)` (`az:assessment:{tenantId}:assessment/{assessmentId}`).
 - **Request inputs:** `UpdateAssessmentContentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|
   | Route | `assessmentId` | `Guid` | Required, non-empty (`UpdateAssessmentContentCommandValidator`). |
-  | Body | `content` | `AssessmentContent` | Required, non-null. Shape: `{ version: string (default "1.0"), items: AssessmentItem[] }`. |
+  | Body | `content` | `AssessmentContent` | Required, non-null. Shape: `{ version: string = "1.0", items: AssessmentItem[] }`. |
 
   `AssessmentItem`: `{ id: string, type: "Paragraph"|"Question" (enum), renderData: object (ignored by backend), questionType?: "MCQ"|"Handwritten"|"Voice"|"Video", points?: decimal, gradingData?: { choices?: [{ id, renderData }], correctChoiceId?: string, shuffleOptions: bool, rubric?: string, aiHint?: string } }`.
-- **Response:** `204 No Content` (no body). Increments version number (`existing count + 1`) and sets it as `CurrentVersionId`.
+- **Response:** `204 No Content` (no body). Increments version number sequentially (`1, 2, 3...`) — `AssessmentRepository.GetByIdAsync` includes `Versions` — and sets it as `CurrentVersionId`.
 - **Notable errors:**
-  - `400` — validation (`AssessmentId` empty, `Content` null) and content validation: `Assessment.Content` when a question type doesn't match the assessment type (`MCQ` only allows `MCQ` questions; `Handwritten` only `Handwritten`).
+  - `400` — validation (`AssessmentId` empty, `Content` null); `Assessment.UnsupportedType` for `Handwritten`/`Hybrid` assessments (D0.9); `Assessment.Content` when a question type doesn't match `MCQ`.
   - `403` — unauthenticated, missing/invalid tenant, or missing `assessments:Edit`.
   - `404` — `Assessment.NotFound`.
   - `409` — `Assessment.Status` ("Cannot update content of an archived assessment.").
-  - `500` — component validator mismatch (`Assessment.ValidatorMismatch` is `Unexpected`) or `Hybrid` assessment: `HybridAssessmentValidator.AssessmentType` throws `NotImplementedException`.
-- **Notes:** Assessment must already exist; there is no endpoint here to create submissions or publish assessments.
+
+### 6. Publish assessment
+
+- **Endpoint:** `PATCH /assessments/{AssessmentId}/publish`
+- **Class / file:** `PublishAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Publish/PublishAssessmentEndpoint.cs`
+- **Purpose:** Transitions an assessment from `Draft` to `Published` (D0.10). No `UnderReview`/`Approved` sub-workflow in MVP.
+- **Auth:** Permission `assessments:Publish` on `ResourceArn.ForAssessment(tenantId, assessmentId)` (`Teacher` and `TenantCourseManager` only; excluded from `CourseWorker`).
+- **Response:** `204 No Content`.
+- **Notable errors:**
+  - `400` — `Assessment.NoContent` if no content version or no question items exist.
+  - `403` — missing `assessments:Publish` (`CourseWorker` gets `403`).
+  - `404` — `Assessment.NotFound`.
+  - `409` — `Assessment.Status` if not currently `Draft` (`Published` or `Archived`).
+
+### 7. Archive assessment
+
+- **Endpoint:** `PATCH /assessments/{AssessmentId}/archive`
+- **Class / file:** `ArchiveAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Archive/ArchiveAssessmentEndpoint.cs`
+- **Purpose:** Transitions an assessment from `Draft` or `Published` to `Archived` (D0.10).
+- **Auth:** Permission `assessments:Archive` on `ResourceArn.ForAssessment(tenantId, assessmentId)` (`Teacher` and `TenantCourseManager` only; excluded from `CourseWorker`).
+- **Response:** `204 No Content`.
+- **Notable errors:**
+  - `403` — missing `assessments:Archive` (`CourseWorker` gets `403`).
+  - `404` — `Assessment.NotFound`.
+  - `409` — `Assessment.Status` if already `Archived`.
 
 ---
 

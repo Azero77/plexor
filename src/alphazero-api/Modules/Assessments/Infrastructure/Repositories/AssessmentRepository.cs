@@ -14,7 +14,9 @@ public class AssessmentRepository : BaseRepository<AppDbContext, Assessment>, IA
 
     public async Task<Assessment?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        return await _context.Assessments.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+        return await _context.Assessments
+            .Include(a => a.Versions)
+            .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
     }
 
     public async Task<Assessment?> GetByIdWithCurrentVersionAsync(Guid id, CancellationToken cancellationToken = default)

@@ -82,9 +82,15 @@ public class AssessmentQueryService : IAssessmentQueryService
             result.Version?.Content);
     }
 
-    public async Task<PagedResult<AssessmentDto>> ListAssessmentsAsync(int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<AssessmentDto>> ListAssessmentsAsync(int page, int perPage, string? status = null, CancellationToken cancellationToken = default)
     {
         var query = _context.Set<Assessment>().AsNoTracking();
+
+        if (!string.IsNullOrEmpty(status) && Enum.TryParse<AssessmentStatus>(status, true, out var parsedStatus))
+        {
+            query = query.Where(a => a.Status == parsedStatus);
+        }
+
         var totalCount = await query.CountAsync(cancellationToken);
 
         var items = await query

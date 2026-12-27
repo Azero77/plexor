@@ -1,14 +1,16 @@
 using AlphaZero.Modules.Assessments.Application.Assessments.Queries.GetAssessment;
 using AlphaZero.Modules.Assessments.Presentation;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Assessments.Presentation.Endpoints.Assessments.Get;
 
-public record GetAssessmentRequest 
-{ 
-    public Guid Id { get; init; } 
+public record GetAssessmentRequest
+{
+    public Guid Id { get; init; }
     public int? Version { get; init; }
 }
 
@@ -17,8 +19,9 @@ public class GetAssessmentSummary : Summary<GetAssessmentEndpoint>
     public GetAssessmentSummary()
     {
         Summary = "Retrieves a specific assessment by ID";
-        Description = "Returns full details of an assessment including its current content snapshot or a specific version.";
+        Description = "Returns full details of an assessment including its current content snapshot or a specific version. Staff-only.";
         Response<AssessmentDetailsDto>(200, "Assessment details retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Unauthenticated, missing tenant, or missing assessments:View permission)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Assessment or version not found (Assessment.NotFound, Assessment.VersionNotFound)");
     }
 }
@@ -35,7 +38,7 @@ public class GetAssessmentEndpoint : Endpoint<GetAssessmentRequest, AssessmentDe
     public override void Configure()
     {
         Get("/assessments/{Id}");
-        AllowAnonymous(); // For this demo
+        this.AccessControl("assessments:View", (req, tenantId) => ResourceArn.ForAssessment(tenantId, req.Id));
         Description(d => d.WithTags("Assessments"));
         Summary(new GetAssessmentSummary());
     }

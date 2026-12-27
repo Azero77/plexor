@@ -1,6 +1,6 @@
 # Library Module HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Library/Presentation/Endpoints/**` (19 endpoints).
+Source of truth: `src/alphazero-api/Modules/Library/Presentation/Endpoints/**` (23 endpoints).
 `LibraryModule.cs` wires persistence, outbox, and consumers; it does not add or conditionally map HTTP routes. All endpoints are FastEndpoints classes registered unconditionally; **no endpoint is feature-flagged/conditional** and **none is anonymous**. Every route uses `AccessControl(permission, resourceArn)` and therefore requires authentication plus the listed permission on either the tenant ARN (`ResourceArn.ForTenant(tenantId)`) or a library ARN (`ResourceArn.ForLibrary(tenantId, libraryId)`).
 
 Common status behavior: validation/domain validation failures → `400 ProblemDetails`; unauthenticated or `Tenant.NotFound` → `401`; missing permission / tenant mismatch / forbidden domain errors → `403`; missing resource → `404`; state conflicts → `409`. Error responses use `Microsoft.AspNetCore.Mvc.ProblemDetails`.
@@ -22,8 +22,12 @@ Common status behavior: validation/domain validation failures → `400 ProblemDe
 | POST | `/library/access-codes/sell` | `library:SellCodes` / owning library (or tenant for unassigned admin code) | Record point-of-sale sale (incl. late sale on unsold `Redeemed`) |
 | POST | `/library/access-codes/void` | `library:ManageInventory` / tenant (`LibraryManager` only) | Void a single access code |
 | POST | `/library/access-codes/batches/{BatchId}/void` | `library:ManageInventory` / tenant (+ owning library check in handler) | Recall/void an entire batch |
+| GET | `/library/access-codes/search` | `library:SellCodes` / library if `libraryId`, else tenant | POS code lookup (exact hash match only; zero plaintext/hash fields) |
+| GET | `/library/libraries/{LibraryId}/access-codes` | `library:Audit` / library | List library access code summaries (paginated, hashed-only invariant) |
+| GET | `/library/access-codes/batches/{BatchId}` | `library:Audit` / owning library or tenant | Get batch lifecycle status counts |
 | POST | `/library/redeem` | `courses:Enroll` / tenant | Redeem a code for the logged-in user |
-| GET | `/library/libraries/{LibraryId}/audit-logs`<br>`/library/audit-logs` | `library:Audit` / library | Redemption audit logs (paginated) |
+| GET | `/library/libraries/{LibraryId}/audit-logs` | `library:Audit` / library | Redemption audit logs (paginated) |
+| GET | `/library/audit-logs` | `library:Audit` / library if `libraryId`, else tenant | Append-only inventory audit logs across all actions (paginated) |
 | GET | `/library/analytics/funnel` | `library:Audit` / library if `LibraryId`, else tenant | Access-code lifecycle funnel |
 | GET | `/library/analytics/revenue` | `library:Audit` / library if `LibraryId`, else tenant | Revenue by period/currency |
 | GET | `/library/analytics/fraud-queue` | `library:Audit` / library if `LibraryId`, else tenant | Fraud flags |
@@ -141,14 +145,48 @@ Common status behavior: validation/domain validation failures → `400 ProblemDe
 
 ---
 
-## Redemption Audit Logs
+## Access Codes — Search & Inventory Reads (Hashed-Only Invariant)
 
-### GET `/library/libraries/{LibraryId}/audit-logs` and GET `/library/audit-logs`
+Access codes are stored **hashed only**. Plaintext is returned once at mint time and is never stored, logged, or returned in any read/search DTO. `AccessCodeSummaryDto` contains zero plaintext or hash fields: `{ Id, BatchId?, LibraryId?, TargetResourceArn, Status, FaceValue, Currency, SoldAt?, RedeemedAt?, VoidedAt? }`.
+
+### GET `/library/access-codes/search`
+- **Endpoint:** `.../Endpoints/AccessCodes/SearchAccessCodes/SearchAccessCodesEndpoint.cs` (`SearchAccessCodesEndpoint`)
+- **Auth:** `library:SellCodes` on `ResourceArn.ForLibrary(tenantId, LibraryId)` when `LibraryId` is supplied, otherwise `ResourceArn.ForTenant(tenantId)`. Library-scoped Workers must pass their own `libraryId` (omitting `libraryId` or passing another library returns `403`).
+- **Request query (`SearchAccessCodesRequest`):** `LibraryId: Guid?`, `RawCode: string?` (exact hash-normalized match only via `IPasswordHasher.HashPassword`; never substring/LIKE/prefix search and never logged), `BatchId: Guid?`, `Status: string?` (`Minted|Distributed|Sold|Redeemed|Voided|Expired`), `Page: int = 1`, `PerPage: int = 25` (`1..100`).
+- **Response:** `200 OK`, `PagedResult<AccessCodeSummaryDto>`.
+- **Errors:** `400` validation (empty GUID, invalid `Status`, invalid paging); `401`; `403` missing permission or cross-library access.
+
+### GET `/library/libraries/{LibraryId}/access-codes`
+- **Endpoint:** `.../Endpoints/AccessCodes/GetLibraryAccessCodes/GetLibraryAccessCodesEndpoint.cs` (`GetLibraryAccessCodesEndpoint`)
+- **Auth:** `library:Audit` on `ResourceArn.ForLibrary(tenantId, LibraryId)`.
+- **Request:** `LibraryId: Guid` route; query `Status: string?`, `BatchId: Guid?`, `Page: int = 1`, `PerPage: int = 25` (`1..100`).
+- **Response:** `200 OK`, `PagedResult<AccessCodeSummaryDto>`.
+- **Errors:** `400` validation; `401`; `403`.
+
+### GET `/library/access-codes/batches/{BatchId}`
+- **Endpoint:** `.../Endpoints/AccessCodes/GetBatchStatus/GetBatchStatusEndpoint.cs` (`GetBatchStatusEndpoint`)
+- **Auth:** `library:Audit` on tenant ARN at endpoint level; handler re-evaluates `library:Audit` against the owning library ARN when the batch is library-bound.
+- **Request:** `BatchId: Guid` route.
+- **Response:** `200 OK`, `BatchStatusDto { BatchId, LibraryId?, TargetResourceArn, TotalCodes, Minted, Distributed, Sold, Redeemed, Voided, Expired, CreatedAt }`.
+- **Errors:** `400` empty `BatchId`; `401`; `403`; `404` `Batch.NotFound`.
+
+---
+
+## Audit Logs
+
+### GET `/library/libraries/{LibraryId}/audit-logs`
 - **Endpoint:** `.../Endpoints/RedemptionAuditLogs/GetRedemptionLogsEndpoint.cs` (`GetRedemptionLogsEndpoint`)
-- **Auth:** `library:Audit` on `ResourceArn.ForLibrary(tenantId, LibraryId.GetValueOrDefault())`. Both routes point to the same handler; `LibraryId` is expected from the route or query string and is required by validation (`400` if absent/empty).
-- **Request query (`GetRedemptionLogsRequest`):** `LibraryId: Guid?`, `From: DateOnly?`, `To: DateOnly?`, `Page: int = 1`, `PageSize: int = 50`. Validation: `LibraryId` non-empty/required (endpoint and query validators).
+- **Auth:** `library:Audit` on `ResourceArn.ForLibrary(tenantId, LibraryId)`.
+- **Request:** `LibraryId: Guid` route (required, non-empty); query `From: DateOnly?`, `To: DateOnly?`, `Page: int = 1`, `PageSize: int = 50`.
 - **Response:** `200 OK`, `PagedResult<RedemptionAuditLogDto>` where `RedemptionAuditLogDto { Id: Guid, AccessCodeId: Guid, LibraryId: Guid?, RedeemedByUserId: Guid, StrategyId: string, TargetResourceArn: string, RedeemedAt: DateTime, IpAddress: string?, DeviceFingerprint: string? }`.
 - **Errors:** `400` missing/empty `LibraryId`; `401`; `403`.
+
+### GET `/library/audit-logs`
+- **Endpoint:** `.../Endpoints/AuditLogs/GetAuditLogsEndpoint.cs` (`GetAuditLogsEndpoint`)
+- **Auth:** `library:Audit` on `ResourceArn.ForLibrary(tenantId, LibraryId)` when `LibraryId` is supplied, otherwise `ResourceArn.ForTenant(tenantId)` (tenant-wide across all libraries).
+- **Request query (`GetAuditLogsRequest`):** `LibraryId: Guid?`, `Action: string?` (`Generated|Distributed|Sold|Redeemed|Voided|Expired`; `Generated` maps to stored `"Minted"` action), `From: DateOnly?`, `To: DateOnly?`, `Page: int = 1`, `PerPage: int = 50` (`1..100`).
+- **Response:** `200 OK`, `PagedResult<LibraryAuditLogDto>` where `LibraryAuditLogDto { Id: Guid, EventId: Guid, AggregateId: Guid, LibraryId: Guid?, ActorUserId: Guid?, Action: string, Payload: JsonElement, OccurredAt: DateTime }`.
+- **Errors:** `400` validation (empty `LibraryId`, invalid `Action`, invalid paging); `401`; `403`.
 
 ---
 

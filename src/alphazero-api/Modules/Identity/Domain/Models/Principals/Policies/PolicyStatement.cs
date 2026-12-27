@@ -14,6 +14,7 @@ public class PolicyStatement
     public IConditionNode? Condition { get; private set; }
 
     private PolicyStatement() { } // EF and JSON
+    [System.Text.Json.Serialization.JsonConstructor]
     public PolicyStatement(string sid, List<string> actions, bool effect, List<ResourcePattern> resources, IConditionNode? condition = null)
     {
         Sid = sid;

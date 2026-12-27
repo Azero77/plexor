@@ -42,6 +42,7 @@ public static class DependencyInjection
         //they are public because it is used by fast endpoint middleware in the api scope
         services.AddScoped<IManagedPolicyRepository, ManagedPolicyRepository>();
         services.AddScoped<IPrincipalRepository, PrincipalRepository>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Principals.Queries.ListPrincipals.IPrincipalQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.PrincipalQueryService>();
         services.AddScoped<IRepository<TenantUser>,TenantUserRepository>(); 
         services.AddScoped<ITenantUserPrincipalAssignmentRepository, TenantUserPrincipalAssignmentRepository>();
         services.Decorate<ITenantUserPrincipalAssignmentRepository, CachingTenantUserPrincipalAssignmentRepository>();

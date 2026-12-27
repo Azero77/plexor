@@ -83,7 +83,7 @@ public sealed class ManagePrincipalsPermissionEvaluator : IPermissionEvaluator
         return Result.Success;
     }
 
-    private static bool IsPlatformScope(ResourcePattern scope) =>
+    public static bool IsPlatformScope(ResourcePattern scope) =>
         scope.TenantIdString == "*" ||
         string.Equals(scope.TenantIdString, ResourceArn.GlobalTenant, StringComparison.OrdinalIgnoreCase);
 

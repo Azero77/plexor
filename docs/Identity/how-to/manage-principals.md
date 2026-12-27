@@ -1,69 +1,86 @@
-# How to Manage Principals & Roles
+# How to Manage Principals & Policies
 
-AlphaZero provides a flexible system for creating roles and assigning them to users at various levels of granularity.
+AlphaZero models two distinct security actors (per ADR-0017 D1.2):
+- **IAM Principals (`PrincipalType.User`, non-null `PrincipalScope`)** — local staff/admin/operator accounts created via `POST /identity/principals`, authenticated via `POST /identity/auth/login-principal`, and authorized by attached managed/inline policies bounded by `PrincipalScope`.
+- **Global / `TenantUser` identities (Keycloak)** — students and families who exchange an external JWT via `POST /identity/auth/exchange-tenant-token`. Managed `PrincipalType.Role` templates (`PrincipalScope == null`) are attached to `TenantUser` internally by enrollment/redemption consumers; there are no HTTP role-assignment endpoints in MVP.
 
-## 1. Creating a Principal Template (Role)
-Roles are created as **Principal Templates**. These templates have no predefined scope; they are generic containers for `ManagedPolicies`.
+## 1. Creating a Scoped Staff Principal (`User`)
+Use `POST /identity/principals` with a required `password` (minimum 8 characters) and a `principalScope` that does not exceed the caller's own scope.
 
 ```bash
-# Example: Creating a 'CourseEditor' role
+# Example: Creating a tenant-scoped Teacher user principal
 POST /identity/principals
 {
-  "Username": "CourseEditorTemplate",
-  "Name": "Course Editor",
-  "PrincipalType": "Role",
-  "PrincipalScope": null
+  "username": "teacher-math-101",
+  "password": "ChangeMe123!",
+  "name": "Math 101 Teacher",
+  "principalType": "User",
+  "principalScope": "az:*:<tenant-id>:*"
 }
 ```
 
-## 2. Attaching Policies
-Once a principal is created, you attach `ManagedPolicies` to it.
+> Platform operators (`tid: 00000000-0000-0000-0000-000000000000`) pass `X-TenantId: <tenant-id>` to provision an academy's initial `TenantAdmin`. Tenant-scoped callers receive `403` if they attempt to supply `az:*:*:*`, `global`, or another tenant's scope.
+
+## 2. Creating a Principal Template (`Role`)
+Managed templates (`PrincipalScope: null`) cannot log in directly. The `password` field is still required by the endpoint validator.
 
 ```bash
-# Attach the 'CourseWorkerAccess' managed policy to the new role
+# Example: Creating a 'CourseEditor' role template
+POST /identity/principals
+{
+  "username": "CourseEditorTemplate",
+  "password": "TemplatePassword123!",
+  "name": "Course Editor",
+  "principalType": "Role",
+  "principalScope": null
+}
+```
+
+## 3. Attaching Policies
+Attach a **Managed Policy** to a principal. Tenant-scoped callers may only attach `TenantAssignable` policies (`TeacherAccess`, `CourseWorkerAccess`, `TenantSupportAccess`, etc.); attempting to attach a `Platform` policy (`SuperAdminAccess`, `TenantsManagerAccess`, `PlatformFinanceAccess`, `AppSupportAccess`) returns `403`.
+
+```bash
+# Attach the 'CourseWorkerAccess' managed policy to the principal
 POST /identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}
 ```
 
-## 3. Assigning a Principal to a User
-This is where you grant actual access by "binding" a principal to a user for a specific resource.
+To detach a managed policy:
 
 ```bash
-# Assign 'CourseEditor' to 'Ali' for 'Math 101'
-POST /identity/principals/assignments
-{
-  "TenantUserId": "...",
-  "PrincipalId": "...",
-  "ResourceArn": "az:courses:T1:course/math-101"
-}
+DELETE /identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}
 ```
 
-### Effective Permissions
-Once assigned, Ali will have all permissions defined in the `CourseEditor` role, but **ONLY** when interacting with `az:courses:T1:course/math-101` or its children.
-
----
-
 ## 4. Granting Surgical Overrides (Inline Policies)
-Sometimes you need to give a specific user an extra permission without modifying the global role. Use **Inline Policies**.
+Inline policy statement `resources` must stay within the caller's own `PrincipalScope` (otherwise `403`).
 
 ```bash
-# Give Ali permission to delete math-101 (an exception)
+# Grant access to a specific course within the tenant
 POST /identity/principals/{PrincipalId}/policies/inline
 {
-  "PolicyName": "DeleteException",
-  "Statements": [
+  "policyName": "CourseEditException",
+  "statements": [
     {
-      "Sid": "AllowDelete",
-      "Effect": true,
-      "Actions": ["courses:Delete"],
-      "Resources": ["az:courses:T1:course/math-101"]
+      "sid": "AllowEditCourse",
+      "effect": true,
+      "actions": ["courses:Edit"],
+      "resources": ["az:course:<tenant-id>:course/<course-id>"]
     }
   ]
 }
 ```
 
-## 5. Revoking Access
-To revoke access, simply remove the assignment.
+To detach an inline policy:
 
 ```bash
-DELETE /identity/principals/assignments/{AssignmentId}
+DELETE /identity/principals/{PrincipalId}/policies/inline/{PolicyId}
+```
+
+## 5. Listing & Soft-Deleting Principals
+
+```bash
+# List active principals with optional search, type, and soft-delete filters
+GET /identity/principals?search=teacher&principalType=User&includeDeleted=false&page=1&perPage=25
+
+# Soft-delete a tenant-owned principal (global principals are protected)
+DELETE /identity/principals/{PrincipalId}
 ```

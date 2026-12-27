@@ -23,15 +23,15 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 | POST | `/identity/auth/exchange-tenant-token` | Authenticated external IDP JWT (`sub`) | Exchange IDP token for a tenant-scoped token; JIT user/device provisioning |
 | POST | `/identity/users/devices` | Authenticated tenant user | Register a device public key |
 | POST | `/identity/users/devices/main` | Authenticated tenant user | Set the user's main device |
-| POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal |
+| GET | `/identity/principals` | `identity:ManagePrincipals` (tenant) | List tenant principals with filtering and pagination |
+| POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal (scope-guarded via `IPermissionEvaluator`) |
 | DELETE | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Soft-delete a principal |
 | GET | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Get principal details |
 | GET | `/identity/principals/{PrincipalId}/policies` | `identity:ManagePrincipals` (tenant) | Get inline and managed policies for a principal |
-| POST | `/identity/principals/{PrincipalId}/policies/inline` | `identity:ManagePrincipals` (tenant) | Attach an inline policy |
+| POST | `/identity/principals/{PrincipalId}/policies/inline` | `identity:ManagePrincipals` (tenant) | Attach an inline policy (scope-guarded) |
 | DELETE | `/identity/principals/{PrincipalId}/policies/inline/{PolicyId}` | `identity:ManagePrincipals` (tenant) | Detach an inline policy |
-| POST | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Attach a managed policy |
+| POST | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Attach a managed policy (blocks `Platform` policies for tenant callers) |
 | DELETE | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Detach a managed policy |
-| GET | `/identity/resources/{ResourceType}/{ResourceId}/principals` | `identity:ManagePrincipals` (tenant) | List principals associated with a resource |
 | POST | `/identity/policies/managed` | `identity:ManagePolicies` (global app ARN) | Create a managed policy |
 | DELETE | `/identity/policies/managed/{PolicyId}` | `identity:ManagePolicies` (global app ARN) | Delete a managed policy |
 
@@ -130,24 +130,42 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 
 ## Principals
 
-All principal endpoints require the `identity:ManagePrincipals` permission, evaluated against `ResourceArn.ForTenant(tenantId)` derived from the authenticated token's tenant. Missing tenant context yields `Auth.TenantMissing`/403 from the IAM preprocessor; handlers also return `Tenant.NotFound`/401 in some commands.
+All principal endpoints require the `identity:ManagePrincipals` permission, evaluated against `ResourceArn.ForTenant(tenantId)` derived from the authenticated token's tenant (global platform operators with `tid == Guid.Empty` supply the target tenant via `X-TenantId`). Every principal-by-id read/write/policy handler enforces tenant ownership (`404 Principal.NotFound` for cross-tenant IDs) and protects global principals from non-platform mutation (`403 Principal.GlobalProtected`; `DeletePrincipal` returns `400 Principal.GlobalProtected`).
+
+### GET `/identity/principals`
+
+- **Endpoint:** `ListPrincipalsEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Queries/ListPrincipals/ListPrincipals.cs`
+- **Purpose:** Lists IAM principals belonging to the current tenant with optional search, type, and soft-delete filters.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Query parameters:**
+  - `search?: string` (max 100; case-insensitive substring match on `username` or `name`)
+  - `principalType?: string` (`User` or `Role`, case-insensitive)
+  - `includeDeleted: bool` (default `false`)
+  - `page: int` (default `1`, min `1`)
+  - `perPage: int` (default `25`, range `1..100`)
+- **Success:** `200 OK` — `PagedResult<PrincipalDto>`, where `PrincipalDto { id: Guid, username: string, name: string, principalType: PrincipalType, principalScopeUrn: string?, isDeleted: bool }`.
+- **Errors:**
+  - `400` validation failures (invalid paging bounds, invalid `principalType`, `search` > 100 chars)
+  - `401` `Tenant.NotFound`
+  - `403` missing permission
+- **Conditional:** No.
 
 ### POST `/identity/principals`
 
 - **Endpoint:** `CreatePrincipalEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/CreatePrincipal/CreatePrincipal.cs`
-- **Purpose:** Creates an IAM principal (User or Role) within the current tenant, with optional scope and hashed password.
+- **Purpose:** Creates an IAM principal (User or Role) within the current tenant, with optional scope and hashed password. Invokes `IPermissionEvaluator` for `identity:ManagePrincipals` to reject any `principalScope` exceeding the caller's own scope (`403`).
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request body (`CreatePrincipalRequest`):**
   - `username: string` (required, NotEmpty; uniqueness checked in tenant)
   - `password: string` (required, NotEmpty, min 8)
   - `principalType: string` (required, `PrincipalType` name: `User` or `Role`, case-insensitive)
-  - `principalScope: string?` (optional; validated as a `ResourcePattern`, e.g. `az:...`; invalid format → 400)
+  - `principalScope: string?` (optional; validated as a `ResourcePattern`, e.g. `az:*:{tenantId}:*`; invalid format → 400; exceeding caller scope → 403)
   - `name: string` (required, NotEmpty, max 200)
 - **Success:** `201 Created` — `CreatePrincipalResponse { id: Guid }`, with `Location: /identity/principals/{id}`.
 - **Errors:**
   - `400` validation failures / invalid `PrincipalScope` pattern
   - `401` `Tenant.NotFound`
-  - `403` missing `identity:ManagePrincipals`
+  - `403` missing `identity:ManagePrincipals` / `Identity.Scope.Required` / `Identity.Scope.Exceeded`
   - `409` `Principal.DuplicateUsername`
 - **Conditional:** No.
 
@@ -194,7 +212,7 @@ All principal endpoints require the `identity:ManagePrincipals` permission, eval
 ### POST `/identity/principals/{PrincipalId}/policies/inline`
 
 - **Endpoint:** `AttachInlinePolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/AttachInlinePolicy/AttachInlinePolicy.cs`
-- **Purpose:** Creates and attaches a tenant-owned inline policy with statements to a principal.
+- **Purpose:** Creates and attaches a tenant-owned inline policy with statements to a principal. Enforces tenant ownership, global-principal protection, and invokes `IPermissionEvaluator` to reject any statement resource exceeding the caller's scope (`403`).
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request inputs:**
   - route `PrincipalId: Guid` (NotEmpty)
@@ -204,60 +222,67 @@ All principal endpoints require the `identity:ManagePrincipals` permission, eval
 - **Errors:**
   - `400` validation failures / malformed statement
   - `401` `Tenant.NotFound`
-  - `403` missing permission
-  - `404` `Principal.NotFound`
+  - `403` missing permission / `Principal.GlobalProtected` / `Identity.Scope.Required` / `Identity.Scope.Exceeded`
+  - `404` `Principal.NotFound` (missing or cross-tenant)
   - `409` `Policy.Conflict` (duplicate statement `Sid` in the policy)
 - **Conditional:** No.
 
 ### DELETE `/identity/principals/{PrincipalId}/policies/inline/{PolicyId}`
 
 - **Endpoint:** `DetachInlinePolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/DetachInlinePolicy/DetachInlinePolicy.cs`
-- **Purpose:** Removes an inline policy from a principal by policy ID.
+- **Purpose:** Removes an inline policy from a principal by policy ID. Enforces tenant ownership and protects global principals from non-platform mutation.
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request inputs:** route `PrincipalId: Guid`, route `PolicyId: Guid` (both NotEmpty).
 - **Success:** `204 No Content` (detaching a non-existent policy ID is a no-op returning 204).
 - **Errors:**
   - `400` validation failures
-  - `403` missing permission
-  - `404` `Principal.NotFound`
+  - `401` `Tenant.NotFound`
+  - `403` missing permission / `Principal.GlobalProtected`
+  - `404` `Principal.NotFound` (missing or cross-tenant)
 - **Conditional:** No.
 
 ### POST `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}`
 
 - **Endpoint:** `AttachManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/AttachManagedPolicy/AttachManagedPolicy.cs`
-- **Purpose:** Attaches an existing managed policy to a principal.
+- **Purpose:** Attaches an existing managed policy to a principal. Enforces tenant ownership, global-principal protection, and invokes `IPermissionEvaluator` to reject `Platform`-classified policies (`SuperAdminAccess`, `TenantsManagerAccess`, `PlatformFinanceAccess`, `AppSupportAccess`) for tenant-scoped callers (`403`).
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request inputs:** route `PrincipalId: Guid`, route `ManagedPolicyId: Guid` (both NotEmpty; no body).
 - **Success:** `204 No Content`.
 - **Errors:**
   - `400` validation failures
-  - `403` missing permission
-  - `404` `Principal.NotFound` or `ManagedPolicy.NotFound`
+  - `401` `Tenant.NotFound`
+  - `403` missing permission / `Principal.GlobalProtected` / `Identity.Policy.PlatformNotAllowed` / `Identity.Scope.Required`
+  - `404` `Principal.NotFound` (missing or cross-tenant) or `ManagedPolicy.NotFound`
 - **Conditional:** No.
 
 ### DELETE `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}`
 
 - **Endpoint:** `DetachManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/DetachManagedPolicy/DetachManagedPolicy.cs`
-- **Purpose:** Removes a managed policy association from a principal.
+- **Purpose:** Removes a managed policy association from a principal. Enforces tenant ownership and protects global principals from non-platform mutation.
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request inputs:** route `PrincipalId: Guid`, route `ManagedPolicyId: Guid` (both NotEmpty; no body).
-- **Success:** `204 No Content` (handler does not verify principal/policy existence; removal is idempotent).
+- **Success:** `204 No Content`.
 - **Errors:**
   - `400` validation failures
-  - `403` missing permission
+  - `401` `Tenant.NotFound`
+  - `403` missing permission / `Principal.GlobalProtected`
+  - `404` `Principal.NotFound` (missing or cross-tenant)
 - **Conditional:** No.
 
-### GET `/identity/resources/{ResourceType}/{ResourceId}/principals`
+> **Removed stub:** `GET /identity/resources/{ResourceType}/{ResourceId}/principals` was removed from the MVP surface (ADR-0018 D3.5; the repository previously returned `[]`).
 
-- **Endpoint:** `GetPrincipalsByResourceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Queries/GetPrincipalsByResource/GetPrincipalsByResource.cs`
-- **Purpose:** Lists principals associated with a resource via `IPrincipalRepository.GetPrincipalsByResourceAsync(resourceId, resourceType)`.
-- **Auth:** `identity:ManagePrincipals` on tenant ARN.
-- **Request inputs:** route `ResourceType: string`, route `ResourceId: Guid`.
-- **Success:** `200 OK` — `List<PrincipalDto>`, each `{ id: Guid, username: string, name: string, principalType: PrincipalType, principalScopeUrn: string? }`.
-- **Errors:**
-  - `400` invalid route binding (e.g. malformed `ResourceId`)
-  - `403` missing permission
-- **Conditional:** No.
+---
+
+## Production Platform Operator Bootstrap
+
+Per ADR-0017 D1.1, development seeds the `SuperAdmin` user only when `IsDevelopment()` is true. In non-Development environments, configure a non-managed `PrincipalType.User` platform operator (`az:*:*:*`) via environment variables / configuration (never hardcoded):
+
+- `Identity:BootstrapOperator:Username` (required)
+- `Identity:BootstrapOperator:Password` (required, min 8 characters)
+- `Identity:BootstrapOperator:Name` (optional, default `"Platform Operator"`)
+- `Identity:BootstrapOperator:PolicyName` (optional, `"SuperAdminAccess"` or `"TenantsManagerAccess"`, default `"SuperAdminAccess"`)
+
+The bootstrap operator is upserted idempotently on startup via `IdentitySeedReader.SeedAsync(...)`. After authenticating with `POST /identity/auth/login-principal` (`tenantId: 00000000-0000-0000-0000-000000000000`), the operator creates each academy's initial `TenantAdmin` principal by supplying `X-TenantId: <academyId>` on `POST /identity/principals` and attaching `TenantAdminAccess`.
 
 ---
 

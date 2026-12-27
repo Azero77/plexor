@@ -38,7 +38,7 @@ internal sealed record CachedPrincipal(
     List<CachedManagedPolicy> ManagedPolicies,
     List<CachedInlinePolicy> InlinePolicies);
 
-internal sealed record CachedManagedPolicy(Guid Id, string Name, List<CachedManagedStatement> Statements);
+internal sealed record CachedManagedPolicy(Guid Id, string Name, ManagedPolicyClassification Classification, List<CachedManagedStatement> Statements);
 
 internal sealed record CachedManagedStatement(string Sid, List<string> Actions, bool Effect, string? ConditionJson);
 
@@ -91,6 +91,7 @@ internal static class CachedAssignmentMapper
                 .Select(p => new CachedManagedPolicy(
                     p.Id,
                     p.Name,
+                    p.Classification,
                     p.Statements.Select(s => new CachedManagedStatement(s.Sid, s.Actions, s.Effect, SerializeCondition(s.Condition))).ToList()))
                 .ToList(),
             assignment.Principal.Policies.OfType<InlinePolicy>()
@@ -131,7 +132,7 @@ internal static class CachedAssignmentMapper
             var statements = managed.Statements
                 .Select(s => new ManagedPolicyStatement(s.Sid, s.Actions, s.Effect, DeserializeCondition(s.ConditionJson)))
                 .ToList();
-            principal.AddPolicy(new ManagedPolicy(managed.Id, managed.Name, statements));
+            principal.AddPolicy(new ManagedPolicy(managed.Id, managed.Name, statements, managed.Classification));
         }
 
         foreach (var inline in cached.Principal.InlinePolicies)

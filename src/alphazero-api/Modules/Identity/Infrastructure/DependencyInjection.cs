@@ -67,6 +67,11 @@ public static class DependencyInjection
         .AddClasses(classes => classes.AssignableTo<IOperationEvaluator>())
         .AsImplementedInterfaces()
         .WithScopedLifetime());
+        services.Scan(scan => scan.FromAssemblyOf<IPermissionEvaluator>()
+        .AddClasses(classes => classes.AssignableTo<IPermissionEvaluator>())
+        .AsImplementedInterfaces()
+        .WithScopedLifetime());
+        services.AddScoped<IPermissionEvaluatorResolver, PermissionEvaluatorResolver>();
         services.AddScoped<IConditionRepository, ConditionRepository>();
     }
 

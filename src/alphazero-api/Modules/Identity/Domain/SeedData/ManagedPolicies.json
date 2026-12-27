@@ -2,21 +2,15 @@
   {
     "Id": "00000000-0000-0000-0000-000000000003",
     "Name": "StudentAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowStudentBase",
         "Actions": [
-          "courses:View",
           "courses:Enroll",
-          "video:View",
-          "video:List",
-          "video:Stream",
-          "subjects:List",
-          "subjects:View",
-          "enrollments:*",
           "assessments:Submit",
-          "documents:View",
-          "content:read"
+          "subjects:List",
+          "subjects:View"
         ],
         "Effect": true
       }
@@ -25,6 +19,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000004",
     "Name": "TeacherAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowCourseReviewAndEdit",
@@ -49,6 +44,9 @@
         "Actions": [
           "assessments:Create",
           "assessments:Edit",
+          "assessments:View",
+          "assessments:Publish",
+          "assessments:Archive",
           "assessments:ViewSubmissions"
         ],
         "Effect": true
@@ -58,6 +56,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000005",
     "Name": "SuperAdminAccess",
+    "Classification": "Platform",
     "Statements": [
       {
         "Sid": "AllowAllActions",
@@ -71,12 +70,14 @@
   {
     "Id": "00000000-0000-0000-0000-000000000011",
     "Name": "TenantsManagerAccess",
+    "Classification": "Platform",
     "Statements": [
       {
         "Sid": "AllowTenantsManagement",
         "Actions": [
           "tenants:Manage",
           "tenants:View",
+          "tenants:List",
           "payments:ManageAcademySettings"
         ],
         "Effect": true
@@ -86,6 +87,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000012",
     "Name": "TenantAdminAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowTenantAdministration",
@@ -97,9 +99,14 @@
           "subjects:*",
           "enrollments:List",
           "enrollments:View",
+          "enrollments:Manage",
           "payments:ManageCatalog",
+          "payments:ViewAnalytics",
           "library:Audit",
-          "documents:View"
+          "video:List",
+          "video:View",
+          "documents:View",
+          "content:read"
         ],
         "Effect": true
       }
@@ -108,6 +115,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000013",
     "Name": "TenantCourseManagerAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowTenantCourseManagement",
@@ -121,6 +129,7 @@
           "courses:Publish",
           "courses:ViewAnalytics",
           "courses.overview:Manage",
+          "enrollments:Manage",
           "subjects:Create",
           "subjects:Edit",
           "subjects:List",
@@ -128,6 +137,9 @@
           "video:*",
           "assessments:Create",
           "assessments:Edit",
+          "assessments:View",
+          "assessments:Publish",
+          "assessments:Archive",
           "assessments:ViewSubmissions",
           "documents:*",
           "content:read"
@@ -139,6 +151,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000014",
     "Name": "CourseWorkerAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowCourseWorkerActions",
@@ -148,6 +161,7 @@
           "courses:View",
           "courses:Submit",
           "courses.overview:Manage",
+          "enrollments:Manage",
           "subjects:List",
           "subjects:View",
           "video:Upload",
@@ -156,6 +170,7 @@
           "video:View",
           "assessments:Create",
           "assessments:Edit",
+          "assessments:View",
           "documents:Upload",
           "documents:View",
           "content:read"
@@ -167,6 +182,7 @@
   {
     "Id": "00000000-0000-0000-0000-000000000015",
     "Name": "LibraryManagerAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowLibraryManagement",
@@ -183,12 +199,12 @@
   {
     "Id": "00000000-0000-0000-0000-000000000016",
     "Name": "LibraryAccountantAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowLibraryAccounting",
         "Actions": [
           "library:Audit",
-          "library:SellCodes",
           "library:AttachCourses"
         ],
         "Effect": true
@@ -198,12 +214,12 @@
   {
     "Id": "00000000-0000-0000-0000-000000000017",
     "Name": "LibraryWorkerAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
         "Sid": "AllowLibraryWorkerActions",
         "Actions": [
-          "library:SellCodes",
-          "library:GenerateCodes"
+          "library:SellCodes"
         ],
         "Effect": true
       }
@@ -212,16 +228,21 @@
   {
     "Id": "00000000-0000-0000-0000-000000000018",
     "Name": "TenantSupportAccess",
+    "Classification": "TenantAssignable",
     "Statements": [
       {
-        "Sid": "AllowTenantSupportReadOnly",
+        "Sid": "AllowTenantSupport",
         "Actions": [
           "tenants:View",
           "courses:View",
           "enrollments:List",
           "enrollments:View",
+          "enrollments:Manage",
+          "subjects:Create",
+          "subjects:Edit",
           "subjects:List",
-          "subjects:View"
+          "subjects:View",
+          "identity:ManagePrincipals"
         ],
         "Effect": true
       }
@@ -230,14 +251,36 @@
   {
     "Id": "00000000-0000-0000-0000-000000000019",
     "Name": "AppSupportAccess",
+    "Classification": "Platform",
     "Statements": [
       {
         "Sid": "AllowAppSupportReadOnly",
         "Actions": [
           "tenants:View",
+          "tenants:List",
           "courses:View",
           "subjects:List",
           "subjects:View"
+        ],
+        "Effect": true
+      }
+    ]
+  },
+  {
+    "Id": "00000000-0000-0000-0000-000000000020",
+    "Name": "PlatformFinanceAccess",
+    "Classification": "Platform",
+    "Statements": [
+      {
+        "Sid": "AllowPlatformFinanceOperations",
+        "Actions": [
+          "payments:IssueRefund",
+          "payments:OpenReview",
+          "payments:ApproveReview",
+          "payments:RecordSettlement",
+          "payments:AdjustLedger",
+          "payments:RunReconciliation",
+          "payments:ViewPlatformAnalytics"
         ],
         "Effect": true
       }

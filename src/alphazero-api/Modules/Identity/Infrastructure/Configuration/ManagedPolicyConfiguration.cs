@@ -21,6 +21,12 @@ public class ManagedPolicyConfiguration : IEntityTypeConfiguration<ManagedPolicy
         builder.Property(m => m.Name).IsRequired().HasMaxLength(100);
         builder.HasIndex(m => m.Name).IsUnique();
 
+        builder.Property(m => m.Classification)
+               .HasConversion<string>()
+               .HasMaxLength(32)
+               .HasDefaultValue(ManagedPolicyClassification.TenantAssignable)
+               .IsRequired();
+
         // Store Templates as JSONB using explicit serialization
         builder.Property(m => m.Statements)
                .HasConversion(

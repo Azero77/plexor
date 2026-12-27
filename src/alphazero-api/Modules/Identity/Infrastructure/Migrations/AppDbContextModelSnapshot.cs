@@ -50,6 +50,13 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("TenantAssignable");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)

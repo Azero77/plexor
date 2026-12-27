@@ -41,7 +41,12 @@ public static class IdentitySeedReader
         }
 
         var managedPoliciesJson = File.ReadAllText(managedPoliciesPath);
-        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
+        var managedPolicyJsonOptions = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+        };
+        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, managedPolicyJsonOptions) ?? new();
 
         var principalTemplateJson = File.ReadAllText(principalTemplatesPath);
         JsonNode? princpalTemplatesNode = JsonNode.Parse(principalTemplateJson);
@@ -94,17 +99,25 @@ public static class IdentitySeedReader
 
         if (!includeDevUsers)
         {
-            principals = principals
-                .Where(p => p.PrincipalType != PrincipalType.User)
-                .ToList();
-
-            var referencedPolicyIds = principals
+            var devOnlyPolicyIds = principals
+                .Where(p => p.PrincipalType == PrincipalType.User)
                 .SelectMany(p => p.Policies.OfType<ManagedPolicy>())
                 .Select(mp => mp.Id)
                 .ToHashSet();
 
+            principals = principals
+                .Where(p => p.PrincipalType != PrincipalType.User)
+                .ToList();
+
+            var nonDevReferencedPolicyIds = principals
+                .SelectMany(p => p.Policies.OfType<ManagedPolicy>())
+                .Select(mp => mp.Id)
+                .ToHashSet();
+
+            devOnlyPolicyIds.ExceptWith(nonDevReferencedPolicyIds);
+
             managedPolicies = managedPolicies
-                .Where(mp => referencedPolicyIds.Contains(mp.Id))
+                .Where(mp => !devOnlyPolicyIds.Contains(mp.Id))
                 .ToList();
         }
 
@@ -117,9 +130,10 @@ public static class IdentitySeedReader
                 context.ManagedPolicies.Add(policy);
             }
             else if (existingPolicy.Name != policy.Name ||
+                     existingPolicy.Classification != policy.Classification ||
                      !StatementsEqual(existingPolicy.Statements, policy.Statements))
             {
-                existingPolicy.Update(policy.Name, policy.Statements.ToList());
+                existingPolicy.Update(policy.Name, policy.Statements.ToList(), policy.Classification);
             }
         }
         await context.SaveChangesAsync();

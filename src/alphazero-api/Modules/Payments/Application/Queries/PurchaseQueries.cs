@@ -1,6 +1,10 @@
+using System.Text.Json.Serialization;
 using AlphaZero.Modules.Payments.Application.Providers;
+using AlphaZero.Modules.Payments.Domain.Aftercare;
+using AlphaZero.Modules.Payments.Domain.Ledger;
 using AlphaZero.Modules.Payments.Domain.Providers;
 using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Queries;
 using ErrorOr;
 using MediatR;
 
@@ -75,6 +79,53 @@ public sealed record PaymentProvidersCatalog(
     IReadOnlyList<RegisteredPaymentProviderDto> Providers,
     IReadOnlyList<ProviderAccountDto> Accounts);
 
+public sealed record ProviderDirectoryRouteDto(
+    Guid Id,
+    string IntegrationCurrency,
+    string SettlementCurrency,
+    string PresentmentMode,
+    bool IsEnabled);
+
+public sealed record ProviderDirectoryAccountDto(
+    Guid Id,
+    string ProviderName,
+    string Environment,
+    string Status,
+    IReadOnlyList<ProviderDirectoryRouteDto> Routes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CredentialSecretName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WebhookSecretName = null);
+
+public sealed record LedgerAccountDto(
+    Guid Id,
+    string Name,
+    string Role,
+    string Type,
+    string Currency,
+    Guid? TenantId,
+    Guid? ProviderAccountId,
+    bool IsActive,
+    DateTime CreatedAt);
+
+public sealed record RefundSummaryDto(
+    Guid Id,
+    Guid PurchaseId,
+    Guid TenantId,
+    Guid ProviderAccountId,
+    Guid? ProviderTransactionId,
+    Guid? PaymentReviewCaseId,
+    string Source,
+    Guid? RequestedByUserId,
+    string? Reason,
+    string ReasonCode,
+    bool RevokeAccess,
+    decimal Amount,
+    string Currency,
+    string? ExternalRefundId,
+    decimal ProviderFeeRefunded,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? CompletedAt);
+
 public sealed record PurchaseSummary(
     Guid PurchaseId,
     Guid ProductId,
@@ -118,6 +169,12 @@ public interface IPaymentsReadStore
         CancellationToken cancellationToken);
     Task<PurchaseDetail?> GetStudentPurchaseAsync(Guid tenantId, Guid userId, Guid purchaseId,
         CancellationToken cancellationToken);
+    Task<IReadOnlyList<ProviderDirectoryAccountDto>> ListProviderDirectoryAsync(bool includeSecretNames,
+        CancellationToken cancellationToken);
+    Task<PagedResult<LedgerAccountDto>> ListLedgerAccountsAsync(Guid? tenantId, Guid? providerAccountId,
+        string? currency, string? role, int page, int pageSize, CancellationToken cancellationToken);
+    Task<PagedResult<RefundSummaryDto>> ListRefundsAsync(Guid? tenantId, Guid? purchaseId,
+        Guid? providerAccountId, string? status, int page, int pageSize, CancellationToken cancellationToken);
 }
 
 public sealed record ListTenantProducts(Guid TenantId, int Page = 1, int PageSize = 25)
@@ -202,5 +259,107 @@ public sealed class GetStudentPurchaseHandler(IPaymentsReadStore readStore)
         return purchase is null
             ? Error.NotFound("Purchase.NotFound", "Purchase was not found.")
             : purchase;
+    }
+}
+
+public sealed record ListProviderDirectory(bool IncludeSecretNames = false)
+    : IQuery<IReadOnlyList<ProviderDirectoryAccountDto>>;
+
+public sealed class ListProviderDirectoryHandler(IPaymentsReadStore readStore)
+    : IRequestHandler<ListProviderDirectory, ErrorOr<IReadOnlyList<ProviderDirectoryAccountDto>>>
+{
+    public async Task<ErrorOr<IReadOnlyList<ProviderDirectoryAccountDto>>> Handle(
+        ListProviderDirectory request,
+        CancellationToken cancellationToken) =>
+        ErrorOrFactory.From(await readStore.ListProviderDirectoryAsync(request.IncludeSecretNames, cancellationToken));
+}
+
+public sealed record ListLedgerAccounts(
+    Guid? TenantId,
+    Guid? ProviderAccountId,
+    string? Currency,
+    string? Role,
+    int Page = 1,
+    int PageSize = 50) : IQuery<PagedResult<LedgerAccountDto>>;
+
+public sealed class ListLedgerAccountsHandler(IPaymentsReadStore readStore)
+    : IRequestHandler<ListLedgerAccounts, ErrorOr<PagedResult<LedgerAccountDto>>>
+{
+    public async Task<ErrorOr<PagedResult<LedgerAccountDto>>> Handle(
+        ListLedgerAccounts request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Page < 1 || request.PageSize is < 1 or > 100)
+            return Error.Validation("Payments.Pagination", "Page must be >= 1 and PageSize must be between 1 and 100.");
+
+        string? normalizedCurrency = null;
+        if (!string.IsNullOrWhiteSpace(request.Currency))
+        {
+            normalizedCurrency = request.Currency.Trim().ToUpperInvariant();
+            if (normalizedCurrency.Length != 3)
+                return Error.Validation("Payments.Currency", "Currency must be a 3-letter ISO code.");
+        }
+
+        string? normalizedRole = null;
+        if (!string.IsNullOrWhiteSpace(request.Role))
+        {
+            if (!Enum.TryParse<LedgerAccountRole>(request.Role.Trim(), ignoreCase: true, out var parsedRole)
+                || !Enum.IsDefined(parsedRole))
+            {
+                return Error.Validation("LedgerAccount.Role", $"Invalid ledger account role '{request.Role}'.");
+            }
+
+            normalizedRole = parsedRole.ToString();
+        }
+
+        return await readStore.ListLedgerAccountsAsync(
+            request.TenantId,
+            request.ProviderAccountId,
+            normalizedCurrency,
+            normalizedRole,
+            request.Page,
+            request.PageSize,
+            cancellationToken);
+    }
+}
+
+public sealed record ListRefunds(
+    Guid? TenantId,
+    Guid? PurchaseId,
+    Guid? ProviderAccountId,
+    string? Status,
+    int Page = 1,
+    int PageSize = 25) : IQuery<PagedResult<RefundSummaryDto>>;
+
+public sealed class ListRefundsHandler(IPaymentsReadStore readStore)
+    : IRequestHandler<ListRefunds, ErrorOr<PagedResult<RefundSummaryDto>>>
+{
+    public async Task<ErrorOr<PagedResult<RefundSummaryDto>>> Handle(
+        ListRefunds request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Page < 1 || request.PageSize is < 1 or > 100)
+            return Error.Validation("Payments.Pagination", "Page must be >= 1 and PageSize must be between 1 and 100.");
+
+        string? normalizedStatus = null;
+        if (!string.IsNullOrWhiteSpace(request.Status))
+        {
+            if (!Enum.TryParse<RefundStatus>(request.Status.Trim(), ignoreCase: true, out var parsedStatus)
+                || !Enum.IsDefined(parsedStatus))
+            {
+                return Error.Validation("Refund.Status", $"Invalid refund status '{request.Status}'.");
+            }
+
+            normalizedStatus = parsedStatus.ToString();
+        }
+
+        return await readStore.ListRefundsAsync(
+            request.TenantId,
+            request.PurchaseId,
+            request.ProviderAccountId,
+            normalizedStatus,
+            request.Page,
+            request.PageSize,
+            cancellationToken);
     }
 }

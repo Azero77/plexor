@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Payments.Application.Queries;
+using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
 
 namespace AlphaZero.Modules.Payments.Infrastructure.Persistence;
@@ -143,4 +144,124 @@ public sealed class PaymentsReadStore(AppDbContext context) : IPaymentsReadStore
                 purchase.CommissionShare, purchase.ExternalPaymentId, purchase.Status, purchase.PaidAt,
                 purchase.RefundedAt))
             .SingleOrDefaultAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<ProviderDirectoryAccountDto>> ListProviderDirectoryAsync(
+        bool includeSecretNames,
+        CancellationToken cancellationToken) =>
+        await context.ProviderAccounts.AsNoTracking()
+            .Include(account => account.ProviderCurrencyRoutes)
+            .OrderBy(account => account.ProviderName)
+            .ThenBy(account => account.Environment)
+            .ThenBy(account => account.Id)
+            .Select(account => new ProviderDirectoryAccountDto(
+                account.Id,
+                account.ProviderName,
+                account.Environment,
+                account.Status,
+                account.ProviderCurrencyRoutes
+                    .OrderBy(route => route.IntegrationCurrency)
+                    .ThenBy(route => route.Id)
+                    .Select(route => new ProviderDirectoryRouteDto(
+                        route.Id,
+                        route.IntegrationCurrency,
+                        route.SettlementCurrency,
+                        route.PresentmentMode,
+                        route.IsEnabled))
+                    .ToList(),
+                includeSecretNames ? account.CredentialSecretName : null,
+                includeSecretNames ? account.WebhookSecretName : null))
+            .ToListAsync(cancellationToken);
+
+    public async Task<PagedResult<LedgerAccountDto>> ListLedgerAccountsAsync(
+        Guid? tenantId,
+        Guid? providerAccountId,
+        string? currency,
+        string? role,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = context.LedgerAccounts.AsNoTracking();
+
+        if (tenantId is { } t && t != Guid.Empty)
+            query = query.Where(a => a.TenantId == t);
+        if (providerAccountId is { } pa && pa != Guid.Empty)
+            query = query.Where(a => a.ProviderAccountId == pa);
+        if (currency is not null)
+            query = query.Where(a => a.Currency == currency);
+        if (role is not null)
+            query = query.Where(a => a.Role == role);
+
+        var total = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderBy(a => a.Role)
+            .ThenBy(a => a.Currency)
+            .ThenBy(a => a.Name)
+            .ThenBy(a => a.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(a => new LedgerAccountDto(
+                a.Id,
+                a.Name,
+                a.Role,
+                a.Type,
+                a.Currency,
+                a.TenantId,
+                a.ProviderAccountId,
+                a.IsActive,
+                a.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<LedgerAccountDto>(items, total, page, pageSize);
+    }
+
+    public async Task<PagedResult<RefundSummaryDto>> ListRefundsAsync(
+        Guid? tenantId,
+        Guid? purchaseId,
+        Guid? providerAccountId,
+        string? status,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = context.Refunds.AsNoTracking();
+
+        if (tenantId is { } t && t != Guid.Empty)
+            query = query.Where(r => r.TenantId == t);
+        if (purchaseId is { } p && p != Guid.Empty)
+            query = query.Where(r => r.PurchaseId == p);
+        if (providerAccountId is { } pa && pa != Guid.Empty)
+            query = query.Where(r => r.ProviderAccountId == pa);
+        if (status is not null)
+            query = query.Where(r => r.Status == status);
+
+        var total = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenBy(r => r.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(r => new RefundSummaryDto(
+                r.Id,
+                r.PurchaseId,
+                r.TenantId,
+                r.ProviderAccountId,
+                r.ProviderTransactionId,
+                r.PaymentReviewCaseId,
+                r.Source,
+                r.RequestedByUserId,
+                r.Reason,
+                r.ReasonCode,
+                r.RevokeAccess,
+                r.Amount,
+                r.Currency,
+                r.ExternalRefundId,
+                r.ProviderFeeRefunded,
+                r.Status,
+                r.CreatedAt,
+                r.CompletedAt))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<RefundSummaryDto>(items, total, page, pageSize);
+    }
 }

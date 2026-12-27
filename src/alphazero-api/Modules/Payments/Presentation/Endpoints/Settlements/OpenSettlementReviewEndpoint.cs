@@ -27,7 +27,7 @@ public sealed class OpenSettlementReviewEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Post("/payments/settlements/review-cases");
-        this.AccessControl("payments:OpenReview", _ => ResourceArn.AppUrn);
+        this.AccessControl("payments:RecordSettlement", _ => ResourceArn.AppUrn);
         Description(d => d.WithTags("Payments - Settlements"));
         Summary(s =>
         {

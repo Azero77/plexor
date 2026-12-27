@@ -1,5 +1,5 @@
 using AlphaZero.Modules.Identity.Application.Users.Commands.RegisterDevice;
-using AlphaZero.Modules.Identity.Domain.Models;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
@@ -23,7 +23,8 @@ public class RegisterDeviceSummary : Summary<RegisterDeviceEndpoint>
         Description = "Registers a client device public key for secure offline playback.";
         Response<RegisterDeviceResponse>(200, "Device registered successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (DeviceName empty/too long, PublicKey empty, Platform invalid)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized (Missing or invalid sub GUID)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Requires TenantUser authentication)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Device already registered (Device.Exists)");
     }
 }
@@ -39,15 +40,22 @@ public class RegisterDeviceEndpoint(IdentityModule module) : Endpoint<RegisterDe
 
     public override async Task HandleAsync(RegisterDeviceRequest req, CancellationToken ct)
     {
-        var userId = User.Claims.FirstOrDefault(c => c.Type == "sub")?.Value;
-        if (string.IsNullOrEmpty(userId))
+        var authMethod = User.Claims.FirstOrDefault(c => c.Type == "auth_method")?.Value;
+        if (!string.Equals(authMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase))
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
+        var userIdStr = User.Claims.FirstOrDefault(c => c.Type == "sub")?.Value;
+        if (!Guid.TryParse(userIdStr, out var userId))
         {
             await Send.UnauthorizedAsync(ct);
             return;
         }
 
         var command = new RegisterDeviceCommand(
-            Guid.Parse(userId),
+            userId,
             req.DeviceName,
             req.Platform,
             req.PublicKey);

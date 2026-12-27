@@ -121,7 +121,7 @@ public class BaseRepository<TContext, TEntity> : IRepository<TEntity>
 
     }
 
-    public void IgnoreQueryFilter()
+    public virtual void IgnoreQueryFilter()
     {
         _items = _items.IgnoreQueryFilters();
     }

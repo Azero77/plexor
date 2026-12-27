@@ -22,18 +22,25 @@ Users can have multiple registered devices. **This happens automatically** when 
 
 ### 2. Setting the Main Device
 - **Automatic**: The very first device a user logs in with automatically becomes their "Main Device".
-- **Manual Change**: A user can designate a different device as their "Main Device". This is subject to a cooldown period.
-**Endpoint**: `POST /identity/users/devices/set-main`
+- **Manual Change**: A user can designate a different device as their "Main Device". This is subject to a **90-day cooldown period**.
+  - **Endpoint**: `POST /identity/users/devices/main` (requires `TenantUser` token)
+  - **Listing devices**: `GET /identity/users/devices` returns only the authenticated caller's registered devices.
+  - **Support recovery (lost phone)**: `POST /identity/users/{tenantUserId}/devices/reset-main` (requires `identity:ManagePrincipals` on `ForTenant(tid)`) clears the 90-day cooldown and emits an audit log.
+  - **Stale `main_device_id` claim**: After switching the main device, the BFF/frontend should trigger a refresh/re-login so the user receives a fresh JWT with the updated `main_device_id` claim.
 
 ### 3. Enforcement in Policies
-The `MainDeviceOnly` condition can be added to any policy statement.
+The `IsMainDevice` condition operator can be added to any policy statement.
 
 ```json
 {
   "Effect": true,
   "Actions": ["video:Stream"],
   "Resources": ["az:video:T1:*"],
-  "Condition": { "Type": "MainDeviceOnly" }
+  "Condition": {
+    "Field": "DeviceId",
+    "Operator": "IsMainDevice",
+    "Value": true
+  }
 }
 ```
 
@@ -41,7 +48,7 @@ The `MainDeviceOnly` condition can be added to any policy statement.
 
 ## Technical Flow of Enforcement
 
-When the `PolicyEvaluatorService` encounters a `MainDeviceOnly` condition:
+When the `PolicyEvaluatorService` encounters an `IsMainDevice` condition:
 
 1.  **Extract Headers**: It gets the `X-Device-Id`, `X-Timestamp`, and `X-Signature` from the request.
 2.  **Verify Signature**: It looks up the public key for the provided `DeviceId` and verifies the signature of the payload (`{RequestPath}:{Timestamp}`).
@@ -53,5 +60,5 @@ When the `PolicyEvaluatorService` encounters a `MainDeviceOnly` condition:
 ## User Experience Tips
 
 1.  **Inform the User**: When access is denied due to a device mismatch, clearly explain that they must use their primary device or update their settings.
-2.  **Limit Changes**: Enforce a cooldown period (e.g., 30 days) between main device changes to prevent abuse.
+2.  **Limit Changes**: Enforce the **90-day** cooldown period between main device changes to prevent abuse (with support recovery via `POST /identity/users/{tenantUserId}/devices/reset-main` for lost devices).
 3.  **Graceful Degradation**: Consider allowing low-value actions (like browsing the catalog) from any device, while restricting high-bandwidth actions (like video streaming) to the main device.

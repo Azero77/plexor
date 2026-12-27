@@ -18,8 +18,8 @@ public sealed class ActivateTenantSummary : Summary<ActivateTenantEndpoint>
         Response(204, "Tenant activated successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:Manage permission)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found (Tenant.NotFound)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Tenant is already active or deactivated (Tenant.AlreadyActive, Tenant.Deactivated)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found or deactivated (Tenant.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Tenant is already active (Tenant.AlreadyActive)");
     }
 }
 

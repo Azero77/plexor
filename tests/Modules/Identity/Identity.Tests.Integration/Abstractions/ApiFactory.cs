@@ -55,6 +55,10 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             services.AddHttpContextAccessor();
             services.AddScoped<ITenantProvider, TestTenantProvider>();
 
+            // Non-Tenants integration tests use synthetic TenantIds without seeding Tenants rows.
+            services.RemoveAll<AlphaZero.Shared.Authorization.ITenantLifecycleGuard>();
+            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard, AllowAllTenantLifecycleGuard>();
+
             // Mock AWSResources so MassTransit SQS consumers can instantiate
             services.AddSingleton(new Aspire.Shared.AWSResources 
             { 
@@ -95,6 +99,12 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         await _dbContainer.StopAsync();
     }
+}
+
+public sealed class AllowAllTenantLifecycleGuard : AlphaZero.Shared.Authorization.ITenantLifecycleGuard
+{
+    public Task<ErrorOr.ErrorOr<ErrorOr.Success>> EnsureActiveAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ErrorOr.ErrorOr<ErrorOr.Success>>(ErrorOr.Result.Success);
 }
 
 public class TestTenantProvider : ITenantProvider

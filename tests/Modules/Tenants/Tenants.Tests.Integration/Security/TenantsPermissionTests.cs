@@ -103,7 +103,7 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
         var checks = new List<(string Route, HttpResponseMessage Response, string ExpectedAction, string ExpectedType, string ExpectedPath)>
         {
             ("GET /tenants", await _client.GetAsync("/tenants?page=1&perPage=10"),
-                "tenants:View", "platform", "root"),
+                "tenants:List", "platform", "root"),
             ("GET /tenants/{id}", await _client.GetAsync($"/tenants/{randomId}"),
                 "tenants:View", "tenant", $"tenant/{randomId:D}"),
             ("POST /tenants", await _client.PostAsJsonAsync("/tenants", new { name = "Blocked", subdomain = $"blk-{Guid.NewGuid():N}"[..16] }),
@@ -155,10 +155,7 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
         dto.PrimaryColor.Should().Be("#2563eb");
 
         var listResponse = await _client.GetAsync($"/tenants?q={subdomain}&page=1&perPage=10");
-        listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var paged = await listResponse.Content.ReadFromJsonAsync<PagedResult<TenantDto>>();
-        paged.Should().NotBeNull();
-        paged!.Items.Should().ContainSingle(t => t.Id == tenantId && t.PrimaryColor == "#2563eb");
+        listResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         // Mutations denied
         var createResponse = await _client.PostAsJsonAsync("/tenants", new { name = "New", subdomain = $"new-{Guid.NewGuid():N}"[..16] });

@@ -40,21 +40,28 @@ public sealed class LoginAsTenantUserCommandHandler : IRequestHandler<LoginAsTen
     private readonly ILogger<LoginAsTenantUserCommandHandler> _logger;
     private readonly IJwtProvider _jwtProvider; 
     private readonly IClock _clock;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
 
     public LoginAsTenantUserCommandHandler(
         IRepository<TenantUser> userRepository, 
         ILogger<LoginAsTenantUserCommandHandler> logger,
         IJwtProvider jwtProvider,
-        IClock clock)
+        IClock clock,
+        ITenantLifecycleGuard tenantLifecycleGuard)
     {
         _userRepository = userRepository;
         _logger = logger;
         _jwtProvider = jwtProvider;
         _clock = clock;
+        _tenantLifecycleGuard = tenantLifecycleGuard;
     }
 
     public async Task<ErrorOr<TokenResponse>> Handle(LoginAsTenantUserCommand request, CancellationToken cancellationToken)
     {
+        var tenantCheck = await _tenantLifecycleGuard.EnsureActiveAsync(request.TenantId, cancellationToken);
+        if (tenantCheck.IsError)
+            return tenantCheck.Errors;
+
         var now = _clock.Now;
         bool isNewUser = false;
         

@@ -23,7 +23,8 @@ public class LoginAsTenantUserSummary : Summary<LoginAsTenantUserEndpoint>
         Response<TokenResponse>(200, "Token exchange successful");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (Invalid Platform)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized (Missing or invalid IDP claims)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (or Tenant.Suspended when the academy is suspended)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found or deactivated (Tenant.NotFound)");
     }
 }
 

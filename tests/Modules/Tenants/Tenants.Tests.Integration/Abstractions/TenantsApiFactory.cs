@@ -30,6 +30,7 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     }
 
     protected virtual bool OwnsDatabase => true;
+    protected virtual bool BypassIam => true;
 
     public string DbConnectionString => _dbContainer.GetConnectionString();
 
@@ -83,7 +84,7 @@ public class TenantsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                     : sp.GetRequiredService<TenantsTestTenantProvider>();
             });
 
-            if (Environment.GetEnvironmentVariable("Testing:BypassIAM") == "true")
+            if (BypassIam && Environment.GetEnvironmentVariable("Testing:BypassIAM") == "true")
             {
                 services.RemoveAll<IPolicyEvaluatorService>();
                 services.AddScoped<IPolicyEvaluatorService, BypassPolicyEvaluatorService>();

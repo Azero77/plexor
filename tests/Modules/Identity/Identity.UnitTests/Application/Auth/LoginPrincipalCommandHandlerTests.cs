@@ -4,6 +4,7 @@ using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
+using ErrorOr;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -19,6 +20,7 @@ public class LoginPrincipalCommandHandlerTests
     private readonly IPasswordHasher _passwordHasher;
     private readonly PrincipalLoginService _principalLoginService;
     private readonly IClock _clock;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
     private readonly LoginPrincipalCommandHandler _handler;
 
     private static readonly Guid TenantId = Guid.NewGuid();
@@ -33,12 +35,16 @@ public class LoginPrincipalCommandHandlerTests
         _principalLoginService = new PrincipalLoginService(_passwordHasher);
         _clock = Substitute.For<IClock>();
         _clock.Now.Returns(DateTime.UtcNow);
+        _tenantLifecycleGuard = Substitute.For<ITenantLifecycleGuard>();
+        _tenantLifecycleGuard.EnsureActiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success);
 
         _handler = new LoginPrincipalCommandHandler(
             _principalRepository,
             _jwtProvider,
             _principalLoginService,
             _clock,
+            _tenantLifecycleGuard,
             _logger);
     }
 
@@ -133,5 +139,46 @@ public class LoginPrincipalCommandHandlerTests
         // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Auth.InvalidCredentials");
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnTenantSuspended_WhenTenantIsSuspended()
+    {
+        _tenantLifecycleGuard.EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>())
+            .Returns(TenantLifecycleErrors.Suspended);
+
+        var result = await _handler.Handle(new LoginPrincipalCommand(TenantId, "admin", "secret"), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Tenant.Suspended");
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        await _principalRepository.DidNotReceiveWithAnyArgs().GetFirst(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnTenantNotFound_WhenTenantIsMissingOrDeactivated()
+    {
+        _tenantLifecycleGuard.EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>())
+            .Returns(TenantLifecycleErrors.NotFound);
+
+        var result = await _handler.Handle(new LoginPrincipalCommand(TenantId, "admin", "secret"), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Tenant.NotFound");
+        result.FirstError.Type.Should().Be(ErrorType.NotFound);
+        await _principalRepository.DidNotReceiveWithAnyArgs().GetFirst(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_Should_BypassLifecycleGuard_ForPlatformPrincipalWithEmptyTenantId()
+    {
+        _principalRepository.GetFirst(Arg.Any<Expression<Func<Principal, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns((Principal?)null);
+
+        var result = await _handler.Handle(new LoginPrincipalCommand(Guid.Empty, "superadmin", "secret"), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Auth.NotFoundCredentials");
+        await _tenantLifecycleGuard.DidNotReceiveWithAnyArgs().EnsureActiveAsync(default, default);
     }
 }

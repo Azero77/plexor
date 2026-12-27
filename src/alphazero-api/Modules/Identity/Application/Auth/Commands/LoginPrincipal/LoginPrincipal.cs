@@ -23,12 +23,14 @@ public sealed class LoginPrincipalCommandHandler : IRequestHandler<LoginPrincipa
     private readonly ILogger<LoginPrincipalCommandHandler> _logger;
     private readonly PrincipalLoginService _principalLoginService;
     private readonly IClock _clock;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
 
     public LoginPrincipalCommandHandler(
         IPrincipalRepository principalRepository,
         IJwtProvider jwtProvider,
         PrincipalLoginService principalLoginService,
         IClock clock,
+        ITenantLifecycleGuard tenantLifecycleGuard,
         ILogger<LoginPrincipalCommandHandler> logger)
     {
         _principalRepository = principalRepository;
@@ -36,10 +38,18 @@ public sealed class LoginPrincipalCommandHandler : IRequestHandler<LoginPrincipa
         _logger = logger;
         _principalLoginService = principalLoginService;
         _clock = clock;
+        _tenantLifecycleGuard = tenantLifecycleGuard;
     }
 
     public async Task<ErrorOr<TokenResponse>> Handle(LoginPrincipalCommand request, CancellationToken cancellationToken)
     {
+        if (request.TenantId != Guid.Empty)
+        {
+            var tenantCheck = await _tenantLifecycleGuard.EnsureActiveAsync(request.TenantId, cancellationToken);
+            if (tenantCheck.IsError)
+                return tenantCheck.Errors;
+        }
+
         var principal = await _principalRepository.GetFirst(p => p.Username == request.Username && p.TenantId == request.TenantId, cancellationToken);
         if (principal is null)
             return Error.Unauthorized("Auth.NotFoundCredentials","Principal not found.");

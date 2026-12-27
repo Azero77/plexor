@@ -28,8 +28,7 @@ public sealed class UpdateTenantSummary : Summary<UpdateTenantEndpoint>
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (Id empty, Name empty/too long, Invalid hex colors)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:Manage permission)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found (Tenant.NotFound)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Tenant is deactivated (Tenant.Deactivated)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found or deactivated (Tenant.NotFound)");
     }
 }
 

@@ -19,6 +19,13 @@ public class CourseConfiguration : IEntityTypeConfiguration<Course>
         builder.Property(c => c.Status)
             .HasConversion<string>();
 
+        builder.Property(c => c.RejectionReason)
+            .HasMaxLength(2048);
+
+        builder.Property(c => c.RejectedOn);
+
+        builder.Property(c => c.LastSubmittedBy);
+
         builder.HasMany(c => c.Sections)
             .WithOne()
             .HasForeignKey(c => c.CourseId)

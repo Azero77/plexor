@@ -12,7 +12,9 @@ public record CourseDto(
     string? Description,
     Guid SubjectId,
     string Status,
-    List<SectionDto> Sections);
+    List<SectionDto> Sections,
+    string? RejectionReason = null,
+    DateTime? RejectedOn = null);
 
 public record SectionDto(
     Guid Id,

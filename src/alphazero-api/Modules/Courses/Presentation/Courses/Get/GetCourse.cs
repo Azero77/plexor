@@ -17,7 +17,9 @@ public record CourseResponse(
     string? Description,
     Guid SubjectId,
     string Status,
-    List<SectionResponse> Sections);
+    List<SectionResponse> Sections,
+    string? RejectionReason = null,
+    DateTime? RejectedOn = null);
 
 public record SectionResponse(
     Guid Id,
@@ -100,7 +102,9 @@ public class GetCourseEndpoint : Endpoint<GetCourseRequest, CourseResponse>
                         r.Arn,
                         r.Type,
                         r.Order,
-                        r.Metadata)).ToList())).ToList())).ToList());
+                        r.Metadata)).ToList())).ToList())).ToList(),
+            course.RejectionReason,
+            course.RejectedOn);
 
         await Send.OkAsync(response, ct);
     }

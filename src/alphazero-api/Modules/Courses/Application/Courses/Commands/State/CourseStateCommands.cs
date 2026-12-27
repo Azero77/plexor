@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace AlphaZero.Modules.Courses.Application.Courses.Commands.State;
 
 // Commands
-public record SubmitCourseForReviewCommand(Guid CourseId) : ICommand<Success>;
+public record SubmitCourseForReviewCommand(Guid CourseId, Guid? SubmittedBy = null) : ICommand<Success>;
 public record ApproveCourseCommand(Guid CourseId) : ICommand<Success>;
 public record RejectCourseCommand(Guid CourseId, string Reason) : ICommand<Success>;
 public record PublishCourseCommand(Guid CourseId, bool CanDirectPublish = false) : ICommand<Success>;
@@ -78,7 +78,7 @@ public sealed class CourseStateHandlers :
             .WithItems()
             .ExecuteAsync(cancellationToken);
         if (course is null) return Error.NotFound("Course.NotFound", "Course not found.");
-        var result = course.SubmitForReview();
+        var result = course.SubmitForReview(request.SubmittedBy);
         if (!result.IsError)
         {
              _courseRepository.Update(course);

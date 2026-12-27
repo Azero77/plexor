@@ -1,5 +1,7 @@
 using AlphaZero.Modules.Identity.Application.Auth.Commands.LoginAsTenantUser;
 using AlphaZero.Modules.Identity.Domain.Models;
+using AlphaZero.Modules.Identity.Domain.Models.Principals;
+using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using AlphaZero.Shared.Domain;
@@ -14,6 +16,8 @@ namespace AlphaZero.Modules.Identity.UnitTests.Application.Auth;
 public class LoginAsTenantUserCommandHandlerTests
 {
     private readonly IRepository<TenantUser> _userRepository;
+    private readonly IPrincipalRepository _principalRepository;
+    private readonly ITenantUserPrincipalAssignmentRepository _assignmentRepository;
     private readonly IJwtProvider _jwtProvider;
     private readonly ILogger<LoginAsTenantUserCommandHandler> _logger;
     private readonly IClock _clock;
@@ -21,11 +25,15 @@ public class LoginAsTenantUserCommandHandlerTests
     private readonly LoginAsTenantUserCommandHandler _handler;
 
     private static readonly Guid TenantId = Guid.NewGuid();
-    private static readonly string IdentityId = "cognito-sub";
+    private static readonly Guid StudentPrincipalId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    private static readonly string IdentityId = "keycloak|non-guid-sub-123";
+    private readonly Principal _studentPrincipal;
 
     public LoginAsTenantUserCommandHandlerTests()
     {
         _userRepository = Substitute.For<IRepository<TenantUser>>();
+        _principalRepository = Substitute.For<IPrincipalRepository>();
+        _assignmentRepository = Substitute.For<ITenantUserPrincipalAssignmentRepository>();
         _jwtProvider = Substitute.For<IJwtProvider>();
         _logger = Substitute.For<ILogger<LoginAsTenantUserCommandHandler>>();
         _clock = Substitute.For<IClock>();
@@ -33,7 +41,28 @@ public class LoginAsTenantUserCommandHandlerTests
         _tenantLifecycleGuard = Substitute.For<ITenantLifecycleGuard>();
         _tenantLifecycleGuard.EnsureActiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(ErrorOr.Result.Success);
-        _handler = new LoginAsTenantUserCommandHandler(_userRepository, _logger, _jwtProvider, _clock, _tenantLifecycleGuard);
+
+        _studentPrincipal = Principal.Create(
+            StudentPrincipalId,
+            "student",
+            "hash",
+            "Student",
+            PrincipalType.Role,
+            null,
+            Guid.Empty).Value;
+        _principalRepository.GetById(StudentPrincipalId, Arg.Any<CancellationToken>())
+            .Returns(_studentPrincipal);
+        _assignmentRepository.GetAssignmentAsync(Arg.Any<Guid>(), Arg.Any<string>(), StudentPrincipalId, Arg.Any<CancellationToken>())
+            .ReturnsNull();
+
+        _handler = new LoginAsTenantUserCommandHandler(
+            _userRepository,
+            _principalRepository,
+            _assignmentRepository,
+            _logger,
+            _jwtProvider,
+            _clock,
+            _tenantLifecycleGuard);
     }
 
     [Fact]
@@ -66,6 +95,13 @@ public class LoginAsTenantUserCommandHandlerTests
             u.MainDeviceId == u.Devices.First().Id
         ));
 
+        // Assert baseline Student role assigned at ForTenant(tid)
+        var expectedArn = ResourceArn.ForTenant(TenantId).Value;
+        _assignmentRepository.Received(1).Add(Arg.Is<TenantUserPrincipalAssignment>(a =>
+            a.TenantId == TenantId &&
+            a.PrincipalId == StudentPrincipalId &&
+            a.Resource.Value == expectedArn));
+
         _jwtProvider.Received(1).GenerateToken(
             Arg.Any<Guid>(), 
             TenantId, 
@@ -77,6 +113,47 @@ public class LoginAsTenantUserCommandHandlerTests
                 claims.Any(c => c.Key == CustomClaimTypes.DevicePublicKey && c.Value == "pub-key") &&
                 claims.Any(c => c.Key == CustomClaimTypes.DevicePlatform && c.Value == DevicePlatform.Web.ToString())
             ));
+    }
+
+    [Fact]
+    public async Task Handle_Should_NotDuplicateStudentAssignment_WhenAlreadyAssigned()
+    {
+        // Arrange
+        var user = TenantUser.Create(TenantId, IdentityId, "Ali").Value;
+        user.RegisterDevice("Existing Device", DevicePlatform.Web, "existing-key", _clock.Now);
+        var expectedArn = ResourceArn.ForTenant(TenantId).Value;
+        var existingAssignment = TenantUserPrincipalAssignment.Create(
+            TenantId, user, _studentPrincipal, expectedArn, _clock.Now).Value;
+
+        _userRepository.GetFirst(Arg.Any<Expression<Func<TenantUser, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(user);
+        _assignmentRepository.GetAssignmentAsync(user.Id, expectedArn, StudentPrincipalId, Arg.Any<CancellationToken>())
+            .Returns(existingAssignment);
+        _jwtProvider.GenerateToken(user.Id, TenantId, AuthenticationMethod.TenantUser, Arg.Any<List<ClaimDTO>>())
+            .Returns("token-123");
+
+        var command = new LoginAsTenantUserCommand(IdentityId, TenantId, "Ali", "existing-key", "Existing Device", DevicePlatform.Web.ToString());
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeFalse();
+        _assignmentRepository.DidNotReceive().Add(Arg.Any<TenantUserPrincipalAssignment>());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Validator_Should_RejectEmptyOrWhitespacePublicKey(string publicKey)
+    {
+        var validator = new LoginAsTenantUserValidator();
+        var command = new LoginAsTenantUserCommand(IdentityId, TenantId, "Ali", publicKey, "My Phone", DevicePlatform.Android.ToString());
+
+        var result = validator.Validate(command);
+
+        result.IsValid.Should().BeFalse();
+        result.Errors.Should().Contain(e => e.PropertyName == nameof(LoginAsTenantUserCommand.PublicKey));
     }
 
     [Fact]

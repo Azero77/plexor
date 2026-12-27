@@ -43,6 +43,7 @@ public static class DependencyInjection
         services.AddScoped<IManagedPolicyRepository, ManagedPolicyRepository>();
         services.AddScoped<IPrincipalRepository, PrincipalRepository>();
         services.AddScoped<AlphaZero.Modules.Identity.Application.Principals.Queries.ListPrincipals.IPrincipalQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.PrincipalQueryService>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Users.Queries.GetUserDevices.IUserDeviceQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.UserDeviceQueryService>();
         services.AddScoped<IRepository<TenantUser>,TenantUserRepository>(); 
         services.AddScoped<ITenantUserPrincipalAssignmentRepository, TenantUserPrincipalAssignmentRepository>();
         services.Decorate<ITenantUserPrincipalAssignmentRepository, CachingTenantUserPrincipalAssignmentRepository>();

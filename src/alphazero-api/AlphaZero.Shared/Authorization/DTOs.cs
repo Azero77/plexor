@@ -117,6 +117,10 @@ public class IAMPreprocessor : IGlobalPreProcessor
             context.HttpContext.Items["__FastEndpoints_Request__"] = context.Request;
         }
 
+        var endpoint = context.HttpContext.GetEndpoint();
+        var hasAccessControl = endpoint?.Metadata.GetMetadata<GlobalAccessControlRequirement>() is not null
+            || endpoint?.Metadata.GetMetadata<AccessControlWithTenantRequirement>() is not null;
+
         var authProvider = context.HttpContext.RequestServices.GetRequiredService<IAuthorizationContextProvider>();
         var evaluator = context.HttpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
 
@@ -124,6 +128,13 @@ public class IAMPreprocessor : IGlobalPreProcessor
 
         if (authResult.IsError)
         {
+            // External IDP tokens (e.g., Keycloak/Cognito on exchange-tenant-token) carry non-GUID `sub` claims.
+            // On endpoints without an IAM AccessControl requirement, allow the endpoint to validate identity claims.
+            if (!hasAccessControl && authResult.FirstError.Code == "Auth.InvalidClaims")
+            {
+                return;
+            }
+
             await context.HttpContext.Response.SendForbiddenAsync(ct);
             return;
         }

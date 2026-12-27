@@ -1,6 +1,6 @@
 # Identity Module — HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified against current source). The Identity module exposes **16 endpoints** across Auth, Devices, Principals, and Managed Policies.
+Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified against current source). The Identity module exposes **18 endpoints** across Auth, Devices, Principals, and Managed Policies.
 
 ## Conventions
 
@@ -21,8 +21,10 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 | POST | `/identity/auth/login-principal` | Anonymous | Authenticate a principal with username/password |
 | POST | `/identity/auth/exchange-tenant-token` | Authenticated external IDP JWT (`sub`) | Exchange IDP token for a tenant-scoped token; JIT user/device provisioning |
 | POST | `/identity/users/{userId}/reset-password` | `identity:ManagePrincipals` (tenant) | Reset password for a local non-managed `PrincipalType.User` principal |
-| POST | `/identity/users/devices` | Authenticated tenant user | Register a device public key |
-| POST | `/identity/users/devices/main` | Authenticated tenant user | Set the user's main device |
+| GET | `/identity/users/devices` | Authenticated `TenantUser` | List the caller's own registered devices |
+| POST | `/identity/users/devices` | Authenticated `TenantUser` | Register a device public key |
+| POST | `/identity/users/devices/main` | Authenticated `TenantUser` | Set the user's main device (90-day cooldown) |
+| POST | `/identity/users/{tenantUserId}/devices/reset-main` | `identity:ManagePrincipals` (tenant) | Clear the 90-day main-device switch cooldown for recovery |
 | GET | `/identity/principals` | `identity:ManagePrincipals` (tenant) | List tenant principals with filtering and pagination |
 | POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal (scope-guarded via `IPermissionEvaluator`) |
 | DELETE | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Soft-delete a principal |
@@ -60,18 +62,19 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 ### POST `/identity/auth/exchange-tenant-token`
 
 - **Endpoint:** `LoginAsTenantUserEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Auth/Commands/LoginAsTenantUser/LoginAsTenantUser.cs`
-- **Purpose:** Exchanges an authenticated external IDP token for a tenant-scoped user JWT. Just-in-time creates the `TenantUser`, reuses or registers the device identified by `PublicKey`, auto-sets the first device as main, and returns a tenant token.
-- **Auth:** Authenticated (FastEndpoints default authorization; expected external IDP Cognito/Keycloak JWT). Handler reads `sub` (required; missing returns 403) and `name` (fallback `"User"`) claims. The incoming request fields are body inputs, not identity claims.
+- **Purpose:** Exchanges an authenticated external IDP token for a tenant-scoped user JWT. Just-in-time creates the `TenantUser`, reuses or registers the device identified by `PublicKey`, auto-sets the first device as main, **idempotently assigns the baseline `Student` role (`StudentAccess`) at `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tid}:tenant/{tid}`)**, and returns a tenant token. Preserves the D1.7 tenant lifecycle check (`EnsureActiveAsync`).
+- **Auth:** Authenticated (FastEndpoints default authorization; expected external IDP Cognito/Keycloak JWT). `IAMPreprocessor` explicitly allows non-GUID external IDP `sub` claims on endpoints without an `AccessControl` requirement. Handler reads `sub` (required; missing returns 403) and `name` (fallback `"User"`) claims. The incoming request fields are body inputs, not identity claims.
 - **Request body (`LoginAsTenantUserRequest`):**
   - `tenantId: Guid`
-  - `publicKey: string` (defaults to `""`; device key)
+  - `publicKey: string` (required, non-empty/non-whitespace device key)
   - `deviceName: string` (defaults to `"Unknown Device"`)
   - `platform: string` (defaults to `""`; must be a `DevicePlatform` enum name: `Web` / `Android` / `Ios`, case-insensitive)
 - **Success:** `200 OK` — `TokenResponse { token: string, tenantUserId: Guid, deviceId: Guid? }` (device ID populated).
 - **Errors:**
-  - `400` validation failure (`Platform` not a valid `DevicePlatform`; also user/device domain validation errors)
+  - `400` validation failure (`PublicKey` empty/whitespace, `Platform` not a valid `DevicePlatform`; also user/device domain validation errors)
   - `401` unauthenticated / missing or invalid token
-  - `403` missing `sub` claim (also IDP-claim authorization failure from IAM preprocessor)
+  - `403` missing `sub` claim or `Tenant.Suspended`
+  - `404` `Tenant.NotFound` (unknown or deactivated tenant)
   - `409` `Device.Exists` / domain conflict if applicable via error envelope
 - **Conditional:** No.
 
@@ -99,11 +102,23 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
   - Managed `PrincipalType.Role` principals and managed `User` principals (`PrincipalScope == null`) have no password credentials and are rejected (`409`).
   - Global/TenantUser authentication is managed by **Keycloak**, so there is **no** TenantUser password-reset endpoint in Identity. Support-driven password resets for Keycloak-managed users belong in Keycloak, not in this endpoint.
 
+### GET `/identity/users/devices`
+
+- **Endpoint:** `GetUserDevicesEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/GetUserDevicesEndpoint.cs`
+- **Purpose:** Returns only the authenticated caller's own registered devices and indicates which is the current main device.
+- **Auth:** Authenticated `TenantUser` (`auth_method == TenantUser`, otherwise `403`). Handler parses `sub` with `Guid.TryParse` (missing or malformed GUID → `401`).
+- **Success:** `200 OK` — `UserDeviceDto[]` where `UserDeviceDto { id: Guid, deviceName: string, platform: DevicePlatform, registeredAt: DateTime, isMainDevice: bool }`.
+- **Errors:**
+  - `401` unauthenticated / missing or malformed `sub` GUID
+  - `403` non-`TenantUser` token
+  - `404` `User.NotFound`
+- **Conditional:** No.
+
 ### POST `/identity/users/devices`
 
 - **Endpoint:** `RegisterDeviceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/RegisterDeviceEndpoint.cs`
 - **Purpose:** Registers a new device/public key for the authenticated tenant user and caches the device public key.
-- **Auth:** Authenticated tenant user (FastEndpoints default JWT auth). Handler reads `sub` claim and parses it as the tenant user `Guid`; missing `sub` → 401. (A non-GUID `sub` is not handled and can surface as a server error.)
+- **Auth:** Authenticated `TenantUser` (`auth_method == TenantUser`, otherwise `403`). Handler parses `sub` with `Guid.TryParse` (missing or malformed GUID → `401`).
 - **Request body (`RegisterDeviceRequest`):**
   - `deviceName: string` (required, NotEmpty, max 100)
   - `platform: string` (required, NotEmpty, `DevicePlatform` name: `Web` / `Android` / `Ios`, case-insensitive)
@@ -111,7 +126,8 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 - **Success:** `200 OK` — `RegisterDeviceResponse { deviceId: Guid }`.
 - **Errors:**
   - `400` validation failures
-  - `401` unauthenticated / missing `sub`
+  - `401` unauthenticated / missing or malformed `sub` GUID
+  - `403` non-`TenantUser` token
   - `404` `User.NotFound`
   - `409` `Device.Exists` (same public key already registered)
 - **Conditional:** No.
@@ -120,15 +136,31 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 
 - **Endpoint:** `SetMainDeviceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/SetMainDeviceEndpoint.cs`
 - **Purpose:** Sets one of the authenticated user's registered devices as their primary device (subject to the 90-day switch cooldown in the domain).
-- **Auth:** Authenticated tenant user (FastEndpoints default JWT auth). Handler reads `sub` as the tenant user `Guid`; missing `sub` → 401.
+- **Auth:** Authenticated `TenantUser` (`auth_method == TenantUser`, otherwise `403`). Handler parses `sub` with `Guid.TryParse` (missing or malformed GUID → `401`).
 - **Request body (`SetMainDeviceRequest`):**
   - `deviceId: Guid`
   - (No FluentValidation validator for `SetMainDeviceCommand`; an empty/unknown ID falls through to `Device.NotFound`.)
 - **Success:** `204 No Content`.
 - **Errors:**
   - `400` `Device.Cooldown` (cannot switch main device more than once every 90 days)
-  - `401` unauthenticated / missing `sub`
+  - `401` unauthenticated / missing or malformed `sub` GUID
+  - `403` non-`TenantUser` token
   - `404` `User.NotFound`, `Device.NotFound`
+- **Stale `main_device_id` claim note (ADR-0018 D3.5):** Switching the main device does **not** trigger a backend DB re-lookup when reading `main_device_id` from an existing JWT. The BFF/frontend should offer a refresh/re-login action that clears the current session and re-exchanges the token so a new JWT with the updated `main_device_id` claim is issued.
+- **Conditional:** No.
+
+### POST `/identity/users/{tenantUserId}/devices/reset-main`
+
+- **Endpoint:** `ResetMainDeviceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/ResetMainDeviceEndpoint.cs`
+- **Purpose:** Clears the 90-day main-device switch cooldown (`LastMainDeviceSwitchDate = null`) for a tenant user within the caller's tenant (lost-phone recovery). Emits a structured audit log with actor ID, target tenant user ID, tenant ID, and UTC timestamp.
+- **Auth:** `identity:ManagePrincipals` on `ResourceArn.ForTenant(tenantId)`.
+- **Request inputs:** route `tenantUserId: Guid` (required, NotEmpty).
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` validation failure (`tenantUserId` empty)
+  - `401` unauthenticated / `Tenant.NotFound`
+  - `403` missing `identity:ManagePrincipals`
+  - `404` `User.NotFound` (missing or belongs to another tenant)
 - **Conditional:** No.
 
 ---

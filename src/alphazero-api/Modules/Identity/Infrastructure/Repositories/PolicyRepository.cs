@@ -189,8 +189,16 @@ public class PrincipalRepository : IPrincipalRepository
 
 public class TenantUserRepository : BaseRepository<AppDbContext, TenantUser>
 {
+    private bool _ignoreQueryFilters;
+
     public TenantUserRepository(AppDbContext context) : base(context)
     {
+    }
+
+    public override void IgnoreQueryFilter()
+    {
+        _ignoreQueryFilters = true;
+        base.IgnoreQueryFilter();
     }
 
     public override async Task<TenantUser?> GetById(Guid id, CancellationToken token = default)
@@ -198,5 +206,40 @@ public class TenantUserRepository : BaseRepository<AppDbContext, TenantUser>
         return await _context.TenantUsers
             .Include(u => u.Devices)
             .FirstOrDefaultAsync(u => u.Id == id, token);
+    }
+
+    public override async Task<TenantUser?> GetFirst(Expression<Func<TenantUser, bool>> predicate, CancellationToken token = default)
+    {
+        var query = _context.TenantUsers.Include(u => u.Devices).AsQueryable();
+        if (_ignoreQueryFilters)
+            query = query.IgnoreQueryFilters();
+
+        return await query.FirstOrDefaultAsync(predicate, token);
+    }
+
+    public override void Update(TenantUser entity)
+    {
+        var entry = _context.Entry(entity);
+        if (entry.State == EntityState.Detached)
+        {
+            base.Update(entity);
+            return;
+        }
+
+        // Newly added UserDevice entities have client-generated GUID keys, so EF Core's
+        // change tracker classifies them as Modified instead of Added unless marked explicitly.
+        var existingDeviceIds = _context.UserDevices
+            .AsNoTracking()
+            .Where(d => d.TenantUserId == entity.Id)
+            .Select(d => d.Id)
+            .ToHashSet();
+
+        foreach (var device in entity.Devices)
+        {
+            if (!existingDeviceIds.Contains(device.Id))
+            {
+                _context.Entry(device).State = EntityState.Added;
+            }
+        }
     }
 }

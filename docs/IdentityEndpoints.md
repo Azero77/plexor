@@ -1,0 +1,321 @@
+# Identity Module — HTTP Endpoints
+
+Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified against current source). The Identity module exposes **16 endpoints** across Auth, Devices, Principals, and Managed Policies.
+
+## Conventions
+
+- **Route prefix:** All Identity routes start with `/identity`.
+- **Authentication:** FastEndpoints requires authentication by default; only endpoints calling `AllowAnonymous()` are public. Global JWT bearer validation accepts both the external IDP authority/audience and the internal issuer/audience (`Program.cs`).
+- **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:global:tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:app:global:app`).
+- **Errors:** Domain/validation failures are returned via `SendErrorResponseAsync` using the unified body `{ "status": <code>, "title": <code-or-Request.Failed>, "errors": [{ "code", "description", "type", "metadata" }] }`. Status mapping: Validation/Failure → 400, Conflict → 409, NotFound → 404, Unauthorized → 401, Forbidden → 403, Unexpected → 500; multiple errors → 400.
+- **Feature flags:** None of these endpoints is feature-flagged or conditionally mapped; all are discovered from the Identity Presentation assembly. Module-wide, `Testing:BypassIAM=true` swaps `IAMPreprocessor` for `IAMDevPreprocessor` (skips permission evaluation) in `Program.cs`.
+- **IDP vs internal tokens:** `POST /identity/auth/exchange-tenant-token` expects an authenticated external IDP JWT with a `sub` claim (and optional `name`); internal tenant-user/principal JWTs are issued by the auth endpoints and consumed by the other endpoints. Global/TenantUser authentication (including password management for students and staff) is owned by Keycloak; Identity's password surface is limited to local `PrincipalType.User` principals (see [Planned endpoint](#planned-endpoint-scope-decision)).
+- **Enums:**
+  - `DevicePlatform`: `Web`, `Android`, `Ios`
+  - `PrincipalType`: `User`, `Role`
+
+## Quick Reference
+
+| Method | Route | Auth | Purpose |
+|---|---|---|---|
+| POST | `/identity/auth/register-student` | Anonymous | Register a student principal with StudentAccess policy |
+| POST | `/identity/auth/login-principal` | Anonymous | Authenticate a principal with username/password |
+| POST | `/identity/auth/exchange-tenant-token` | Authenticated external IDP JWT (`sub`) | Exchange IDP token for a tenant-scoped token; JIT user/device provisioning |
+| POST | `/identity/users/devices` | Authenticated tenant user | Register a device public key |
+| POST | `/identity/users/devices/main` | Authenticated tenant user | Set the user's main device |
+| POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal |
+| DELETE | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Soft-delete a principal |
+| GET | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Get principal details |
+| GET | `/identity/principals/{PrincipalId}/policies` | `identity:ManagePrincipals` (tenant) | Get inline and managed policies for a principal |
+| POST | `/identity/principals/{PrincipalId}/policies/inline` | `identity:ManagePrincipals` (tenant) | Attach an inline policy |
+| DELETE | `/identity/principals/{PrincipalId}/policies/inline/{PolicyId}` | `identity:ManagePrincipals` (tenant) | Detach an inline policy |
+| POST | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Attach a managed policy |
+| DELETE | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Detach a managed policy |
+| GET | `/identity/resources/{ResourceType}/{ResourceId}/principals` | `identity:ManagePrincipals` (tenant) | List principals associated with a resource |
+| POST | `/identity/policies/managed` | `identity:ManagePolicies` (global app ARN) | Create a managed policy |
+| DELETE | `/identity/policies/managed/{PolicyId}` | `identity:ManagePolicies` (global app ARN) | Delete a managed policy |
+
+---
+
+## Auth
+
+### POST `/identity/auth/register-student`
+
+- **Endpoint:** `RegisterStudentEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Auth/Commands/RegisterStudent/RegisterStudent.cs`
+- **Purpose:** Creates a tenant-scoped `User` principal and attaches the `StudentAccess` managed policy (looked up by name, falling back to fixed ID `00000000-0000-0000-0000-000000000003`).
+- **Auth:** Anonymous (`AllowAnonymous()`).
+- **Request body (`RegisterStudentRequest`):**
+  - `tenantId: Guid` (required, NotEmpty)
+  - `username: string` (required, NotEmpty, max 150)
+  - `password: string` (required, NotEmpty, min 8)
+  - `name: string` (required, NotEmpty, max 200)
+- **Success:** `200 OK` — `RegisterStudentResponse { id: Guid }`. (Source uses `Send.OkAsync`, not 201.)
+- **Errors:**
+  - `400` validation failures
+  - `404` `ManagedPolicy.NotFound` (StudentAccess policy missing)
+  - `409` `Principal.DuplicateUsername` (username already exists in tenant)
+- **Conditional:** No.
+
+### POST `/identity/auth/login-principal`
+
+- **Endpoint:** `LoginPrincipalEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Auth/Commands/LoginPrincipal/LoginPrincipal.cs`
+- **Purpose:** Authenticates a non-managed principal by username/password in a tenant and issues an internal principal-scoped JWT.
+- **Auth:** Anonymous (`AllowAnonymous()`).
+- **Request body (`LoginPrincipalRequest`):**
+  - `tenantId: Guid`
+  - `username: string`
+  - `password: string`
+  - (No FluentValidation validator is defined for `LoginPrincipalCommand`.)
+- **Success:** `200 OK` — `TokenResponse { token: string, tenantUserId: Guid, deviceId: Guid? }`; for principals `tenantUserId` is the principal ID and `deviceId` is `null`.
+- **Errors:**
+  - `401` `Auth.NotFoundCredentials` (username not found in tenant), `Auth.InvalidCredentials` (wrong password), `Principal.Deleted`
+  - `403` `Auth.ManagedPrincipal` (managed principals cannot log in with password)
+- **Conditional:** No.
+
+### POST `/identity/auth/exchange-tenant-token`
+
+- **Endpoint:** `LoginAsTenantUserEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Auth/Commands/LoginAsTenantUser/LoginAsTenantUser.cs`
+- **Purpose:** Exchanges an authenticated external IDP token for a tenant-scoped user JWT. Just-in-time creates the `TenantUser`, reuses or registers the device identified by `PublicKey`, auto-sets the first device as main, and returns a tenant token.
+- **Auth:** Authenticated (FastEndpoints default authorization; expected external IDP Cognito/Keycloak JWT). Handler reads `sub` (required; missing returns 403) and `name` (fallback `"User"`) claims. The incoming request fields are body inputs, not identity claims.
+- **Request body (`LoginAsTenantUserRequest`):**
+  - `tenantId: Guid`
+  - `publicKey: string` (defaults to `""`; device key)
+  - `deviceName: string` (defaults to `"Unknown Device"`)
+  - `platform: string` (defaults to `""`; must be a `DevicePlatform` enum name: `Web` / `Android` / `Ios`, case-insensitive)
+- **Success:** `200 OK` — `TokenResponse { token: string, tenantUserId: Guid, deviceId: Guid? }` (device ID populated).
+- **Errors:**
+  - `400` validation failure (`Platform` not a valid `DevicePlatform`; also user/device domain validation errors)
+  - `401` unauthenticated / missing or invalid token
+  - `403` missing `sub` claim (also IDP-claim authorization failure from IAM preprocessor)
+  - `409` `Device.Exists` / domain conflict if applicable via error envelope
+- **Conditional:** No.
+
+---
+
+## Users / Devices
+
+### POST `/identity/users/devices`
+
+- **Endpoint:** `RegisterDeviceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/RegisterDeviceEndpoint.cs`
+- **Purpose:** Registers a new device/public key for the authenticated tenant user and caches the device public key.
+- **Auth:** Authenticated tenant user (FastEndpoints default JWT auth). Handler reads `sub` claim and parses it as the tenant user `Guid`; missing `sub` → 401. (A non-GUID `sub` is not handled and can surface as a server error.)
+- **Request body (`RegisterDeviceRequest`):**
+  - `deviceName: string` (required, NotEmpty, max 100)
+  - `platform: string` (required, NotEmpty, `DevicePlatform` name: `Web` / `Android` / `Ios`, case-insensitive)
+  - `publicKey: string` (required, NotEmpty)
+- **Success:** `200 OK` — `RegisterDeviceResponse { deviceId: Guid }`.
+- **Errors:**
+  - `400` validation failures
+  - `401` unauthenticated / missing `sub`
+  - `404` `User.NotFound`
+  - `409` `Device.Exists` (same public key already registered)
+- **Conditional:** No.
+
+### POST `/identity/users/devices/main`
+
+- **Endpoint:** `SetMainDeviceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Devices/SetMainDeviceEndpoint.cs`
+- **Purpose:** Sets one of the authenticated user's registered devices as their primary device (subject to the 90-day switch cooldown in the domain).
+- **Auth:** Authenticated tenant user (FastEndpoints default JWT auth). Handler reads `sub` as the tenant user `Guid`; missing `sub` → 401.
+- **Request body (`SetMainDeviceRequest`):**
+  - `deviceId: Guid`
+  - (No FluentValidation validator for `SetMainDeviceCommand`; an empty/unknown ID falls through to `Device.NotFound`.)
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` `Device.Cooldown` (cannot switch main device more than once every 90 days)
+  - `401` unauthenticated / missing `sub`
+  - `404` `User.NotFound`, `Device.NotFound`
+- **Conditional:** No.
+
+---
+
+## Principals
+
+All principal endpoints require the `identity:ManagePrincipals` permission, evaluated against `ResourceArn.ForTenant(tenantId)` derived from the authenticated token's tenant. Missing tenant context yields `Auth.TenantMissing`/403 from the IAM preprocessor; handlers also return `Tenant.NotFound`/401 in some commands.
+
+### POST `/identity/principals`
+
+- **Endpoint:** `CreatePrincipalEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/CreatePrincipal/CreatePrincipal.cs`
+- **Purpose:** Creates an IAM principal (User or Role) within the current tenant, with optional scope and hashed password.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request body (`CreatePrincipalRequest`):**
+  - `username: string` (required, NotEmpty; uniqueness checked in tenant)
+  - `password: string` (required, NotEmpty, min 8)
+  - `principalType: string` (required, `PrincipalType` name: `User` or `Role`, case-insensitive)
+  - `principalScope: string?` (optional; validated as a `ResourcePattern`, e.g. `az:...`; invalid format → 400)
+  - `name: string` (required, NotEmpty, max 200)
+- **Success:** `201 Created` — `CreatePrincipalResponse { id: Guid }`, with `Location: /identity/principals/{id}`.
+- **Errors:**
+  - `400` validation failures / invalid `PrincipalScope` pattern
+  - `401` `Tenant.NotFound`
+  - `403` missing `identity:ManagePrincipals`
+  - `409` `Principal.DuplicateUsername`
+- **Conditional:** No.
+
+### DELETE `/identity/principals/{PrincipalId}`
+
+- **Endpoint:** `DeletePrincipalEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/DeletePrincipal/DeletePrincipal.cs`
+- **Purpose:** Soft-deletes (`IsDeleted = true`) a tenant principal; global principals are protected.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid` (NotEmpty).
+- **Success:** `204 No Content` (already-deleted principal is idempotent and returns 204).
+- **Errors:**
+  - `400` validation failure or `Principal.GlobalProtected`
+  - `401` `Tenant.NotFound`
+  - `403` missing permission
+  - `404` `Principal.NotFound` (not found or belongs to another tenant)
+- **Conditional:** No.
+
+### GET `/identity/principals/{PrincipalId}`
+
+- **Endpoint:** `GetPrincipalByIdEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Queries/GetPrincipalById/GetPrincipalById.cs`
+- **Purpose:** Retrieves principal details including soft-delete status; global principals are visible, tenant principals are filtered to the caller's tenant.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid`.
+- **Success:** `200 OK` — `PrincipalDetailsDto { id: Guid, username: string, name: string, principalType: PrincipalType, principalScopeUrn: string?, tenantId: Guid, isDeleted: bool }`.
+- **Errors:**
+  - `401` `Tenant.NotFound`
+  - `403` missing permission
+  - `404` `Principal.NotFound`
+- **Conditional:** No.
+
+### GET `/identity/principals/{PrincipalId}/policies`
+
+- **Endpoint:** `GetPrincipalPoliciesEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Queries/GetPrincipalPolicies/GetPrincipalPolicies.cs`
+- **Purpose:** Returns both inline and attached managed policies for a principal.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid`.
+- **Success:** `200 OK` — `PrincipalPoliciesDto { principalId: Guid, inlinePolicies: PolicyDto[], managedPolicies: ManagedPolicyDto[] }`, where `PolicyDto { id: Guid, name: string, statements: PolicyStatement[] }` and `ManagedPolicyDto { id: Guid, name: string, statements: ManagedPolicyStatement[] }`.
+- **Errors:**
+  - `401` handler `Tenant.NotFound` if tenant context missing
+  - `403` missing permission
+  - `404` `Principal.NotFound`
+- **Conditional:** No.
+
+### POST `/identity/principals/{PrincipalId}/policies/inline`
+
+- **Endpoint:** `AttachInlinePolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/AttachInlinePolicy/AttachInlinePolicy.cs`
+- **Purpose:** Creates and attaches a tenant-owned inline policy with statements to a principal.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:**
+  - route `PrincipalId: Guid` (NotEmpty)
+  - body `policyName: string` (required, NotEmpty, max 100)
+  - body `statements: PolicyStatement[]` (required, NotEmpty)
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` validation failures / malformed statement
+  - `401` `Tenant.NotFound`
+  - `403` missing permission
+  - `404` `Principal.NotFound`
+  - `409` `Policy.Conflict` (duplicate statement `Sid` in the policy)
+- **Conditional:** No.
+
+### DELETE `/identity/principals/{PrincipalId}/policies/inline/{PolicyId}`
+
+- **Endpoint:** `DetachInlinePolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/DetachInlinePolicy/DetachInlinePolicy.cs`
+- **Purpose:** Removes an inline policy from a principal by policy ID.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid`, route `PolicyId: Guid` (both NotEmpty).
+- **Success:** `204 No Content` (detaching a non-existent policy ID is a no-op returning 204).
+- **Errors:**
+  - `400` validation failures
+  - `403` missing permission
+  - `404` `Principal.NotFound`
+- **Conditional:** No.
+
+### POST `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}`
+
+- **Endpoint:** `AttachManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/AttachManagedPolicy/AttachManagedPolicy.cs`
+- **Purpose:** Attaches an existing managed policy to a principal.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid`, route `ManagedPolicyId: Guid` (both NotEmpty; no body).
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` validation failures
+  - `403` missing permission
+  - `404` `Principal.NotFound` or `ManagedPolicy.NotFound`
+- **Conditional:** No.
+
+### DELETE `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}`
+
+- **Endpoint:** `DetachManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/DetachManagedPolicy/DetachManagedPolicy.cs`
+- **Purpose:** Removes a managed policy association from a principal.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `PrincipalId: Guid`, route `ManagedPolicyId: Guid` (both NotEmpty; no body).
+- **Success:** `204 No Content` (handler does not verify principal/policy existence; removal is idempotent).
+- **Errors:**
+  - `400` validation failures
+  - `403` missing permission
+- **Conditional:** No.
+
+### GET `/identity/resources/{ResourceType}/{ResourceId}/principals`
+
+- **Endpoint:** `GetPrincipalsByResourceEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Queries/GetPrincipalsByResource/GetPrincipalsByResource.cs`
+- **Purpose:** Lists principals associated with a resource via `IPrincipalRepository.GetPrincipalsByResourceAsync(resourceId, resourceType)`.
+- **Auth:** `identity:ManagePrincipals` on tenant ARN.
+- **Request inputs:** route `ResourceType: string`, route `ResourceId: Guid`.
+- **Success:** `200 OK` — `List<PrincipalDto>`, each `{ id: Guid, username: string, name: string, principalType: PrincipalType, principalScopeUrn: string? }`.
+- **Errors:**
+  - `400` invalid route binding (e.g. malformed `ResourceId`)
+  - `403` missing permission
+- **Conditional:** No.
+
+---
+
+## Managed Policies
+
+Managed policy endpoints require `identity:ManagePolicies` evaluated against the global application ARN (`ResourceArn.AppUrn` = `az:app:global:app`), not a tenant ARN.
+
+### POST `/identity/policies/managed`
+
+- **Endpoint:** `CreateManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Policies/Commands/CreateManagedPolicy/CreateManagedPolicy.cs`
+- **Purpose:** Creates a reusable managed IAM policy from permission statements.
+- **Auth:** `identity:ManagePolicies` on `ResourceArn.AppUrn`.
+- **Request body (`CreateManagedPolicyRequest`):**
+  - `name: string` (required, NotEmpty, max 100; must be unique)
+  - `statements: ManagedPolicyStatement[]` (required, NotEmpty)
+- **Success:** `201 Created` — `CreateManagedPolicyResponse { id: Guid }`, with `Location: /identity/policies/managed/{id}`.
+- **Errors:**
+  - `400` validation failures
+  - `403` missing permission
+  - `409` `ManagedPolicy.DuplicateName`
+- **Conditional:** No.
+
+### DELETE `/identity/policies/managed/{PolicyId}`
+
+- **Endpoint:** `DeleteManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Policies/Commands/DeleteManagedPolicy/DeleteManagedPolicy.cs`
+- **Purpose:** Permanently deletes a managed policy.
+- **Auth:** `identity:ManagePolicies` on `ResourceArn.AppUrn`.
+- **Request inputs:** route `PolicyId: Guid` (NotEmpty).
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` validation failures
+  - `403` missing permission
+  - `404` `ManagedPolicy.NotFound`
+- **Conditional:** No.
+
+---
+
+## Planned endpoint (scope decision)
+
+Not implemented in current source; listed here so journey reviews use the intended password boundary.
+
+### POST `/identity/users/{userId}/reset-password` *(planned)*
+
+- **Purpose:** Resets the password of a local **user principal** (`PrincipalType.User`) only.
+- **Auth:** `identity:ManagePrincipals` on the principal's tenant ARN.
+- **Request inputs:** route `userId: Guid`; body `newPassword: string` (min 8).
+- **Success:** `204 No Content`.
+- **Errors:** `400` validation; `403` missing permission; `404` principal not found; `409` when the principal is not `PrincipalType.User`.
+- **Scope boundary:**
+  - Managed `PrincipalType.Role` principals have no password credentials and are rejected (`409`).
+  - Global/TenantUser authentication is managed by **Keycloak**, so there is **no** TenantUser password-reset endpoint in Identity. Support-driven password resets for Keycloak-managed users belong in Keycloak, not in this endpoint.
+
+---
+
+## Shared Statement Shapes
+
+- **`PolicyStatement`** (inline policy statement): `{ sid: string, actions: string[], effect: bool, resources: string[], condition?: IConditionNode }`
+  - `effect`: `true` = Allow, `false` = Deny.
+  - `resources`: list of `ResourcePattern` values serialized as ARN pattern strings (e.g. `az:...`), validated on deserialization.
+  - `condition`: optional condition tree; JSON nodes require a `type` (`ConditionType`: `And`, `Or`, `Not`, `Statement`, `Reference`) and use `ConditionNode` / `AndNode` / `OrNode` / `NotNode` / `ConditionReferenceNode` fields.
+- **`ManagedPolicyStatement`** (managed policy statement): `{ sid: string, actions: string[], effect: bool, condition?: IConditionNode }` (no `resources` field; managed policies are applied against a scope at evaluation time).

@@ -50,11 +50,14 @@ public class FakePersonaPolicyEvaluator(IHttpContextAccessor httpContextAccessor
                             Error.Forbidden("Access.Denied", "Worker is not authorized for tenant-scoped resources."));
                     }
 
-                    var targetLibId = targetArn.Value.ExtractResourceId();
-                    if (targetLibId.HasValue && targetLibId.Value != scopedLibId)
+                    if (string.Equals(context.ResourceType, "library", StringComparison.OrdinalIgnoreCase))
                     {
-                        return Task.FromResult<ErrorOr<Success>>(
-                            Error.Forbidden("Access.Denied", $"{persona} is not authorized for this library."));
+                        var targetLibId = targetArn.Value.ExtractResourceId();
+                        if (targetLibId.HasValue && targetLibId.Value != scopedLibId)
+                        {
+                            return Task.FromResult<ErrorOr<Success>>(
+                                Error.Forbidden("Access.Denied", $"{persona} is not authorized for this library."));
+                        }
                     }
                 }
             }

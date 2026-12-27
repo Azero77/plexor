@@ -32,22 +32,17 @@ public class RedemptionLogSecurityTests
     }
 
     [Fact]
-    public async Task GetRedemptionLogs_WithoutLibraryId_Should_Return400BadRequest()
+    public async Task GetRedemptionLogs_WithEmptyLibraryId_Should_Return400BadRequest()
     {
         // Arrange
         var tenantId = Guid.NewGuid();
 
-        // Act 1: Calling route with empty Guid
+        // Act: Calling library-scoped route with empty Guid
         var reqEmptyGuid = CreateRequest(HttpMethod.Get, $"/library/libraries/{Guid.Empty}/audit-logs", "Manager", tenantId);
         var resEmptyGuid = await _client.SendAsync(reqEmptyGuid);
 
-        // Act 2: Calling route without LibraryId parameter
-        var reqNoParam = CreateRequest(HttpMethod.Get, "/library/audit-logs", "Manager", tenantId);
-        var resNoParam = await _client.SendAsync(reqNoParam);
-
-        // Assert: Missing/empty library id must return 400 Bad Request
+        // Assert: Empty library id must return 400 Bad Request
         resEmptyGuid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        resNoParam.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -87,16 +82,16 @@ public class RedemptionLogSecurityTests
     }
 
     [Fact]
-    public async Task GetRedemptionLogs_TenantWideFallback_IsUnreachable()
+    public async Task GetAuditLogs_TenantWide_Accountant_Should_Return200Ok()
     {
         // Arrange
         var tenantId = Guid.NewGuid();
 
-        // Act: Attempt to access tenant-wide logs without library id
+        // Act: Accountant queries tenant-wide inventory audit logs without libraryId (ADR-0018 D3.3 / T15)
         var request = CreateRequest(HttpMethod.Get, "/library/audit-logs", "Accountant", tenantId);
         var response = await _client.SendAsync(request);
 
-        // Assert: Tenant-wide fallback is deleted; endpoint rejects missing library id with 400
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }

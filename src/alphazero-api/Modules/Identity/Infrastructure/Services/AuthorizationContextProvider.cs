@@ -81,12 +81,7 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
             if (endpointMetadataResult.Value is not null)
             {
                 var metadata = endpointMetadataResult.Value.Value;
-                result = result with
-                {
-                    RequiredPermission = metadata.RequiredPermission,
-                    ResourcePath = metadata.arn.ResourcePath,
-                    ResourceType = metadata.arn.Service,
-                };
+                result = result.ForResource(metadata.RequiredPermission, metadata.arn);
             }
 
             CurrentAuthorizationContext = result;

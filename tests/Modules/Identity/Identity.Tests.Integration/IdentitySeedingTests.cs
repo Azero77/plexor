@@ -186,8 +186,9 @@ public class IdentitySeedingTests : BaseIntegrationTest
         await IdentitySeedReader.SeedAsync(DbContext, includeDevUsers: false);
 
         var engine = new PolicyEvaluationEngine(new ConditionEvaluatorService(null!, []));
-        var tenantArn = ResourceArn.Create("az:tenant/11111111-1111-1111-1111-111111111111").Value;
-        var assessmentArn = ResourceArn.Create("az:assessment/22222222-2222-2222-2222-222222222222").Value;
+        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var tenantArn = ResourceArn.ForTenant(tenantId);
+        var assessmentArn = ResourceArn.ForAssessment(tenantId, Guid.Parse("22222222-2222-2222-2222-222222222222"));
 
         async Task<bool> IsAllowed(string roleName, string permission, ResourceArn targetArn)
         {
@@ -196,7 +197,7 @@ public class IdentitySeedingTests : BaseIntegrationTest
                 .SingleAsync(p => p.Name == roleName);
 
             var statements = principal.ManagedPolicies
-                .SelectMany(mp => mp.GetPolicyStatements("az:*", Guid.Empty).Value)
+                .SelectMany(mp => mp.GetPolicyStatements(ResourcePattern.All.Value, Guid.Empty).Value)
                 .ToList();
 
             var context = new AuthorizationContext

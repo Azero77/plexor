@@ -4,6 +4,7 @@ using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Modules.Identity.Infrastructure.Auth;
 using AlphaZero.Modules.Identity.Infrastructure.Models;
 using AlphaZero.Modules.Identity.Infrastructure.Persistance;
+using AlphaZero.Shared.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
@@ -63,7 +64,7 @@ public static class IdentitySeedReader
                 using var sha256 = System.Security.Cryptography.SHA256.Create();
                 var bytes = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes("admin"));
                 passwordHash = Convert.ToBase64String(bytes);
-                scope = "az:*"; // Not managed
+                scope = ResourcePattern.All.Value; // Not managed
             }
 
             // Seeding global principals for now with global tenant (Guid.Empty)

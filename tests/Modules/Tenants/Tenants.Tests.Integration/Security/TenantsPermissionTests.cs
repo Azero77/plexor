@@ -103,11 +103,11 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
         var checks = new List<(string Route, HttpResponseMessage Response, string ExpectedAction, string ExpectedType, string ExpectedPath)>
         {
             ("GET /tenants", await _client.GetAsync("/tenants?page=1&perPage=10"),
-                "tenants:View", "app", "app"),
+                "tenants:View", "platform", "root"),
             ("GET /tenants/{id}", await _client.GetAsync($"/tenants/{randomId}"),
                 "tenants:View", "tenant", $"tenant/{randomId:D}"),
             ("POST /tenants", await _client.PostAsJsonAsync("/tenants", new { name = "Blocked", subdomain = $"blk-{Guid.NewGuid():N}"[..16] }),
-                "tenants:Manage", "app", "app"),
+                "tenants:Manage", "platform", "root"),
             ("PUT /tenants/{id}", await _client.PutAsJsonAsync($"/tenants/{randomId}", new { name = "Blocked" }),
                 "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
             ("PATCH /tenants/{id}/suspend", await _client.PatchAsync($"/tenants/{randomId}/suspend", content: null),

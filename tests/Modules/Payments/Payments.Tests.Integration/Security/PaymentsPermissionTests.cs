@@ -93,12 +93,12 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             ("POST /payments/prices/{id}/archive", await _client.PostAsJsonAsync($"/payments/prices/{randomId}/archive", new { }),
                 "payments:ManageCatalog", "tenant", $"tenant/{tenantId:D}"),
             ("GET /payments/settings/{tenantId}", await _client.GetAsync($"/payments/settings/{tenantId}"),
-                "payments:ManageAcademySettings", "app", "app"),
+                "payments:ManageAcademySettings", "platform", "root"),
             ("PUT /payments/settings/{tenantId}", await _client.PutAsJsonAsync($"/payments/settings/{tenantId}",
                     new { onlineSellingEnabled = true, commissionShare = 0.2m }),
-                "payments:ManageAcademySettings", "app", "app"),
+                "payments:ManageAcademySettings", "platform", "root"),
             ("GET /payments/providers", await _client.GetAsync("/payments/providers"),
-                "payments:ManageProviders", "app", "app"),
+                "payments:ManageProviders", "platform", "root"),
             ("POST /payments/provider-accounts", await _client.PostAsJsonAsync("/payments/provider-accounts",
                     new
                     {
@@ -109,10 +109,10 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         credentialSecretName = "cred",
                         webhookSecretName = "hook"
                     }),
-                "payments:ManageProviders", "app", "app"),
+                "payments:ManageProviders", "platform", "root"),
             ("PATCH /payments/provider-accounts/{id}/status", await _client.PatchAsJsonAsync(
                     $"/payments/provider-accounts/{randomId}/status", new { status = "Degraded" }),
-                "payments:ManageProviders", "app", "app"),
+                "payments:ManageProviders", "platform", "root"),
             ("POST /payments/provider-accounts/{id}/routes", await _client.PostAsJsonAsync(
                     $"/payments/provider-accounts/{randomId}/routes",
                     new
@@ -122,31 +122,31 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         presentmentMode = "Exact",
                         enabled = true
                     }),
-                "payments:ManageProviders", "app", "app"),
+                "payments:ManageProviders", "platform", "root"),
             ("POST /payments/provider-accounts/{id}/routes/{routeId}/disable", await _client.PostAsJsonAsync(
                     $"/payments/provider-accounts/{randomId}/routes/{Guid.NewGuid()}/disable", new { }),
-                "payments:ManageProviders", "app", "app"),
+                "payments:ManageProviders", "platform", "root"),
             ("POST /payments/webhooks/{eventId}/redrive", await _client.PostAsJsonAsync(
                     $"/payments/webhooks/{randomId}/redrive", new { }),
-                "payments:RunReconciliation", "app", "app"),
+                "payments:RunReconciliation", "platform", "root"),
             ("POST /payments/reconciliation/run", await _client.PostAsJsonAsync(
                     "/payments/reconciliation/run", new { kind = "ProviderHealth" }),
-                "payments:RunReconciliation", "app", "app"),
+                "payments:RunReconciliation", "platform", "root"),
             ("GET /payments/reconciliation/runs", await _client.GetAsync(
                     "/payments/reconciliation/runs"),
-                "payments:RunReconciliation", "app", "app"),
+                "payments:RunReconciliation", "platform", "root"),
             ("GET /payments/reconciliation/findings", await _client.GetAsync(
                     "/payments/reconciliation/findings"),
-                "payments:RunReconciliation", "app", "app"),
+                "payments:RunReconciliation", "platform", "root"),
             ("POST /payments/reconciliation/findings/{findingId}/resolve", await _client.PostAsJsonAsync(
                     $"/payments/reconciliation/findings/{randomId}/resolve", new { }),
-                "payments:RunReconciliation", "app", "app"),
+                "payments:RunReconciliation", "platform", "root"),
             ("GET /payments/unapplied-transactions?tenantId=...", await _client.GetAsync(
                     $"/payments/unapplied-transactions?tenantId={tenantId:D}"),
                 "payments:OpenReview", "tenant", $"tenant/{tenantId:D}"),
             ("GET /payments/unapplied-transactions (platform)", await _client.GetAsync(
                     "/payments/unapplied-transactions"),
-                "payments:OpenReview", "app", "app"),
+                "payments:OpenReview", "platform", "root"),
             ("GET /payments/review-cases?tenantId=...", await _client.GetAsync(
                     $"/payments/review-cases?tenantId={tenantId:D}"),
                 "payments:OpenReview", "tenant", $"tenant/{tenantId:D}"),
@@ -178,15 +178,15 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         currency = "USD",
                         evidenceReference = "ev-perm-platform"
                     }),
-                "payments:OpenReview", "app", "app"),
+                "payments:OpenReview", "platform", "root"),
             ("POST /payments/review-cases/{caseId}/decide", await _client.PostAsJsonAsync(
                     $"/payments/review-cases/{randomId}/decide",
                     new { approve = true }),
-                "payments:ApproveReview", "app", "app"),
+                "payments:ApproveReview", "platform", "root"),
             ("POST /payments/review-cases/{caseId}/resolve-apply", await _client.PostAsJsonAsync(
                     $"/payments/review-cases/{randomId}/resolve-apply",
                     new { }),
-                "payments:ApproveReview", "app", "app"),
+                "payments:ApproveReview", "platform", "root"),
             ("POST /payments/review-cases/{caseId}/resolve-return", await _client.PostAsJsonAsync(
                     $"/payments/review-cases/{randomId}/resolve-return",
                     new
@@ -195,7 +195,7 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         occurredAt = DateTime.UtcNow,
                         evidenceReference = "ev-perm-return"
                     }),
-                "payments:ApproveReview", "app", "app"),
+                "payments:ApproveReview", "platform", "root"),
             ("POST /payments/review-cases/{caseId}/resolve-reversal", await _client.PostAsJsonAsync(
                     $"/payments/review-cases/{randomId}/resolve-reversal",
                     new
@@ -204,20 +204,20 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                         occurredAt = DateTime.UtcNow,
                         evidenceReference = "ev-perm-rev"
                     }),
-                "payments:ApproveReview", "app", "app"),
+                "payments:ApproveReview", "platform", "root"),
             ("GET /payments/refund-requests", await _client.GetAsync("/payments/refund-requests"),
-                "payments:IssueRefund", "app", "app"),
+                "payments:IssueRefund", "platform", "root"),
             ("POST /payments/refund-requests/{id}/decide", await _client.PostAsJsonAsync(
                     $"/payments/refund-requests/{randomId}/decide",
                     new { approve = false, decisionNotes = "nope" }),
-                "payments:IssueRefund", "app", "app"),
+                "payments:IssueRefund", "platform", "root"),
             ("POST /payments/purchases/{id}/refunds", await _client.PostAsJsonAsync(
                     $"/payments/purchases/{randomId}/refunds",
                     new { reasonCode = "Other", reason = "direct" }),
-                "payments:IssueRefund", "app", "app"),
+                "payments:IssueRefund", "platform", "root"),
             ("POST /payments/refunds/{id}/retry", await _client.PostAsJsonAsync(
                     $"/payments/refunds/{randomId}/retry", new { }),
-                "payments:IssueRefund", "app", "app"),
+                "payments:IssueRefund", "platform", "root"),
         };
 
         foreach (var (route, response, _, _, _) in responses)

@@ -9,6 +9,7 @@ public class VideoProgressHubEndpoint : IEndpoint
 {
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
-        app.MapHub<VideoProgressHub>("/hubs/video-progress");
+        app.MapHub<VideoProgressHub>("/hubs/video-progress")
+           .RequireAuthorization();
     }
 }

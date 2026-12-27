@@ -6,7 +6,9 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion.Internal;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using System.Security.Claims;
 
 namespace AlphaZero.Shared.Authorization;
@@ -50,14 +52,59 @@ public static class EndpointExtensions
     {
         var requirement = new GlobalAccessControlRequirement(action, req => resourceArnFactory((HttpContext)req));
 
-        return builder.WithMetadata(requirement);
+        return builder.WithMetadata(requirement)
+            .AddEndpointFilter(MinimalApiAccessControlFilter);
     }
 
     public static RouteHandlerBuilder AccessControl(this RouteHandlerBuilder builder, string action, Func<HttpContext,Guid, ResourceArn> resourceArnFactory)
     {
         var requirement = new AccessControlWithTenantRequirement(action, (req, tenantId) => resourceArnFactory((HttpContext)req, tenantId));
 
-        return builder.WithMetadata(requirement);
+        return builder.WithMetadata(requirement)
+            .AddEndpointFilter(MinimalApiAccessControlFilter);
+    }
+
+    private static async ValueTask<object?> MinimalApiAccessControlFilter(
+        EndpointFilterInvocationContext invocationContext,
+        EndpointFilterDelegate next)
+    {
+        var httpContext = invocationContext.HttpContext;
+        var config = httpContext.RequestServices.GetService<IConfiguration>();
+        var env = httpContext.RequestServices.GetService<IHostEnvironment>();
+
+        if (env is not null && (env.IsDevelopment() || env.IsEnvironment("Testing")) &&
+            config is not null && config.GetValue<bool>("Testing:BypassIAM"))
+        {
+            return await next(invocationContext);
+        }
+
+        if (httpContext.User?.Identity?.IsAuthenticated != true)
+        {
+            return Results.Unauthorized();
+        }
+
+        var authProvider = httpContext.RequestServices.GetRequiredService<IAuthorizationContextProvider>();
+        var evaluator = httpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
+
+        var authResult = authProvider.Get(httpContext.RequestAborted);
+        if (authResult.IsError)
+        {
+            return Results.Forbid();
+        }
+
+        var authContext = authResult.Value;
+        if (authContext is null || string.IsNullOrEmpty(authContext.RequiredPermission))
+        {
+            return Results.Forbid();
+        }
+
+        var result = await evaluator.Authorize(authContext);
+        if (result.IsError)
+        {
+            return Results.Forbid();
+        }
+
+        return await next(invocationContext);
     }
 }
 

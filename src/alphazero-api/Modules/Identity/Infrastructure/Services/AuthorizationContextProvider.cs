@@ -144,7 +144,7 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
                 return (ValueTuple<string, ResourceArn>?)null;
 
             var iamRanFirst = httpContext.Items.TryGetValue("__FastEndpoints_Request__", out var fastReq) && fastReq is not null;
-            var requestObj = iamRanFirst ? fastReq! : (object)httpContext.Request;
+            var requestObj = iamRanFirst ? fastReq! : (object)httpContext;
 
             ResourceArn arn;
             try

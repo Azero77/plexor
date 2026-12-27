@@ -14,6 +14,11 @@ Common notes:
 - Routes are mapped with no `/api` group prefix beyond the path shown; casing is as written.
 - Minimal API endpoints (`IEndpoint`) and FastEndpoints endpoints are both auto-discovered in this module.
 - Permission checks use `AccessControl(action, ARN)` metadata evaluated by the shared IAM pipeline (`video:*` actions on resource ARNs); FastEndpoints endpoints additionally run the global `IAMPreprocessor` (or `IAMDevPreprocessor` when `Testing:BypassIAM=true`), and the pre-request handlers below.
+- **Security model (ADR-0017 D2.5):** `StudentAccess` does **not** hold `video:List` or `video:View`. All `/api/video-uploading/debug/videos*` routes are staff-only operational routes; `TenantAdminAccess` holds read-only `video:List` and `video:View` (cannot upload, edit, or delete).
+- **Deferred MVP scope (ADR-0016):**
+  - **D0.1:** Server-side video watch-progress sync, ≥80% watch + quiz-pass completion gate, and lesson drop-off analytics are deferred past MVP. Lesson completion uses Courses' `VARBIT` bitmask (`POST /courses/enrollments/{EnrollmentId}/complete`).
+  - **D0.4:** Batch video upload endpoints (`/upload/batch`) are deferred past MVP. Clients upload multiple files by calling single-file `POST /api/video-uploading/upload` per file.
+  - **D0.8:** Per-video editorial review status is deferred past MVP; QA review is course-level.
 - Most error responses use the shared unified error JSON (`{ status, title, errors: [{ code, description, type, metadata }] }`) even where `ProducesProblem` is declared.
 - Request DTO properties in Minimal APIs bind from JSON body (camelCase names per record parameters).
 
@@ -23,15 +28,15 @@ Common notes:
 |---|---|---|---|
 | POST | `/api/video-uploading/upload` | `video:Upload` on tenant ARN | Request pre-signed S3 URL(s) for video upload (+ optional thumbnail) |
 | POST | `/api/videos/{VideoId:guid}/playback-session` | Authenticated user with `video:Stream` (ticket checked if supplied) | Issue playback session data (edge capability cookie + watermark context) |
-| GET | `/api/video/{videoId:guid}` | None declared (anonymous) | Get HLS streaming URL / encryption / license info for a video |
+| GET | `/api/video/{videoId:guid}` | Valid playback ticket **or** `video:Stream` on video ARN | Get HLS streaming URL / encryption / license info for a video |
 | GET | `/api/video/keys/{VideoId:guid}` | Valid playback ticket **or** `video:Stream` permission | Return binary decryption key for an encrypted video |
 | GET | `/api/videos/{videoId:guid}/key` *(deprecated)* | Valid playback ticket **or** `video:Stream` permission | Legacy duplicate of the key route |
 | PATCH | `/api/video-uploading/debug/videos/{id:guid}` | `video:Edit` on video ARN | Update video title and description |
-| GET | `/api/video-uploading/debug/videos` | `video:List` on tenant ARN | List videos (paged, debug) |
-| GET | `/api/video-uploading/debug/videos/{id:guid}` | `video:View` on video ARN | Get video details (debug) |
-| GET | `/api/video-uploading/debug/videos/{id:guid}/state` | `video:View` on video ARN | Get processing/transcoding state (debug) |
-| DELETE | `/api/video-uploading/debug/videos/{id:guid}` | `video:Delete` on video ARN (tenant segment `Guid.Empty`) | Delete a video record (debug) |
-| SignalR | `/hubs/video-progress` | None declared (anonymous) | Join/leave per-video groups; receive `ProgressUpdated` events |
+| GET | `/api/video-uploading/debug/videos` | `video:List` on tenant ARN | List videos (paged, staff-only) |
+| GET | `/api/video-uploading/debug/videos/{id:guid}` | `video:View` on video ARN | Get video details (staff-only) |
+| GET | `/api/video-uploading/debug/videos/{id:guid}/state` | `video:View` on video ARN | Get processing/transcoding state (staff-only) |
+| DELETE | `/api/video-uploading/debug/videos/{id:guid}` | `video:Delete` on `ForVideo(tenantId, id)` | Delete a video record and emit `VideoDeletedIntegrationEvent` |
+| SignalR | `/hubs/video-progress` | Authenticated; `JoinVideoGroup` verifies tenant ownership + `video:View` | Join/leave per-video groups; receive `ProgressUpdated` events |
 
 ---
 
@@ -49,7 +54,7 @@ Common notes:
   - `description: string?` — optional (written as metadata, defaults to empty string)
   - `transcodingMethod: string?` — optional; defaults to `FFMPEG`; must be a `VideoTranscodingMetehod` enum name (`FFMPEG` or `MediaConvert`, case-insensitive)
   - `encryptionMethod: string?` — optional; defaults to `None`; must be a `VideoEncryptionMethod` enum name (`None`, `ClearKey`, `DRM`, case-insensitive)
-  - `targetResourceArn: string` — required; non-empty; must parse via `ResourceArn.TryParse`
+  - `targetResourceArn: string` — required; non-empty; must parse via `ResourceArn.TryParse`. When the ARN contains a `courseId` (e.g., `az:course:{tenantId}:course/{courseId}`), Courses' `VideoUploadingStartedEventHandler` automatically creates a `Pending` `VideoCourseAsset` in that course's asset pool (see `docs/CoursesEndpoints.md`).
   - `ThumbnailFileName: string?`, `ThumbnailContentType: string?` — optional; thumbnail upload used only when **both** are non-null. Validation when present: content type in `image/jpeg`, `image/jpg`, `image/webp`; filename ends with `.jpg`, `.jpeg`, or `.webp`
 - **Response (200 OK, `Upload.Response`):**
   - `videoId: Guid`, `tenantId: Guid`, `key: string`, `preSignedUrl: string`, `transcodingMethod: string`, `encryptionMethod: string`, `headers: Dictionary<string,string>`
@@ -85,15 +90,17 @@ Common notes:
 
 - **Endpoint class/file:** `GetStreamingInfo.Endpoint` in `src/alphazero-api/Modules/VideoUploading/Presentation/Features/Streaming/GetStreamingInfo.cs` (Minimal API)
 - **Purpose:** Returns the streaming manifest URL and encryption/licensing information for a video.
-- **Auth/authorization:** None declared (no `AccessControl` metadata, no pre-request handler) — effectively anonymous.
-- **Request:** route `videoId: Guid`.
+- **Auth/authorization:** Protected by `GetStreamingInfoPreRequestHandler`:
+  - If `ticket` is supplied (query `ticket` or header `X-Playback-Ticket`): verifies the ticket via `IPlaybackTicketSigner` and requires `payload.VideoId == videoId` (`403 Ticket.InvalidOrExpired` / `Ticket.VideoMismatch`).
+  - Otherwise requires an authenticated caller (`401 Identity.Unauthorized`) with `video:Stream` on `ResourceArn.ForVideo(tenantId, videoId)` (`403` when denied).
+- **Request:** route `videoId: Guid`; optional query `ticket: string?`; optional header `X-Playback-Ticket: string?`.
 - **Response (200 OK, `StreamingInfoResponseDTO`):**
   - `url: string` (e.g. `http://{VideoCdnDomain}/{playbackUrl}` or fallback `.../streaming/{videoId}/master.m3u8`)
-  - `encryptionMethod: string?` (current `DatabaseCloudFlareCdnVideoStreamingService` returns `"ClearKey"`)
-  - `licenseUrl: string?` (current implementation returns `/api/video/keys/{videoId}`)
+  - `encryptionMethod: string?` (actual `video.Metadata.EncryptionMethod`, defaulting to `"None"` when unset/empty)
+  - `licenseUrl: string?` (`null` when `encryptionMethod` is `"None"`, otherwise `/api/video/keys/{videoId}`)
   - `drm: DrmInfo?` (`widevineUrl?`, `playReadyUrl?`, `token?`; currently null)
-- **Notable errors:** 404 `Video.NotFound` (from active `DatabaseCloudFlareCdnVideoStreamingService`).
-- **Flags/conditions:** Implementation of `IStreamingService` is `DatabaseCloudFlareCdnVideoStreamingService`; an unused `CloudFlareCdnVideoStreamingService` also exists in Infrastructure.
+- **Notable errors:** 401 `Identity.Unauthorized`; 403 `Ticket.InvalidOrExpired`, `Ticket.VideoMismatch`, or missing `video:Stream`; 404 `Video.NotFound`.
+- **Flags/conditions:** Active `IStreamingService` implementation is `DatabaseCloudFlareCdnVideoStreamingService`.
 
 ### `GET /api/video/keys/{VideoId:guid}`
 
@@ -178,12 +185,12 @@ All four endpoints are Minimal API (`IEndpoint`) classes in `src/alphazero-api/M
 ### `DELETE /api/video-uploading/debug/videos/{id:guid}`
 
 - **Endpoint class:** `Debug.DeleteVideoEndpoint`
-- **Purpose:** Deletes a video record from the database via `DeleteVideoCommand` (`IVideoRepository.Remove`; returns 204).
-- **Auth:** `video:Delete` via global `AccessControl` lambda `ctx => ResourceArn.ForVideo(Guid.Empty, id)` — note the tenant segment is hard-coded `Guid.Empty` (not resolved from tenant context).
+- **Purpose:** Deletes a video record via `DeleteVideoCommand` (`IVideoRepository.Remove`; returns 204) and publishes `VideoDeletedIntegrationEvent` (`VideoId`, `TenantId`, `SourceKey`, `OutputFolder`) for downstream S3/R2 output cleanup and linked `CourseAsset` cleanup.
+- **Auth:** `video:Delete` on `ResourceArn.ForVideo(tenantId, id)` (resolved from tenant context — never `Guid.Empty`). `DeleteVideoCommandHandler` also explicitly verifies `video.TenantId == callerTenantId`, returning `404 Video.NotFound` on cross-tenant access.
 - **Request:** route `id: Guid`.
 - **Response (204 No Content):** empty body.
 - **Notable errors:** 401, 403, 404 `Video.NotFound`.
-- **Flags/conditions:** Debug prefix/tag only; unconditional.
+- **Flags/conditions:** Staff-only operational route; unconditional.
 
 ---
 
@@ -196,7 +203,7 @@ All four endpoints are Minimal API (`IEndpoint`) classes in `src/alphazero-api/M
   - `src/alphazero-api/Modules/VideoUploading/Presentation/Hubs/VideoProgressHub.cs`
   - `src/alphazero-api/Modules/VideoUploading/Presentation/Services/SignalRVideoProgressNotifier.cs`
 - **Registration:** `AddSignalR()` and `IVideoProgressNotifier` → `SignalRVideoProgressNotifier` registered globally in `VideoUploadingModule.RegisterGlobal`.
-- **Auth/authorization:** None declared on the hub mapping (no `RequireAuthorization`/`AllowAnonymous`), so it has no explicit auth policy. Group membership is keyed solely by the client-supplied `videoId` string with no tenant/ownership check.
+- **Auth/authorization:** Endpoint mapping uses `.RequireAuthorization()` and `VideoProgressHub` is decorated with `[Authorize]`. Inside `JoinVideoGroup(string videoId)`, the hub validates the `videoId` GUID, verifies an authenticated context and tenant context, confirms `video.TenantId == tenantId`, and authorizes `video:View` on `ResourceArn.ForVideo(tenantId, parsedVideoId)` via `IPolicyEvaluatorService` (throwing `HubException` on failure).
 - **Client-to-server methods:**
   - `JoinVideoGroup(string videoId)` → adds connection to group `video-{videoId}`
   - `LeaveVideoGroup(string videoId)` → removes connection from group `video-{videoId}`

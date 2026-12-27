@@ -113,6 +113,8 @@ public class RealIamPrincipalApiFactory : WebApplicationFactory<Program>, IAsync
             });
 
             services.AddScoped<MassTransit.IPublishEndpoint>(sp => sp.GetRequiredService<MassTransit.IBus>());
+            services.RemoveAll<AlphaZero.Shared.Authorization.ITenantLifecycleGuard>();
+            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard, Identity.Tests.Integration.Abstractions.AllowAllTenantLifecycleGuard>();
         });
     }
 
@@ -304,5 +306,125 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
 
         // 10. Removed stub endpoint returns 404
         (await adminAClient.GetAsync($"/identity/resources/course/{Guid.NewGuid()}/principals")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task ResetPassword_EnforcesAuthScopeTypeAndCrossTenantGuards_AndRegisterStudentIsRemoved()
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var anonClient = _factory.CreateClient();
+
+        // Obsolete register-student endpoint is removed (404)
+        var registerResp = await anonClient.PostAsJsonAsync("/identity/auth/register-student", new
+        {
+            tenantId = tenantA,
+            username = "obsolete-student",
+            password = "Password123!",
+            name = "Obsolete Student"
+        });
+        registerResp.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Bootstrap platform operator
+        var opsToken = await LoginPrincipalAsync(
+            anonClient,
+            Guid.Empty,
+            RealIamPrincipalApiFactory.BootstrapUsername,
+            RealIamPrincipalApiFactory.BootstrapPassword);
+
+        // Provision TenantAdmin A & B
+        var opsClientA = CreateAuthedClient(_factory, opsToken, tenantA);
+        var adminAId = await CreatePrincipalAsync(opsClientA, "reset-admin-a", "AdminPass123!", "User", $"az:*:{tenantA}:*", "Reset Admin A");
+        (await opsClientA.PostAsJsonAsync($"/identity/principals/{adminAId}/policies/managed/{RealIamPrincipalApiFactory.TenantAdminAccessPolicyId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var opsClientB = CreateAuthedClient(_factory, opsToken, tenantB);
+        var adminBId = await CreatePrincipalAsync(opsClientB, "reset-admin-b", "AdminPass123!", "User", $"az:*:{tenantB}:*", "Reset Admin B");
+        (await opsClientB.PostAsJsonAsync($"/identity/principals/{adminBId}/policies/managed/{RealIamPrincipalApiFactory.TenantAdminAccessPolicyId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // TenantAdmin A logs in and creates local user, managed user, role principal, and teacher without ManagePrincipals
+        var adminAToken = await LoginPrincipalAsync(anonClient, tenantA, "reset-admin-a", "AdminPass123!");
+        var adminAClient = CreateAuthedClient(_factory, adminAToken);
+
+        var localUserId = await CreatePrincipalAsync(adminAClient, "reset-user-a", "OldPassword123!", "User", $"az:course:{tenantA}:*", "Reset User A");
+        var managedUserId = await CreatePrincipalAsync(adminAClient, "reset-managed-a", "ManagedPass123!", "User", null, "Managed User A");
+        var roleId = await CreatePrincipalAsync(adminAClient, "reset-role-a", "RolePass123!", "Role", $"az:*:{tenantA}:*", "Role A");
+        var teacherId = await CreatePrincipalAsync(adminAClient, "reset-teacher-a", "TeacherPass123!", "User", $"az:*:{tenantA}:*", "Teacher A");
+        (await adminAClient.PostAsJsonAsync($"/identity/principals/{teacherId}/policies/managed/{RealIamPrincipalApiFactory.TeacherAccessPolicyId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // Unauthenticated -> 401
+        (await anonClient.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "NewPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Missing ManagePrincipals permission -> 403
+        var teacherToken = await LoginPrincipalAsync(anonClient, tenantA, "reset-teacher-a", "TeacherPass123!");
+        var teacherClient = CreateAuthedClient(_factory, teacherToken);
+        (await teacherClient.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "NewPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Validation error (empty / < 8 chars) -> 400
+        (await adminAClient.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await adminAClient.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "short" }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Cross-tenant & unknown -> 404 Principal.NotFound
+        (await adminAClient.PostAsJsonAsync($"/identity/users/{adminBId}/reset-password", new { newPassword = "NewPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await adminAClient.PostAsJsonAsync($"/identity/users/{Guid.NewGuid()}/reset-password", new { newPassword = "NewPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Role or managed principal -> 409 Principal.ManagedOrRole
+        var roleResetResp = await adminAClient.PostAsJsonAsync($"/identity/users/{roleId}/reset-password", new { newPassword = "NewPassword123!" });
+        roleResetResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await roleResetResp.Content.ReadAsStringAsync()).Should().Contain("Principal.ManagedOrRole");
+
+        var managedResetResp = await adminAClient.PostAsJsonAsync($"/identity/users/{managedUserId}/reset-password", new { newPassword = "NewPassword123!" });
+        managedResetResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await managedResetResp.Content.ReadAsStringAsync()).Should().Contain("Principal.ManagedOrRole");
+
+        // Narrow-scoped caller attempting to reset broader target -> 403
+        var narrowUserId = await CreatePrincipalAsync(adminAClient, "narrow-mgr-a", "NarrowPass123!", "User", $"az:course:{tenantA}:*", "Narrow Mgr A");
+        (await adminAClient.PostAsJsonAsync($"/identity/principals/{narrowUserId}/policies/inline", new
+        {
+            policyName = "NarrowManagePrincipals",
+            statements = new[]
+            {
+                new
+                {
+                    sid = "ManagePrincipalsTenant",
+                    effect = true,
+                    actions = new[] { "identity:ManagePrincipals" },
+                    resources = new[] { $"az:tenant:{tenantA}:tenant/{tenantA}" }
+                }
+            }
+        })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var narrowToken = await LoginPrincipalAsync(anonClient, tenantA, "narrow-mgr-a", "NarrowPass123!");
+        var narrowClient = CreateAuthedClient(_factory, narrowToken);
+        (await narrowClient.PostAsJsonAsync($"/identity/users/{adminAId}/reset-password", new { newPassword = "NewPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Happy path: TenantAdmin resets local User password -> 204
+        var resetResp = await adminAClient.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "NewPassword123!" });
+        resetResp.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // Old password fails, new password succeeds via login-principal
+        var oldLoginResp = await anonClient.PostAsJsonAsync("/identity/auth/login-principal", new
+        {
+            tenantId = tenantA,
+            username = "reset-user-a",
+            password = "OldPassword123!"
+        });
+        oldLoginResp.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        await LoginPrincipalAsync(anonClient, tenantA, "reset-user-a", "NewPassword123!");
+
+        // Platform operator can also reset a tenant user's password
+        (await opsClientA.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "OpsResetPassword123!" }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await LoginPrincipalAsync(anonClient, tenantA, "reset-user-a", "OpsResetPassword123!");
     }
 }

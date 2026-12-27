@@ -9,7 +9,7 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 - **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:global:tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:app:global:app`).
 - **Errors:** Domain/validation failures are returned via `SendErrorResponseAsync` using the unified body `{ "status": <code>, "title": <code-or-Request.Failed>, "errors": [{ "code", "description", "type", "metadata" }] }`. Status mapping: Validation/Failure → 400, Conflict → 409, NotFound → 404, Unauthorized → 401, Forbidden → 403, Unexpected → 500; multiple errors → 400.
 - **Feature flags:** None of these endpoints is feature-flagged or conditionally mapped; all are discovered from the Identity Presentation assembly. Module-wide, `Testing:BypassIAM=true` swaps `IAMPreprocessor` for `IAMDevPreprocessor` (skips permission evaluation) in `Program.cs`.
-- **IDP vs internal tokens:** `POST /identity/auth/exchange-tenant-token` expects an authenticated external IDP JWT with a `sub` claim (and optional `name`); internal tenant-user/principal JWTs are issued by the auth endpoints and consumed by the other endpoints. Global/TenantUser authentication (including password management for students and staff) is owned by Keycloak; Identity's password surface is limited to local `PrincipalType.User` principals (see [Planned endpoint](#planned-endpoint-scope-decision)).
+- **IDP vs internal tokens:** `POST /identity/auth/exchange-tenant-token` expects an authenticated external IDP JWT with a `sub` claim (and optional `name`); internal tenant-user/principal JWTs are issued by the auth endpoints and consumed by the other endpoints. Global/TenantUser authentication (including password management for students and staff) is owned by Keycloak; Identity's password surface is limited to local non-managed `PrincipalType.User` principals via `POST /identity/users/{userId}/reset-password`.
 - **Enums:**
   - `DevicePlatform`: `Web`, `Android`, `Ios`
   - `PrincipalType`: `User`, `Role`
@@ -18,9 +18,9 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 
 | Method | Route | Auth | Purpose |
 |---|---|---|---|
-| POST | `/identity/auth/register-student` | Anonymous | Register a student principal with StudentAccess policy |
 | POST | `/identity/auth/login-principal` | Anonymous | Authenticate a principal with username/password |
 | POST | `/identity/auth/exchange-tenant-token` | Authenticated external IDP JWT (`sub`) | Exchange IDP token for a tenant-scoped token; JIT user/device provisioning |
+| POST | `/identity/users/{userId}/reset-password` | `identity:ManagePrincipals` (tenant) | Reset password for a local non-managed `PrincipalType.User` principal |
 | POST | `/identity/users/devices` | Authenticated tenant user | Register a device public key |
 | POST | `/identity/users/devices/main` | Authenticated tenant user | Set the user's main device |
 | GET | `/identity/principals` | `identity:ManagePrincipals` (tenant) | List tenant principals with filtering and pagination |
@@ -39,22 +39,7 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 
 ## Auth
 
-### POST `/identity/auth/register-student`
-
-- **Endpoint:** `RegisterStudentEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Auth/Commands/RegisterStudent/RegisterStudent.cs`
-- **Purpose:** Creates a tenant-scoped `User` principal and attaches the `StudentAccess` managed policy (looked up by name, falling back to fixed ID `00000000-0000-0000-0000-000000000003`).
-- **Auth:** Anonymous (`AllowAnonymous()`).
-- **Request body (`RegisterStudentRequest`):**
-  - `tenantId: Guid` (required, NotEmpty)
-  - `username: string` (required, NotEmpty, max 150)
-  - `password: string` (required, NotEmpty, min 8)
-  - `name: string` (required, NotEmpty, max 200)
-- **Success:** `200 OK` — `RegisterStudentResponse { id: Guid }`. (Source uses `Send.OkAsync`, not 201.)
-- **Errors:**
-  - `400` validation failures
-  - `404` `ManagedPolicy.NotFound` (StudentAccess policy missing)
-  - `409` `Principal.DuplicateUsername` (username already exists in tenant)
-- **Conditional:** No.
+> **Removed endpoint:** `POST /identity/auth/register-student` was removed from the MVP surface (ADR-0017 D1.3). All student onboarding uses Keycloak + `POST /identity/auth/exchange-tenant-token`.
 
 ### POST `/identity/auth/login-principal`
 
@@ -93,6 +78,26 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 ---
 
 ## Users / Devices
+
+### POST `/identity/users/{userId}/reset-password`
+
+- **Endpoint:** `ResetPrincipalPasswordEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Users/Commands/ResetPrincipalPassword/ResetPrincipalPassword.cs`
+- **Purpose:** Resets the password of a local non-managed **user principal** (`PrincipalType.User`) only, emitting a structured audit log recording actor ID, target principal ID, tenant ID, and UTC timestamp (never logging the plaintext password).
+- **Auth:** `identity:ManagePrincipals` on `ResourceArn.ForTenant(tenantId)` (platform actors via `az:*:*:*`, bounded by `IPermissionEvaluator` so the target `PrincipalScope` cannot exceed the caller's scope).
+- **Request inputs:**
+  - route `userId: Guid` (required, NotEmpty)
+  - body `newPassword: string` (required, NotEmpty, min 8)
+- **Success:** `204 No Content`.
+- **Errors:**
+  - `400` validation failure (`userId` empty, `newPassword` empty or < 8 chars)
+  - `401` unauthenticated / `Tenant.NotFound`
+  - `403` missing `identity:ManagePrincipals`, `Principal.GlobalProtected`, or target exceeds caller `PrincipalScope` (`Identity.Scope.Exceeded` / `Identity.Scope.Required`)
+  - `404` `Principal.NotFound` (missing or belongs to another tenant)
+  - `409` `Principal.ManagedOrRole` (target is `PrincipalType.Role` or `IsManaged == true`)
+- **Conditional:** No.
+- **Scope boundary (ADR-0016 P1):**
+  - Managed `PrincipalType.Role` principals and managed `User` principals (`PrincipalScope == null`) have no password credentials and are rejected (`409`).
+  - Global/TenantUser authentication is managed by **Keycloak**, so there is **no** TenantUser password-reset endpoint in Identity. Support-driven password resets for Keycloak-managed users belong in Keycloak, not in this endpoint.
 
 ### POST `/identity/users/devices`
 
@@ -317,23 +322,6 @@ Managed policy endpoints require `identity:ManagePolicies` evaluated against the
   - `403` missing permission
   - `404` `ManagedPolicy.NotFound`
 - **Conditional:** No.
-
----
-
-## Planned endpoint (scope decision)
-
-Not implemented in current source; listed here so journey reviews use the intended password boundary.
-
-### POST `/identity/users/{userId}/reset-password` *(planned)*
-
-- **Purpose:** Resets the password of a local **user principal** (`PrincipalType.User`) only.
-- **Auth:** `identity:ManagePrincipals` on the principal's tenant ARN.
-- **Request inputs:** route `userId: Guid`; body `newPassword: string` (min 8).
-- **Success:** `204 No Content`.
-- **Errors:** `400` validation; `403` missing permission; `404` principal not found; `409` when the principal is not `PrincipalType.User`.
-- **Scope boundary:**
-  - Managed `PrincipalType.Role` principals have no password credentials and are rejected (`409`).
-  - Global/TenantUser authentication is managed by **Keycloak**, so there is **no** TenantUser password-reset endpoint in Identity. Support-driven password resets for Keycloak-managed users belong in Keycloak, not in this endpoint.
 
 ---
 

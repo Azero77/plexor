@@ -59,6 +59,9 @@ public sealed class CreateAssessmentCommandHandler : IRequestHandler<CreateAsses
 
         var assessmentType = Enum.Parse<AssessmentType>(request.Type, ignoreCase: true);
 
+        if (assessmentType != AssessmentType.MCQ)
+            return Error.Validation("Assessment.UnsupportedType", "Only MCQ assessments are supported in MVP.");
+
         var assessmentId = Guid.NewGuid();
         var assessmentResult = Assessment.Create(
             assessmentId, 
@@ -74,7 +77,8 @@ public sealed class CreateAssessmentCommandHandler : IRequestHandler<CreateAsses
         
         if (request.InitialContent != null)
         {
-            assessment.UpdateContent(request.InitialContent, _assestmentValidtorFactory.CreateValidator(assessmentType));
+            var contentResult = assessment.UpdateContent(request.InitialContent, _assestmentValidtorFactory.CreateValidator(assessmentType));
+            if (contentResult.IsError) return contentResult.Errors;
         }
 
         _assessmentRepository.Add(assessment);

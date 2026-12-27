@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Assessments.Application.Repositories;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments.Servies;
+using AlphaZero.Modules.Assessments.Domain.Enums;
 using AlphaZero.Modules.Assessments.Domain.Models.Content;
 using AlphaZero.Shared.Application;
 using ErrorOr;
@@ -42,6 +43,9 @@ public sealed class UpdateAssessmentContentCommandHandler : IRequestHandler<Upda
     {
         var assessment = await _assessmentRepository.GetByIdAsync(request.AssessmentId, cancellationToken);
         if (assessment is null) return Error.NotFound("Assessment.NotFound", "Assessment not found.");
+
+        if (assessment.Type != AssessmentType.MCQ)
+            return Error.Validation("Assessment.UnsupportedType", "Only MCQ assessments are supported in MVP.");
 
         var validator = _validatorFactory.CreateValidator(assessment.Type);
         

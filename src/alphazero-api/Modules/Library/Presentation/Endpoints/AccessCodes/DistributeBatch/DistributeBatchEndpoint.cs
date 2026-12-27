@@ -18,7 +18,7 @@ public class DistributeBatchSummary : Summary<DistributeBatchEndpoint>
         Response(204, "Batch distributed successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (BatchId empty)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:SellCodes permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:ManageInventory permission)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Batch not found (Batch.NotFound)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Invalid code status (AccessCode.InvalidStatus)");
     }
@@ -29,8 +29,8 @@ public class DistributeBatchEndpoint(LibraryModule module) : Endpoint<Distribute
     public override void Configure()
     {
         Post("/library/access-codes/batches/{BatchId}/distribute");
-        // Distributing batches is an administrative/accountant task
-        this.AccessControl("library:SellCodes", (req, tenantId) => ResourceArn.ForTenant(tenantId));
+        // Distributing batches is an inventory management task (LibraryManager only)
+        this.AccessControl("library:ManageInventory", (req, tenantId) => ResourceArn.ForTenant(tenantId));
         Description(d => d.WithTags("Library"));
         Summary(new DistributeBatchSummary());
     }

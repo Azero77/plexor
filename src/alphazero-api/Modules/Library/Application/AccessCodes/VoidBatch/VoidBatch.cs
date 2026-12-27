@@ -99,7 +99,7 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
                 AuthenticationMethod = "TenantUser"
             };
             var libraryArn = ResourceArn.ForLibrary(tenantId.Value, libraryId.Value);
-            var authContext = baseContext.ForResource("library:SellCodes", libraryArn);
+            var authContext = baseContext.ForResource("library:ManageInventory", libraryArn);
 
             var authResult = await _policyEvaluatorService.Authorize(authContext);
             if (authResult.IsError)

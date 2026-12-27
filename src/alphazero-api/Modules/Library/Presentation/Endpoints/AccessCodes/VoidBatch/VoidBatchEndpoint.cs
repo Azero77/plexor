@@ -31,7 +31,7 @@ public class VoidBatchSummary : Summary<VoidBatchEndpoint>
         Response<VoidBatchResponse>(200, "Batch recalled successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (Empty reason or size cap exceeded)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:SellCodes permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:ManageInventory permission)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Batch not found (Batch.NotFound)");
     }
 }
@@ -41,7 +41,7 @@ public class VoidBatchEndpoint(LibraryModule module) : Endpoint<VoidBatchRequest
     public override void Configure()
     {
         Post("/library/access-codes/batches/{BatchId}/void");
-        this.AccessControl("library:SellCodes", (req, tenantId) => ResourceArn.ForTenant(tenantId));
+        this.AccessControl("library:ManageInventory", (req, tenantId) => ResourceArn.ForTenant(tenantId));
         Description(d => d.WithTags("Library"));
         Summary(new VoidBatchSummary());
     }

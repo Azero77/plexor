@@ -28,13 +28,13 @@ public class SellCodeSummary : Summary<SellCodeEndpoint>
     public SellCodeSummary()
     {
         Summary = "Records the point-of-sale sale of an access code";
-        Description = "Moves a distributed access code to Sold status and creates an immutable SaleRecord.";
+        Description = "Records an immutable SaleRecord for a Distributed code (transitioning to Sold) or a late POS sale for an unsold Redeemed code (keeping status Redeemed and clearing UnsoldRedemption from the fraud queue). Re-evaluates library:SellCodes against the code's owning library (or tenant root for unassigned admin codes).";
         Response<SellCodeResponse>(201, "Sale recorded successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (RawCode empty or missing library)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized (User unauthenticated)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:SellCodes permission or tenant mismatch)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:SellCodes permission on owning library or tenant mismatch)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Access code not found (AccessCode.NotFound)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict: code not distributed or already sold");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict: code not distributed/redeemed or already sold (AccessCode.AlreadySold)");
     }
 }
 

@@ -22,7 +22,7 @@ public class VoidCodeSummary : Summary<VoidCodeEndpoint>
         Response(204, "Access code voided successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (RawCode or Reason empty/too long)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (AccessCode.TenantMismatch or missing library:SellCodes permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (AccessCode.TenantMismatch or missing library:ManageInventory permission)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Access code not found (AccessCode.NotFound)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Access code already voided (AccessCode.AlreadyVoided)");
     }
@@ -33,8 +33,8 @@ public class VoidCodeEndpoint(LibraryModule module) : Endpoint<VoidCodeRequest>
     public override void Configure()
     {
         Post("/library/access-codes/void");
-        // Voiding codes is an administrative/sell-side task
-        this.AccessControl("library:SellCodes", (req, tenantId) => ResourceArn.ForTenant(tenantId));
+        // Voiding codes is an inventory management task (LibraryManager only)
+        this.AccessControl("library:ManageInventory", (req, tenantId) => ResourceArn.ForTenant(tenantId));
         Description(d => d.WithTags("Library"));
         Summary(new VoidCodeSummary());
     }

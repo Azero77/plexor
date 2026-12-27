@@ -175,4 +175,23 @@ public class VoidBatchCommandHandlerTests
             Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _repository.DidNotReceive().VoidBatch(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Handle_WhenLibraryBound_Should_EvaluateManageInventoryPermission_OnOwningLibrary()
+    {
+        var batchId = Guid.NewGuid();
+        var code = AccessCode.Mint("h1", TenantId, LibraryId, "strategy", TargetResource, EmptyMetadata, batchId);
+        _repository.CountBatchAsync(batchId, Arg.Any<CancellationToken>()).Returns(1);
+        _repository.GetBatchForUpdateAsync(TenantId, batchId, Arg.Any<CancellationToken>()).Returns(new List<AccessCode> { code });
+        _repository.VoidBatch(TenantId, batchId, "Recall", Arg.Any<CancellationToken>()).Returns(1);
+
+        var result = await _handler.Handle(new VoidBatchCommand(batchId, "Recall"), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        await _policyEvaluatorService.Received(1).Authorize(Arg.Is<AuthorizationContext>(ctx =>
+            ctx.RequiredPermission == "library:ManageInventory" &&
+            ctx.TenantId == TenantId &&
+            ctx.ResourceType == "library" &&
+            ctx.ResourcePath == $"library/{LibraryId}"));
+    }
 }

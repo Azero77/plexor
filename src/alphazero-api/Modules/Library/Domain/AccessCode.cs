@@ -334,6 +334,17 @@ public class AccessCode : AggregateRoot, IDomainTenantOwned
     {
         public override AccessCodeStatus Status => AccessCodeStatus.Redeemed;
 
+        public override ErrorOr<Success> Sell(AccessCode code, Guid libraryId, Guid soldByUserId, decimal price, string currency, DateTime? now)
+        {
+            var currentTime = now ?? DateTime.UtcNow;
+            // Late POS sale on a Redeemed code: keep Status = Redeemed (do not regress to Sold).
+            // TransitionTo(Redeemed) sets ExpectedPreviousStatus so UpdateAsync runs the tripwire SQL
+            // cleanly without colliding with the tracked EF data model from FOR UPDATE.
+            code.TransitionTo(AccessCodeState.Redeemed);
+            code.AddDomainEvent(new AccessCodeSoldDomainEvent(code.Id, code.TenantId, libraryId, soldByUserId, price, currency, currentTime));
+            return Result.Success;
+        }
+
         public override ErrorOr<Success> Redeem(AccessCode code, Guid userId, DateTime? now, Guid? forensicLogId = null, bool isUnsoldRedemption = false)
         {
             // Natural Idempotency check: if already redeemed by the same user, succeed without error

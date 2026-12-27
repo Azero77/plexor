@@ -131,11 +131,6 @@ public class PrincipalRepository : IPrincipalRepository
         return dataModels.Select(MapToDomain).Where(p => p != null).AsQueryable().Any(predicate!);
     }
 
-    public async Task<IReadOnlyCollection<Principal>> GetPrincipalsByResourceAsync(Guid resourceId, string resourceType, CancellationToken ct = default)
-    {
-        return new List<Principal>();
-    }
-
     private Principal? MapToDomain(PrincipalDataModel? dataModel)
     {
         if (dataModel == null) return null;

@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Domain.Repositories;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using MediatR;
 
@@ -18,16 +19,29 @@ public record GetPrincipalPoliciesQuery(Guid PrincipalId) : IRequest<ErrorOr<Pri
 public sealed class GetPrincipalPoliciesQueryHandler : IRequestHandler<GetPrincipalPoliciesQuery, ErrorOr<PrincipalPoliciesDto>>
 {
     private readonly IPrincipalRepository _principalRepository;
+    private readonly ITenantProvider _tenantProvider;
 
-    public GetPrincipalPoliciesQueryHandler(IPrincipalRepository principalRepository)
+    public GetPrincipalPoliciesQueryHandler(
+        IPrincipalRepository principalRepository,
+        ITenantProvider tenantProvider)
     {
         _principalRepository = principalRepository;
+        _tenantProvider = tenantProvider;
     }
 
     public async Task<ErrorOr<PrincipalPoliciesDto>> Handle(GetPrincipalPoliciesQuery request, CancellationToken cancellationToken)
     {
-        var principal = await _principalRepository.GetById(request.PrincipalId);
-        if (principal is null) return Error.NotFound("Principal.NotFound", "Principal not found.");
+        var tenantId = _tenantProvider.GetTenant();
+        if (tenantId is null || tenantId == Guid.Empty)
+        {
+            return Error.Unauthorized("Tenant.NotFound", "Tenant not found.");
+        }
+
+        var principal = await _principalRepository.GetById(request.PrincipalId, cancellationToken);
+        if (principal is null || (!principal.IsGlobal && principal.TenantId != tenantId.Value))
+        {
+            return Error.NotFound("Principal.NotFound", "Principal not found.");
+        }
 
         var inlinePolicies = principal.Policies
             .OfType<InlinePolicy>()

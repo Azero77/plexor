@@ -103,8 +103,7 @@ public class QueryConventionTests
         "AlphaZero.Modules.VideoUploading.Application.Commands.CreatePlaybackSession.CreatePlaybackSessionQueryHandler -> IVideoRepository",
         // Courses (1)
         "AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetAccessCodesProvisioningState.GetAccessCodesProvisioningStateQueryHandler -> IFailedProvisioningRecordRepository",
-        // Identity (3)
-        "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalsByResource.GetPrincipalsByResourceQueryHandler -> IPrincipalRepository",
+        // Identity (2)
         "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalPolicies.GetPrincipalPoliciesQueryHandler -> IPrincipalRepository",
         "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalById.GetPrincipalByIdQueryHandler -> IPrincipalRepository",
         // Documents (3)

@@ -25,7 +25,7 @@ public sealed class ListTenantsSummary : Summary<ListTenantsEndpoint>
         Response<PagedResult<TenantDto>>(200, "Tenants retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Invalid pagination or search parameters");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:View permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing tenants:List permission)");
     }
 }
 
@@ -34,7 +34,7 @@ public sealed class ListTenantsEndpoint(TenantsModule module) : Endpoint<ListTen
     public override void Configure()
     {
         Get("/tenants");
-        this.AccessControl("tenants:View", req => ResourceArn.AppUrn);
+        this.AccessControl(AlphaZero.Shared.Authorization.Permissions.Tenants.List.Name, req => ResourceArn.AppUrn);
         Description(d => d.WithTags("Tenants"));
         Summary(new ListTenantsSummary());
     }

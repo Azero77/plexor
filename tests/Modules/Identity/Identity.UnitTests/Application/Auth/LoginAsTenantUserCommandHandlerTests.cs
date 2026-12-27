@@ -17,6 +17,7 @@ public class LoginAsTenantUserCommandHandlerTests
     private readonly IJwtProvider _jwtProvider;
     private readonly ILogger<LoginAsTenantUserCommandHandler> _logger;
     private readonly IClock _clock;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
     private readonly LoginAsTenantUserCommandHandler _handler;
 
     private static readonly Guid TenantId = Guid.NewGuid();
@@ -29,7 +30,10 @@ public class LoginAsTenantUserCommandHandlerTests
         _logger = Substitute.For<ILogger<LoginAsTenantUserCommandHandler>>();
         _clock = Substitute.For<IClock>();
         _clock.Now.Returns(DateTime.UtcNow);
-        _handler = new LoginAsTenantUserCommandHandler(_userRepository, _logger, _jwtProvider, _clock);
+        _tenantLifecycleGuard = Substitute.For<ITenantLifecycleGuard>();
+        _tenantLifecycleGuard.EnsureActiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns(ErrorOr.Result.Success);
+        _handler = new LoginAsTenantUserCommandHandler(_userRepository, _logger, _jwtProvider, _clock, _tenantLifecycleGuard);
     }
 
     [Fact]
@@ -135,5 +139,35 @@ public class LoginAsTenantUserCommandHandlerTests
         // Ensure no new device was added
         user.Devices.Count.Should().Be(1);
         _userRepository.Received(1).Update(user);
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnTenantSuspended_WhenTenantIsSuspended()
+    {
+        _tenantLifecycleGuard.EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>())
+            .Returns(TenantLifecycleErrors.Suspended);
+
+        var command = new LoginAsTenantUserCommand(IdentityId, TenantId, "Ali", "pub-key", "Test Device", DevicePlatform.Web.ToString());
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Tenant.Suspended");
+        result.FirstError.Type.Should().Be(ErrorOr.ErrorType.Forbidden);
+        _jwtProvider.DidNotReceiveWithAnyArgs().GenerateToken(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnTenantNotFound_WhenTenantIsMissingOrDeactivated()
+    {
+        _tenantLifecycleGuard.EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>())
+            .Returns(TenantLifecycleErrors.NotFound);
+
+        var command = new LoginAsTenantUserCommand(IdentityId, TenantId, "Ali", "pub-key", "Test Device", DevicePlatform.Web.ToString());
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Tenant.NotFound");
+        result.FirstError.Type.Should().Be(ErrorOr.ErrorType.NotFound);
+        _jwtProvider.DidNotReceiveWithAnyArgs().GenerateToken(default, default, default, default);
     }
 }

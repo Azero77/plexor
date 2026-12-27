@@ -70,6 +70,10 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             services.RemoveAll<AlphaZero.Shared.Authorization.IPolicyEvaluatorService>();
             services.AddScoped<AlphaZero.Shared.Authorization.IPolicyEvaluatorService, BypassPolicyEvaluatorService>();
 
+            // Non-Tenants integration tests use synthetic TenantIds without seeding Tenants rows.
+            services.RemoveAll<AlphaZero.Shared.Authorization.ITenantLifecycleGuard>();
+            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard, AllowAllTenantLifecycleGuard>();
+
             // Mock AWSResources so MassTransit SQS consumers can instantiate
             services.AddSingleton(new Aspire.Shared.AWSResources 
             { 
@@ -119,6 +123,12 @@ public class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     {
         await _dbContainer.StopAsync();
     }
+}
+
+public sealed class AllowAllTenantLifecycleGuard : AlphaZero.Shared.Authorization.ITenantLifecycleGuard
+{
+    public Task<ErrorOr.ErrorOr<ErrorOr.Success>> EnsureActiveAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ErrorOr.ErrorOr<ErrorOr.Success>>(ErrorOr.Result.Success);
 }
 
 public class BypassPolicyEvaluatorService : AlphaZero.Shared.Authorization.IPolicyEvaluatorService

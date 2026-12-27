@@ -3,7 +3,9 @@ using AlphaZero.Modules.Tenants.Domain;
 using AlphaZero.Modules.Tenants.Infrastructure.Caching;
 using AlphaZero.Modules.Tenants.Infrastructure.Persistance;
 using AlphaZero.Modules.Tenants.Infrastructure.Repositories;
+using AlphaZero.Modules.Tenants.Infrastructure.Services;
 using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using AlphaZero.Shared.Infrastructure.SoftDelete;
@@ -34,6 +36,8 @@ public static class DependencyInjection
                 sp.GetRequiredService<EvictionSaveChangesInterceptor>(),
                 sp.GetRequiredService<EvictionTransactionInterceptor>());
         });
+
+        services.AddScoped<ITenantLifecycleGuard, TenantLifecycleGuard>();
 
         return services;
     }

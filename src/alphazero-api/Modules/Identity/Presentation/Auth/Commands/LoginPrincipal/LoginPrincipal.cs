@@ -21,6 +21,8 @@ public class LoginPrincipalSummary : Summary<LoginPrincipalEndpoint>
         Description = "Validates principal credentials and returns an access token.";
         Response<TokenResponse>(200, "Authentication successful");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Invalid credentials (Auth.NotFoundCredentials, Auth.InvalidCredentials)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Academy is suspended (Tenant.Suspended)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Tenant not found or deactivated (Tenant.NotFound)");
     }
 }
 

@@ -67,6 +67,9 @@ public class Program
                 {
                     ep.PreProcessor<IAMPreprocessor>(Order.Before);
                 }
+                // Intentionally registered after IAMPreprocessor/IAMDevPreprocessor with the same
+                // Order.Before so lifecycle enforcement executes immediately after IAM auth checks.
+                ep.PreProcessor<TenantLifecyclePreprocessor>(Order.Before);
             };
         });
         if (app.Environment.IsDevelopment())

@@ -10,4 +10,10 @@ public static class TenantCacheKeys
 
     public static CacheTag BrandingTag(string subdomain) =>
         CacheTag.Create("tenant-branding", Tenant.NormalizeSubdomain(subdomain));
+
+    public static CacheKey StatusKey(Guid tenantId) =>
+        CacheKey.Create("tenant:status", tenantId.ToString("D"));
+
+    public static CacheTag StatusTag(Guid tenantId) =>
+        CacheTag.Create("tenant-status", tenantId.ToString("D"));
 }

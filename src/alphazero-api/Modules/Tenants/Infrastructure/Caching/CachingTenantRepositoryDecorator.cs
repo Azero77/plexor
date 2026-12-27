@@ -63,6 +63,12 @@ public sealed class CachingTenantRepositoryDecorator : ITenantRepository
 
     private void QueueEviction(Tenant tenant)
     {
+        if (tenant.Id != Guid.Empty)
+        {
+            _eviction.Evict(TenantCacheKeys.StatusKey(tenant.Id));
+            _eviction.EvictTag(TenantCacheKeys.StatusTag(tenant.Id));
+        }
+
         if (string.IsNullOrWhiteSpace(tenant.Subdomain))
             return;
 

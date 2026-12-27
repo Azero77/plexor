@@ -5,6 +5,16 @@ This document defines the standard permission strings used across the AlphaZero 
 ## Standard Format
 `{service}:{action}` (e.g., `courses:Create`)
 
+## Canonical Resource ARN Grammar (ADR-0017 D2.1)
+Every permission check evaluates against a concrete 4-segment `ResourceArn` (`az:{service}:{tenantId}:{resourcePath}`) matched by strict 4-segment `ResourcePattern` scopes (`ResourcePattern.All` = `az:*:*:*`):
+- **`global`** is the sole outside-tenant `{tenantId}` sentinel; `Guid.Empty` is rejected.
+- **Platform root (`ResourceArn.AppUrn`):** `az:platform:global:root`.
+- **Academy root (`ResourceArn.ForTenant(tid)`):** `az:tenant:{tid}:tenant/{tid}`.
+- **Platform tenant collection root (`ResourceArn.ForServiceRoot("tenant")`):** `az:tenant:global:root`.
+- **Cross-tenant user (`ResourceArn.ForUser(uid)`):** `az:user:global:user/{uid}`.
+- **Service collection root (`ResourceArn.ForServiceRoot(service, tid)`):** `az:{service}:{tid}:root` (or `az:{service}:global:root` when `tenantId` is `null`).
+- **Exact entity service segments:** Nested resources retain distinct service names (`section`, `lesson`, `coursevideo`, `submission`). Subtree scopes spanning child entities use `az:*:{tid}:course/{courseId}/*`; non-`*` service segments are strictly enforced so `az:course:{tid}:*` cannot match unrelated services.
+
 ---
 
 ## 📂 Courses Module

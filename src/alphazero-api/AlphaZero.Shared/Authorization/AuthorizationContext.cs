@@ -11,6 +11,7 @@ public record AuthorizationContext
 
     public Guid Id { get; init; }
     public Guid? TenantId { get; init; }
+    public string? ResourceTenantId { get; init; }
     public string ResourcePath { get; init; } = string.Empty;
     public string ResourceType { get; init; } = string.Empty;
     public string? RequiredPermission { get; init; } = null;
@@ -24,6 +25,7 @@ public record AuthorizationContext
         RequiredPermission = requiredPermission,
         ResourcePath = arn.ResourcePath,
         ResourceType = arn.Service,
+        ResourceTenantId = arn.TenantIdString,
         TenantId = arn.TenantIdString.Equals(ResourceArn.GlobalTenant, StringComparison.OrdinalIgnoreCase)
             ? (TenantId ?? Guid.Empty)
             : Guid.Parse(arn.TenantIdString)

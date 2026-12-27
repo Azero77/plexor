@@ -97,7 +97,10 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
 
     public async Task<ErrorOr<Success>> Authorize(AuthorizationContext context)
     {
-        var targetArnResult = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
+        var targetArnResult = ResourceArn.Create(
+            context.ResourceType,
+            PolicyTargetArnHelper.ResolveTenantSegment(context),
+            context.ResourcePath);
         if (targetArnResult.IsError) return Error.Forbidden("Resource.Invalid");
         var targetArn = targetArnResult.Value;
 
@@ -108,7 +111,10 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
             return Error.Forbidden("Access.Denied", "No matching assignments found.");
 
         var statements = new List<PolicyStatement>();
-        string scope = $"az:*:{assignment.TenantId}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
+        var assignmentTenantSegment = assignment.TenantId == Guid.Empty
+            ? ResourceArn.GlobalTenant
+            : assignment.TenantId.ToString();
+        string scope = $"az:*:{assignmentTenantSegment}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
         
         foreach (var policy in assignment.Policies)
         {
@@ -142,13 +148,16 @@ public class PrincipalUserAuthorizationStrategy : IAuthorizationStrategy
         if (principal is null) return Error.Forbidden("Principal.NotFound");
         if (principal.IsDeleted) return Error.Forbidden("Principal.Deleted", "This principal has been deleted.");
 
-        var targetArnResult = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
+        var targetArnResult = ResourceArn.Create(
+            context.ResourceType,
+            PolicyTargetArnHelper.ResolveTenantSegment(context),
+            context.ResourcePath);
         if (targetArnResult.IsError) return Error.Forbidden("Resource.Invalid");
         var targetArn = targetArnResult.Value;
 
         if (context.TenantId is null) return Error.Forbidden("Access.Denied", "TenantId is required.");
 
-        var activeScope = principal.PrincipalScope?.Value ?? "az:*";
+        var activeScope = principal.PrincipalScope?.Value ?? ResourcePattern.All.Value;
         var statements = new List<PolicyStatement>();
 
         foreach (var policy in principal.Policies)
@@ -159,6 +168,19 @@ public class PrincipalUserAuthorizationStrategy : IAuthorizationStrategy
         }
 
         return await _evaluationEngine.Evaluate(statements, context, targetArn);
+    }
+}
+
+file static class PolicyTargetArnHelper
+{
+    public static string ResolveTenantSegment(AuthorizationContext context)
+    {
+        if (!string.IsNullOrWhiteSpace(context.ResourceTenantId))
+            return context.ResourceTenantId;
+
+        return context.TenantId is null || context.TenantId == Guid.Empty
+            ? ResourceArn.GlobalTenant
+            : context.TenantId.Value.ToString();
     }
 }
 

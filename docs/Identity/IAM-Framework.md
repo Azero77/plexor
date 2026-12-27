@@ -12,14 +12,27 @@ A **Principal** is the security anchor. It can be a physical **User** or a reusa
 *   **Principal (Entity)**: Holds specific security attributes, credentials (for service accounts), and policies.
 
 ### 2. ARNs (AlphaZero Resource Names)
-Resources are identified by a strict, segmented naming convention.
+Resources are identified by a strict, 4-segment naming convention.
 **Format:** `az:<service>:<tenantId>:<resource-path>`
 
 | ARN Segment | Description | Example |
 | :--- | :--- | :--- |
-| `service` | The module owning the resource. | `courses`, `library`, `video` |
-| `tenantId` | The unique ID of the tenant. | `7f2a...` or `global` |
-| `resource-path` | The specific path to the item. | `course/math-101`, `user/ali` |
+| `service` | The entity/service segment owning the resource. Nested resources retain exact entity service names (`section`, `lesson`, `coursevideo`, `submission`). | `course`, `section`, `lesson`, `coursevideo`, `submission`, `tenant`, `platform`, `user`, `video`, `library` |
+| `tenantId` | The unique Academy GUID, or `global` as the sole outside-tenant/platform sentinel (`Guid.Empty` is rejected). | `7f2a...` or `global` |
+| `resource-path` | The specific path to the item or `root` for platform/service collections. | `root`, `tenant/{tid}`, `course/{courseId}`, `user/{uid}` |
+
+**Canonical Factory Outputs (ADR-0017 D2.1):**
+- Platform root (`ResourceArn.AppUrn`): `az:platform:global:root`
+- Academy root (`ResourceArn.ForTenant(tid)`): `az:tenant:{tid}:tenant/{tid}`
+- Platform tenant collection root (`ResourceArn.ForServiceRoot("tenant")`): `az:tenant:global:root`
+- Cross-tenant user (`ResourceArn.ForUser(uid)`): `az:user:global:user/{uid}`
+- Service collection root (`ResourceArn.ForServiceRoot(service, tid)`): `az:{service}:{tid}:root` (and `az:{service}:global:root` when `tenantId` is `null`)
+
+**Strict 4-Segment `ResourcePattern` Rules:**
+- Every pattern MUST contain all 4 segments (`ResourcePattern.All` is `az:*:*:*`). Omitted segments such as `az:course` or `az:*` are rejected.
+- `tenantId` cannot be `Guid.Empty`; use `global` for outside-tenant scopes or `*` for explicit cross-tenant wildcards.
+- Wildcard `*` is only allowed at the end of `resource-path`. Placeholder wildcards such as `az:*:{tid}:course/{courseId}/*` match the course root and its descendants without crossing path boundaries.
+- Non-`*` service segments are strictly enforced during matching (e.g., `az:course:{tid}:*` never matches `az:library:{tid}:library/{id}` or `az:section:{tid}:course/{c}/section/{s}`). Subtree scopes that span child entity types must use `*` in the service segment (e.g., `az:*:{tid}:course/{courseId}/*`).
 
 ### 3. Policies
 Policies are JSON-based documents that define permissions.

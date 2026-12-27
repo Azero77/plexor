@@ -226,9 +226,10 @@ public class CoursesRepositoryDecoratorTests
     [Fact]
     public void CourseAsset_EmptyTenant_QueuesNothingAndDoesNotThrow()
     {
+        // Asset itself has Guid.Empty TenantId; ResourceArn still requires a valid non-empty tenant segment per ADR-0017 D2.1.
         var asset = VideoCourseAsset.Create(
             Guid.NewGuid(), Guid.Empty,
-            ResourceArn.ForVideo(Guid.Empty, Guid.NewGuid()),
+            ResourceArn.ForVideo(TenantId, Guid.NewGuid()),
             "Tenantless Video", Guid.NewGuid()).Value;
 
         var eviction = Substitute.For<IEvictionProvider>();

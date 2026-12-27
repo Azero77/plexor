@@ -34,7 +34,7 @@ public sealed class ListAnalyticsTransactionsEndpoint(PaymentsModule module)
     public override async Task HandleAsync(ListAnalyticsTransactionsRequest req, CancellationToken ct)
     {
         var scope = await AnalyticsEndpointAuth.AuthorizeAndResolveTenantScopeAsync(
-            HttpContext, User, req.TenantId, allowImplicitTenantClaim: false, ct);
+            HttpContext, User, req.TenantId, allowImplicitTenantClaim: false, ct, allowIssueRefund: true);
         if (scope.IsError)
         {
             await this.SendErrorResponseAsync(scope.Errors, ct);

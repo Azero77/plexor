@@ -2,16 +2,17 @@
 
 This document lists all HTTP endpoints exposed by the Payments module's Presentation layer (`src/alphazero-api/Modules/Payments/Presentation`). It is verified against the current endpoint source files and their request/response DTOs and validators.
 
-- **Total endpoints:** 53
+- **Total endpoints:** 56
 - **Module wiring:** `PaymentsModule.cs` does **not** map routes itself; it registers Payments infrastructure, migrations, consumers, the EF outbox, and `IPaymentsModule`. Endpoints are FastEndpoints classes auto-discovered by `AddFastEndpoints` in `AlphaZero.API/Program.cs` and exposed at the paths below.
 - **Error envelope:** All `ErrorOr` errors are returned by `SendErrorResponseAsync` as `{ "status": number, "title": string, "errors": [{ "code", "description", "type", "metadata" }] }`. `Validation` / `Failure` / multiple errors map to `400`, `NotFound` to `404`, `Conflict` to `409`, `Unauthorized` to `401`, `Forbidden` to `403`, `Unexpected` to `500`.
 - **Authorization conventions:**
   - **Student:** handler-enforced (`PaymentsEndpointContext.ResolveStudentAndTenant`) requiring a tenant-user claim (`UserId` and tenant) plus a resolved tenant. Missing identity/tenant returns `401`; tenant-claim mismatch returns `403 Tenant.Mismatch`.
-  - **Staff (`AccessControl`):** checked by the global IAM preprocessor against the stated permission and resource (`ResourceArn.AppUrn` = platform, `ResourceArn.ForTenant(tenantId)` = tenant-scoped). Actor-id endpoints additionally require a resolvable `ClaimsPrincipal` actor (`401` when missing).
-  - **Analytics:** `AnalyticsEndpointAuth` requires either tenant-scoped `payments:ViewAnalytics` or platform `payments:ViewPlatformAnalytics`. A tenant-bound staff actor must supply a matching `TenantId`; an unbound platform actor may supply a tenant or operate platform-wide where allowed.
+  - **Staff (`AccessControl`):** checked by the global IAM preprocessor against the stated permission and resource (`ResourceArn.AppUrn` = `az:platform:global:root` for platform operations, `ResourceArn.ForTenant(tenantId)` = `az:tenant:{tenantId}:tenant/{tenantId}` for tenant-scoped operations). Actor-id endpoints additionally require a resolvable `ClaimsPrincipal` actor (`401` when missing).
+  - **Managed policy alignment:** `PlatformFinanceAccess` (platform-classified) grants `payments:IssueRefund`, `payments:OpenReview`, `payments:ApproveReview`, `payments:RecordSettlement`, `payments:AdjustLedger`, `payments:RunReconciliation`, and `payments:ViewPlatformAnalytics` (assigned to distinct maker/checker principals in production; handler maker/checker checks remain mandatory). `TenantAdminAccess` includes `payments:ViewAnalytics` for tenant-scoped online revenue oversight.
+  - **Analytics:** `AnalyticsEndpointAuth` requires either tenant-scoped `payments:ViewAnalytics` or platform `payments:ViewPlatformAnalytics` (and `GET /payments/analytics/transactions` additionally accepts `payments:IssueRefund`). A tenant-bound staff actor must supply a matching `TenantId`; an unbound platform actor may supply a tenant or operate platform-wide where allowed.
   - **Anonymous:** provider webhook receivers (`AllowAnonymous`); their authenticity is verified by provider signature/headers inside the application handler.
-  - `Testing:BypassIAM=true` in Development/Testing skips IAM permission evaluation globally (it does not remove handler identity checks).
-- **Feature flags / conditions:** No endpoint has conditional route registration in Presentation. Config-driven behavior is noted per endpoint where present (`Payments:Checkout:AllowTestProviders`, provider capability registration, `Payments:Archive:*`). Provider management operations also require the provider to be registered/enabled in `Payments:EnabledProviders`.
+  - `Testing:BypassIAM=true` in Development/Testing skips IAM permission evaluation globally (it does not remove handler identity checks; production and missing `IHostEnvironment` fail closed).
+- **Feature flags / conditions:** No endpoint has conditional route registration in Presentation. Config-driven behavior is noted per endpoint where present (`Payments:Checkout:AllowTestProviders`, provider capability registration, `Payments:Archive:*`). Provider management operations also require the provider to be registered/enabled in `Payments:EnabledProviders`, which syncs into DB `PaymentProviders.IsEnabled` on migration/startup.
 
 ## Quick reference
 
@@ -28,8 +29,9 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | POST | `/payments/purchases/{PurchaseId:guid}/refunds` | `payments:IssueRefund` (AppUrn) | Issue direct platform refund for a purchase |
 | POST | `/payments/refund-requests/{RefundRequestId:guid}/decide` | `payments:IssueRefund` (AppUrn) | Approve/reject a student refund request |
 | GET | `/payments/refund-requests` | `payments:IssueRefund` (AppUrn) | List platform refund requests |
+| GET | `/payments/refunds` | `payments:IssueRefund` (AppUrn) | List platform refunds (paginated) |
 | POST | `/payments/refunds/{RefundId:guid}/retry` | `payments:IssueRefund` (AppUrn) | Retry a pending refund |
-| POST | `/payments/review-cases` | `payments:OpenReview` (tenant/AppUrn) | Open a manual finance review case |
+| POST | `/payments/review-cases` | `payments:OpenReview` (tenant/AppUrn) or `payments:AdjustLedger` (AppUrn, `ManualCorrection` only) | Open a manual finance review case |
 | GET | `/payments/review-cases` | `payments:OpenReview` (tenant/AppUrn) | List finance review cases |
 | GET | `/payments/review-cases/{caseId}` | `payments:OpenReview` (tenant/AppUrn) | Get one finance review case |
 | POST | `/payments/review-cases/{caseId}/decide` | `payments:ApproveReview` (AppUrn) | Approve/reject a review case |
@@ -37,11 +39,13 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | POST | `/payments/review-cases/{caseId}/resolve-return` | `payments:ApproveReview` (AppUrn) | Return approved unapplied funds |
 | POST | `/payments/review-cases/{CaseId:guid}/resolve-reversal` | `payments:ApproveReview` (AppUrn) | Resolve provider reversal review case |
 | POST | `/payments/reviews/{caseId:guid}/resolve-adjustment` | `payments:AdjustLedger` (AppUrn) | Post approved manual ledger adjustment |
+| GET | `/payments/ledger-accounts` | `payments:RecordSettlement` / `payments:AdjustLedger` / `payments:OpenReview` (AppUrn) | List ledger accounts (paginated) |
 | GET | `/payments/unapplied-transactions` | `payments:OpenReview` (tenant/AppUrn) | List unapplied provider transactions |
 | GET | `/payments/products` | `payments:ManageCatalog` (tenant) | List tenant product catalog |
 | POST | `/payments/prices` | `payments:ManageCatalog` (tenant) | Create price for a product |
 | POST | `/payments/prices/{PriceId:guid}/archive` | `payments:ManageCatalog` (tenant) | Archive a price |
 | GET | `/payments/providers` | `payments:ManageProviders` (AppUrn) | List registered providers and accounts |
+| GET | `/payments/provider-accounts/directory` | Any of `ManageProviders`, `ManageAcademySettings`, `ViewAnalytics`, `ViewPlatformAnalytics`, `OpenReview`, `RecordSettlement`, `AdjustLedger` | List provider accounts/routes directory (secret names hidden unless `ManageProviders`) |
 | POST | `/payments/provider-accounts` | `payments:ManageProviders` (AppUrn) | Configure a provider account |
 | PATCH | `/payments/provider-accounts/{Id:guid}/status` | `payments:ManageProviders` (AppUrn) | Change provider account status |
 | POST | `/payments/provider-accounts/{Id:guid}/routes` | `payments:ManageProviders` (AppUrn) | Configure/upsert provider currency route |
@@ -50,7 +54,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | GET | `/payments/settings/{TenantId:guid}` | `payments:ManageAcademySettings` (AppUrn) | Get Academy payment settings |
 | PUT | `/payments/settings/{TenantId:guid}` | `payments:ManageAcademySettings` (AppUrn) | Upsert Academy payment settings |
 | PUT | `/payments/tenants/{TenantId:guid}/routes/{RouteId:guid}/risk-overrides` | `payments:ManageAcademySettings` (AppUrn) | Upsert Academy route risk overrides |
-| POST | `/payments/settlements/review-cases` | `payments:OpenReview` (AppUrn) | Open settlement review case |
+| POST | `/payments/settlements/review-cases` | `payments:RecordSettlement` (AppUrn) | Open settlement review case |
 | POST | `/payments/settlements/review-cases/{caseId}/revalidate` | `payments:RecordSettlement` (AppUrn) | Revalidate approved settlement intent |
 | POST | `/payments/settlements/review-cases/{caseId}/record` | `payments:RecordSettlement` (AppUrn) | Record confirmed settlement transfer |
 | GET | `/payments/reconciliation/summary` | `payments:RunReconciliation` (AppUrn) | Get reconciliation dashboard summary |
@@ -59,7 +63,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | POST | `/payments/reconciliation/run` | `payments:RunReconciliation` (AppUrn) | Trigger provider/non-provider reconciliation |
 | POST | `/payments/reconciliation/findings/{FindingId:guid}/resolve` | `payments:RunReconciliation` (AppUrn) | Mark reconciliation finding resolved |
 | GET | `/payments/analytics/revenue` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` | Revenue analytics by partition |
-| GET | `/payments/analytics/transactions` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` | Paginated analytics transactions |
+| GET | `/payments/analytics/transactions` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` / `payments:IssueRefund` | Paginated analytics transactions |
 | GET | `/payments/analytics/transactions/{PurchaseId:guid}` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` | Transaction analytics drill-down |
 | GET | `/payments/analytics/refund-rate` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` | Cohort refund-rate analytics |
 | GET | `/payments/analytics/top-products` | `payments:ViewAnalytics` / `payments:ViewPlatformAnalytics` | Top-products analytics |
@@ -169,6 +173,14 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 - **Response:** `200 OK` `IReadOnlyList<RefundRequestItem>`.
 - **Notable errors:** `400` `Payments.QueryScope` / `RefundRequest.Status`; `403` permission/tenant scope.
 
+### `GET /payments/refunds`
+- **Source:** `Endpoints/Finance/ListRefundsEndpoint.cs` (`ListRefundsEndpoint`)
+- **Purpose:** Lists platform refunds with optional tenant, purchase, provider account, and status filters.
+- **Auth:** `AccessControl("payments:IssueRefund", AppUrn)` (`az:platform:global:root`).
+- **Request:** Query `TenantId: Guid?`, `PurchaseId: Guid?`, `ProviderAccountId: Guid?`, `Status: string?` (`Pending | Succeeded | Failed`), `Page: int = 1`, `PageSize: int = 25` (`1..100`).
+- **Response:** `200 OK` `PagedResult<RefundSummaryDto> { Id, PurchaseId, TenantId, ProviderAccountId, ProviderTransactionId?, PaymentReviewCaseId?, Source, RequestedByUserId?, Reason?, ReasonCode, RevokeAccess, Amount, Currency, ExternalRefundId?, ProviderFeeRefunded, Status, CreatedAt, CompletedAt? }`.
+- **Notable errors:** `400` `Payments.Pagination` / `Refund.Status`; `403` permission.
+
 ### `POST /payments/refunds/{RefundId:guid}/retry`
 - **Source:** `Endpoints/Finance/RetryRefundEndpoint.cs` (`RetryRefundEndpoint`)
 - **Purpose:** Re-dispatches a pending refund to the provider; returns existing result if already succeeded.
@@ -182,7 +194,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 ### `POST /payments/review-cases`
 - **Source:** `Endpoints/Finance/OpenPaymentReviewEndpoint.cs` (`OpenPaymentReviewEndpoint`)
 - **Purpose:** Opens a `PaymentReviewCase` (ApplyUnappliedFunds, UnappliedReturn, ProviderReversal, ManualCorrection, etc.) with evidence and optional target intent/adjustment lines.
-- **Auth:** `AccessControl("payments:OpenReview", TenantId ? ForTenant(TenantId) : AppUrn)` + `ResolveOptionalStaffTenantScope`; actor identity required.
+- **Auth:** `PaymentsMultiPermissionAuth`: `payments:OpenReview` on `TenantId ? ForTenant(TenantId) : AppUrn`, OR `payments:AdjustLedger` on `AppUrn` (`az:platform:global:root`) when `Type == "ManualCorrection"`; plus `ResolveOptionalStaffTenantScope`; actor identity required.
 - **Request:** Body `OpenPaymentReviewRequest { TenantId: Guid?, Type: string (required; case type enum), ProviderAccountId: Guid (required), ProviderTransactionId: Guid?, CheckoutSessionId: Guid?, TargetUserId: Guid?, TargetProductId: Guid?, TargetPriceId: Guid?, TargetProviderCurrencyRouteId: Guid?, PurchaseId: Guid?, Amount: decimal (>0), Currency: string (3 chars, trimmed/uppercased), ReasonCode: string?, RevokeAccess: bool?, ProviderSupportReference: string? (max 255), EvidenceReference: string (required, max 512), AdjustmentLines: ManualAdjustmentLineInput[]? { AccountId: Guid, Direction: string, Amount: decimal, Currency: string } }`.
 - **Response:** `201 Created` `PaymentReviewCaseDto { Id, TenantId?, ProviderAccountId, PayableAccountId?, CheckoutSessionId?, TargetUserId?, TargetProductId?, TargetPriceId?, TargetProviderCurrencyRouteId?, PurchaseId?, ProviderTransactionId?, ResolutionProviderTransactionId?, Amount, Currency, Type, Status, OpenedByUserId, ApprovedByUserId?, ProviderSupportReference?, EvidenceReference, Resolution?, CreatedAt, ResolvedAt?, AdjustmentLines? }`.
 - **Notable errors:** `400` validation (`PaymentReviewCase.Type`, amount/currency/date/evidence/line validation); `401` missing actor; `403` tenant scope / `PaymentReview.UnmatchedMovementRequiresPlatformScope` / `PaymentReview.TenantMismatch`; `404` `PaymentReview.MovementNotFound`, `CheckoutSession.NotFound`, `Purchase.NotFound`, `Product.NotFound`, `PaymentReview.TargetNotFound`; `409` `PaymentReview.InvalidMovement`, `CurrencyMismatch`, `NotUnappliedReceipt`, `OpenCaseAlreadyExists`, `MovementAlreadyPurchased`, `ApplyCaseAlreadyExists`, `PurchaseMismatch`, `AmountExceedsPurchase`, `PriceInactive`, `RouteDisabled`, `ProviderAccountMismatch`, `TargetSnapshotMismatch`, `PriceMismatch`, `SettingsMissing`, `ActiveEnrollmentExists`, etc.
@@ -243,6 +255,14 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 - **Response:** `200 OK` `ResolveManualCorrectionResponse { CaseId, LedgerEntryId, IsDuplicate }`.
 - **Notable errors:** `400` validation (`ManualCorrection.ForbiddenAccountRole`/`ProviderAccountMismatch`/`CurrencyMismatch`/`TenantMismatch`); `401` actor missing; `403` permission; `404` `PaymentReviewCase.NotFound`/`ManualCorrection.AccountNotFound`; `409` `PaymentReviewCase.InvalidType`/`NotApproved`/`ResolvedWithoutLedgerEntry`, `ManualCorrection.AccountInactive`/`TenantMissing`/`AdjustmentLinesMissing`.
 
+### `GET /payments/ledger-accounts`
+- **Source:** `Endpoints/Finance/ListLedgerAccountsEndpoint.cs` (`ListLedgerAccountsEndpoint`)
+- **Purpose:** Lists ledger accounts for finance discovery (settlements, manual corrections, and review cases).
+- **Auth:** `PaymentsMultiPermissionAuth`: any of `payments:RecordSettlement`, `payments:AdjustLedger`, `payments:OpenReview` on `AppUrn` (`az:platform:global:root`).
+- **Request:** Query `TenantId: Guid?`, `ProviderAccountId: Guid?`, `Currency: string?` (3-letter ISO), `Role: string?` (`LedgerAccountRole`), `Page: int = 1`, `PageSize: int = 50` (`1..100`).
+- **Response:** `200 OK` `PagedResult<LedgerAccountDto> { Id, Name, Role, Type, Currency, TenantId?, ProviderAccountId?, IsActive, CreatedAt }`.
+- **Notable errors:** `400` `Payments.Pagination` / `Payments.Currency` / `LedgerAccount.Role`; `403` permission.
+
 ### `GET /payments/unapplied-transactions`
 - **Source:** `Endpoints/Finance/ListUnappliedTransactionsEndpoint.cs` (`ListUnappliedTransactionsEndpoint`)
 - **Purpose:** Lists unapplied provider receipts/transactions with remaining-balance and attribution details.
@@ -285,6 +305,14 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 - **Auth:** `AccessControl("payments:ManageProviders", AppUrn)`.
 - **Request:** None.
 - **Response:** `200 OK` `PaymentProvidersCatalog { Providers: RegisteredPaymentProviderDto[] { Name, DisplayName, IsEnabled, AdapterRegistered, CreatedAt }, Accounts: ProviderAccountDto[] { Id, ProviderName, Environment, ExternalAccountId, Status, CredentialSecretName, WebhookSecretName, CreatedAt, UpdatedAt?, Routes: ProviderRouteDto[] { Id, ProviderAccountId, IntegrationCurrency, SettlementCurrency, PresentmentMode, IsEnabled, ShortHoldDays, ReserveRate, DisputeHoldDays, RequiresDailyReconciliation } } }`.
+- **Notable errors:** `403` permission.
+
+### `GET /payments/provider-accounts/directory`
+- **Source:** `Endpoints/Providers/ListProviderAccountsDirectoryEndpoint.cs` (`ListProviderAccountsDirectoryEndpoint`)
+- **Purpose:** Returns configured provider accounts and currency routes without secret names unless the caller holds `payments:ManageProviders`.
+- **Auth:** `PaymentsMultiPermissionAuth`: any of `payments:ManageProviders`, `payments:ManageAcademySettings`, `payments:ViewAnalytics` (tenant-scoped), `payments:ViewPlatformAnalytics`, `payments:OpenReview` (platform or tenant-scoped), `payments:RecordSettlement`, `payments:AdjustLedger`.
+- **Request:** None.
+- **Response:** `200 OK` `IReadOnlyList<ProviderDirectoryAccountDto> { Id, ProviderName, Environment, Status, Routes: [{ Id, IntegrationCurrency, SettlementCurrency, PresentmentMode, IsEnabled }], CredentialSecretName?, WebhookSecretName? }` (secret names omitted from JSON unless authorized by `payments:ManageProviders`).
 - **Notable errors:** `403` permission.
 
 ### `POST /payments/provider-accounts`
@@ -360,7 +388,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 ### `POST /payments/settlements/review-cases`
 - **Source:** `Endpoints/Settlements/OpenSettlementReviewEndpoint.cs` (`OpenSettlementReviewEndpoint`)
 - **Purpose:** Opens a `Settlement` review case (maker step) for a payable and source account; enforces at most one in-flight settlement case per payable.
-- **Auth:** `AccessControl("payments:OpenReview", AppUrn)`; actor identity required.
+- **Auth:** `AccessControl("payments:RecordSettlement", AppUrn)` (`az:platform:global:root`); actor identity required. Maker != checker preserved during decision/recording.
 - **Request:** Body `OpenSettlementReviewRequest { TenantId: Guid, ProviderAccountId: Guid, PayableAccountId: Guid, SourceAccountId: Guid, DestinationSnapshot: string (required, JSON object), Amount: decimal (>0), Currency: string (3 chars, trimmed/uppercased), ProviderSupportReference: string? (max 255), EvidenceReference: string (required, max 512) }`.
 - **Response:** `201 Created` `PaymentReviewCaseDto`.
 - **Notable errors:** `400` validation (`Settlement.DestinationSnapshot`, currency/amount); `401` actor missing; `404` `ProviderAccount.NotFound`, `Settlement.PayableAccountNotFound`, `Settlement.SourceAccountNotFound`; `409` `Settlement.InvalidPayableAccount`/source account role/currency eligibility conflicts and in-flight settlement case conflict.
@@ -438,7 +466,7 @@ All analytics read endpoints use `AnalyticsEndpointAuth`: requires tenant-scoped
 ### `GET /payments/analytics/transactions`
 - **Source:** `Endpoints/Analytics/ListAnalyticsTransactionsEndpoint.cs` (`ListAnalyticsTransactionsEndpoint`)
 - **Purpose:** Paginated analytics transaction listing for a provider account/settlement currency with optional date/status filters.
-- **Auth:** Analytics (explicit tenant required for tenant-bound actor).
+- **Auth:** Analytics (`payments:ViewAnalytics` tenant-scoped, `payments:ViewPlatformAnalytics`, or `payments:IssueRefund` on `az:platform:global:root`; explicit tenant required for tenant-bound actor).
 - **Request:** Query `ProviderAccountId: Guid`, `SettlementCurrency: string` (3 chars), `TenantId: Guid?`, `FromDay: DateOnly?`, `ToDay: DateOnly?` (if both, `FromDay <= ToDay`), `Status: string?`, `Page: int = 1`, `PageSize: int = 25` (1–100).
 - **Response:** `200 OK` `AnalyticsTransactionsResponseDto { ProviderAccountId, SettlementCurrency, TenantId?, Page, PageSize, TotalCount, Items: AnalyticsTransactionListItemDto[] }`.
 - **Notable errors:** `400` validation/`Analytics.InvalidDateRange`; `403` analytics permission/tenant scope; `404` `ProviderAccount.NotFound`.

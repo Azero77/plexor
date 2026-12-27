@@ -17,7 +17,8 @@ internal static class AnalyticsEndpointAuth
         ClaimsPrincipal user,
         Guid? requestedTenantId,
         bool allowImplicitTenantClaim,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowIssueRefund = false)
     {
         var effectiveRequestedTenantId = requestedTenantId;
         var claimTenantId = user.ToTenantUserDTO()?.TenantId ?? user.ToPrincipalDTO()?.TenantId;
@@ -86,8 +87,27 @@ internal static class AnalyticsEndpointAuth
         if (!platformDecision.IsError)
             return tenantScope;
 
+        if (allowIssueRefund)
+        {
+            var refundContext = new AuthorizationContext
+            {
+                Id = actorId,
+                TenantId = headerTenantId,
+                AuthenticationMethod = authMethod,
+                RequiredPermission = "payments:IssueRefund",
+                ResourcePath = platformArn.ResourcePath,
+                ResourceType = platformArn.Service
+            };
+
+            var refundDecision = await evaluator.Authorize(refundContext);
+            if (!refundDecision.IsError)
+                return tenantScope;
+        }
+
         return Error.Forbidden(
             "Access.Denied",
-            "Missing payments:ViewAnalytics (tenant-scoped) or payments:ViewPlatformAnalytics permission.");
+            allowIssueRefund
+                ? "Missing payments:ViewAnalytics (tenant-scoped), payments:ViewPlatformAnalytics, or payments:IssueRefund permission."
+                : "Missing payments:ViewAnalytics (tenant-scoped) or payments:ViewPlatformAnalytics permission.");
     }
 }

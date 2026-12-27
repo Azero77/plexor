@@ -41,11 +41,20 @@ public sealed class PaymentsSecurityApiFactory : PaymentsApiFactory
 public sealed class FakePolicyEvaluatorService : IPolicyEvaluatorService
 {
     public ErrorOr<Success> ResultToReturn { get; set; } = Result.Success;
+    public HashSet<string>? AllowedPermissions { get; set; }
     public List<AuthorizationContext> EvaluatedContexts { get; } = [];
 
     public Task<ErrorOr<Success>> Authorize(AuthorizationContext context)
     {
         EvaluatedContexts.Add(context);
+        if (AllowedPermissions is not null)
+        {
+            return Task.FromResult<ErrorOr<Success>>(
+                context.RequiredPermission is not null && AllowedPermissions.Contains(context.RequiredPermission)
+                    ? Result.Success
+                    : Error.Forbidden("Access.Denied", $"Denied {context.RequiredPermission}"));
+        }
+
         return Task.FromResult(ResultToReturn);
     }
 }
@@ -66,6 +75,7 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
     public void Dispose()
     {
         _factory.Evaluator.ResultToReturn = Result.Success;
+        _factory.Evaluator.AllowedPermissions = null;
         _factory.Evaluator.EvaluatedContexts.Clear();
     }
 
@@ -218,6 +228,47 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             ("POST /payments/refunds/{id}/retry", await _client.PostAsJsonAsync(
                     $"/payments/refunds/{randomId}/retry", new { }),
                 "payments:IssueRefund", "platform", "root"),
+            ("GET /payments/refunds", await _client.GetAsync("/payments/refunds"),
+                "payments:IssueRefund", "platform", "root"),
+            ("POST /payments/reviews/{caseId}/resolve-adjustment", await _client.PostAsJsonAsync(
+                    $"/payments/reviews/{randomId}/resolve-adjustment", new { }),
+                "payments:AdjustLedger", "platform", "root"),
+            ("POST /payments/settlements/review-cases", await _client.PostAsJsonAsync(
+                    "/payments/settlements/review-cases",
+                    new
+                    {
+                        tenantId,
+                        providerAccountId = randomId,
+                        payableAccountId = Guid.NewGuid(),
+                        sourceAccountId = Guid.NewGuid(),
+                        destinationSnapshot = "{}",
+                        amount = 100m,
+                        currency = "USD",
+                        evidenceReference = "ev-perm-settlement"
+                    }),
+                "payments:RecordSettlement", "platform", "root"),
+            ("POST /payments/settlements/review-cases/{caseId}/revalidate", await _client.PostAsJsonAsync(
+                    $"/payments/settlements/review-cases/{randomId}/revalidate", new { }),
+                "payments:RecordSettlement", "platform", "root"),
+            ("POST /payments/settlements/review-cases/{caseId}/record", await _client.PostAsJsonAsync(
+                    $"/payments/settlements/review-cases/{randomId}/record",
+                    new { externalReference = "ext-1", evidenceReference = "ev-1" }),
+                "payments:RecordSettlement", "platform", "root"),
+            ("GET /payments/reconciliation/summary", await _client.GetAsync("/payments/reconciliation/summary"),
+                "payments:RunReconciliation", "platform", "root"),
+            ("POST /payments/analytics/rebuild", await _client.PostAsJsonAsync(
+                    "/payments/analytics/rebuild", new { }),
+                "payments:RunReconciliation", "platform", "root"),
+            ("GET /payments/webhooks/{eventId}/payload", await _client.GetAsync(
+                    $"/payments/webhooks/{randomId}/payload"),
+                "payments:RunReconciliation", "platform", "root"),
+            ("GET /payments/providers/routes/{routeId}/risk-overrides", await _client.GetAsync(
+                    $"/payments/providers/routes/{randomId}/risk-overrides"),
+                "payments:ManageAcademySettings", "platform", "root"),
+            ("PUT /payments/tenants/{tenantId}/routes/{routeId}/risk-overrides", await _client.PutAsJsonAsync(
+                    $"/payments/tenants/{tenantId}/routes/{randomId}/risk-overrides",
+                    new { shortHoldDays = (short)1 }),
+                "payments:ManageAcademySettings", "platform", "root"),
         };
 
         foreach (var (route, response, _, _, _) in responses)
@@ -317,5 +368,120 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await anonClient.GetAsync($"/payments/purchases/{Guid.NewGuid()}/refund-requests"))
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task OpenReview_allows_AdjustLedger_only_for_ManualCorrection()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+        _factory.Evaluator.AllowedPermissions = ["payments:AdjustLedger"];
+
+        var manualRes = await _client.PostAsJsonAsync("/payments/review-cases", new
+        {
+            tenantId,
+            type = "ManualCorrection",
+            providerAccountId = Guid.NewGuid(),
+            amount = 10m,
+            currency = "USD",
+            evidenceReference = "ev-manual"
+        });
+        manualRes.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
+
+        var otherRes = await _client.PostAsJsonAsync("/payments/review-cases", new
+        {
+            tenantId,
+            type = "ApplyUnappliedFunds",
+            providerAccountId = Guid.NewGuid(),
+            providerTransactionId = Guid.NewGuid(),
+            checkoutSessionId = Guid.NewGuid(),
+            amount = 10m,
+            currency = "USD",
+            evidenceReference = "ev-other"
+        });
+        otherRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task Analytics_transactions_allows_IssueRefund_and_denies_unrelated_permission()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+        var url = $"/payments/analytics/transactions?providerAccountId={Guid.NewGuid()}&settlementCurrency=USD&tenantId={tenantId}";
+
+        _factory.Evaluator.AllowedPermissions = ["payments:ManageCatalog"];
+        (await _client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:IssueRefund"];
+        (await _client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Provider_accounts_directory_checks_permissions_and_hides_secret_names()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:ManageCatalog"];
+        (await _client.GetAsync("/payments/provider-accounts/directory"))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // TenantAdminAccess-equivalent permission
+        _factory.Evaluator.AllowedPermissions = ["payments:ViewAnalytics"];
+        var tenantResp = await _client.GetAsync("/payments/provider-accounts/directory");
+        tenantResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var tenantBody = await tenantResp.Content.ReadAsStringAsync();
+        tenantBody.Should().NotContain("credentialSecretName");
+        tenantBody.Should().NotContain("webhookSecretName");
+
+        // PlatformFinanceAccess-equivalent permission
+        _factory.Evaluator.AllowedPermissions = ["payments:RecordSettlement"];
+        var financeResp = await _client.GetAsync("/payments/provider-accounts/directory");
+        financeResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var financeBody = await financeResp.Content.ReadAsStringAsync();
+        financeBody.Should().NotContain("credentialSecretName");
+        financeBody.Should().NotContain("webhookSecretName");
+
+        // ManageProviders succeeds
+        _factory.Evaluator.AllowedPermissions = ["payments:ManageProviders"];
+        (await _client.GetAsync("/payments/provider-accounts/directory"))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Ledger_accounts_endpoint_allows_expected_permissions_and_validates_filters()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:IssueRefund"];
+        (await _client.GetAsync("/payments/ledger-accounts"))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        foreach (var perm in new[] { "payments:RecordSettlement", "payments:AdjustLedger", "payments:OpenReview" })
+        {
+            _factory.Evaluator.AllowedPermissions = [perm];
+            (await _client.GetAsync("/payments/ledger-accounts?page=1&pageSize=50"))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        _factory.Evaluator.AllowedPermissions = ["payments:OpenReview"];
+        (await _client.GetAsync("/payments/ledger-accounts?pageSize=101"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await _client.GetAsync("/payments/ledger-accounts?role=Bogus"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Refunds_endpoint_allows_IssueRefund_and_validates_status()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:IssueRefund"];
+        (await _client.GetAsync("/payments/refunds?page=1&pageSize=25&status=Pending"))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _client.GetAsync("/payments/refunds?status=NotAStatus"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 }

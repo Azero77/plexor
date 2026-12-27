@@ -111,4 +111,36 @@ public sealed class AnalyticsEndpointAuthTests
         result.Value.Should().Be(tenantId);
         evaluator.CallCount.Should().Be(0);
     }
+
+    [Fact]
+    public async Task AllowIssueRefund_allows_caller_holding_only_IssueRefund()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Testing:BypassIAM"] = "false" })
+            .Build());
+        services.AddSingleton<IHostEnvironment>(new StubHostEnvironment(Environments.Production));
+        services.AddSingleton<IPolicyEvaluatorService>(new SelectiveEvaluator("payments:IssueRefund"));
+
+        var httpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+        var tenantId = Guid.CreateVersion7();
+
+        var deniedWithoutFlag = await AnalyticsEndpointAuth.AuthorizeAndResolveTenantScopeAsync(
+            httpContext, BuildStaffUser(), tenantId, allowImplicitTenantClaim: false, CancellationToken.None);
+        deniedWithoutFlag.IsError.Should().BeTrue();
+
+        var allowedWithFlag = await AnalyticsEndpointAuth.AuthorizeAndResolveTenantScopeAsync(
+            httpContext, BuildStaffUser(), tenantId, allowImplicitTenantClaim: false, CancellationToken.None, allowIssueRefund: true);
+        allowedWithFlag.IsError.Should().BeFalse();
+        allowedWithFlag.Value.Should().Be(tenantId);
+    }
+
+    private sealed class SelectiveEvaluator(params string[] allowed) : IPolicyEvaluatorService
+    {
+        private readonly HashSet<string> _allowed = new(allowed, StringComparer.Ordinal);
+        public Task<ErrorOr<Success>> Authorize(AuthorizationContext context) =>
+            Task.FromResult<ErrorOr<Success>>(context.RequiredPermission is not null && _allowed.Contains(context.RequiredPermission)
+                ? Result.Success
+                : Error.Forbidden("Access.Denied", "Denied."));
+    }
 }

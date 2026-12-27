@@ -20,11 +20,11 @@ public class FakePersonaPolicyEvaluator(IHttpContextAccessor httpContextAccessor
 
         var allowedPermissions = persona switch
         {
-            "Worker" => Array.Empty<string>(),
-            "Accountant" => new[] { "library:Audit" },
-            "Manager" => new[] { "library:SellCodes", "library:Audit" },
-            "Admin" => new[] { "library:GenerateCodes", "library:SellCodes", "library:Audit" },
-            _ => new[] { "library:GenerateCodes", "library:SellCodes", "library:Audit", "courses:Enroll", "library:AttachCourses" }
+            "Worker" => new[] { "library:SellCodes" },
+            "Accountant" => new[] { "library:Audit", "library:AttachCourses" },
+            "Manager" => new[] { "library:GenerateCodes", "library:SellCodes", "library:ManageInventory", "library:Audit" },
+            "Admin" => new[] { "library:GenerateCodes", "library:SellCodes", "library:ManageInventory", "library:Audit" },
+            _ => new[] { "library:GenerateCodes", "library:SellCodes", "library:ManageInventory", "library:Audit", "courses:Enroll", "library:AttachCourses" }
         };
 
         if (context.RequiredPermission != null && !allowedPermissions.Contains(context.RequiredPermission))
@@ -33,22 +33,28 @@ public class FakePersonaPolicyEvaluator(IHttpContextAccessor httpContextAccessor
                 Error.Forbidden("Access.Denied", $"Persona '{persona}' lacks permission '{context.RequiredPermission}'"));
         }
 
-        // Library scoping for Manager persona:
-        // A Manager is scoped to their own library (passed via X-Scoped-Library-Id).
-        // If the request targets a specific library (e.g. az:library:{tenant}:library/{id}),
-        // and it doesn't match the Manager's scoped library, deny with 403 Forbidden.
-        if (persona == "Manager" && httpContext?.Request.Headers.TryGetValue("X-Scoped-Library-Id", out var scopedLib) == true)
+        // Library scoping for Manager and Worker personas:
+        // A Manager/Worker may be scoped to their own library (passed via X-Scoped-Library-Id).
+        // If the request targets a different library, or a Worker hits a non-library (tenant) ARN,
+        // deny with 403 Forbidden.
+        if (persona is "Manager" or "Worker" && httpContext?.Request.Headers.TryGetValue("X-Scoped-Library-Id", out var scopedLib) == true)
         {
             if (Guid.TryParse(scopedLib, out var scopedLibId))
             {
                 var targetArn = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
                 if (!targetArn.IsError)
                 {
+                    if (persona == "Worker" && !string.Equals(context.ResourceType, "library", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return Task.FromResult<ErrorOr<Success>>(
+                            Error.Forbidden("Access.Denied", "Worker is not authorized for tenant-scoped resources."));
+                    }
+
                     var targetLibId = targetArn.Value.ExtractResourceId();
                     if (targetLibId.HasValue && targetLibId.Value != scopedLibId)
                     {
                         return Task.FromResult<ErrorOr<Success>>(
-                            Error.Forbidden("Access.Denied", "Manager is not authorized for this library."));
+                            Error.Forbidden("Access.Denied", $"{persona} is not authorized for this library."));
                     }
                 }
             }

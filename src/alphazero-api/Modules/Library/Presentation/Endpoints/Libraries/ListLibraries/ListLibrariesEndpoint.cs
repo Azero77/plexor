@@ -5,6 +5,7 @@ using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using AlphaZero.Shared.Queries;
 using FastEndpoints;
+using FluentValidation;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Library.Presentation.Endpoints.Libraries.ListLibraries;
@@ -15,6 +16,15 @@ public record ListLibrariesRequest
     public int PerPage { get; init; } = 10;
 }
 
+public class ListLibrariesRequestValidator : Validator<ListLibrariesRequest>
+{
+    public ListLibrariesRequestValidator()
+    {
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PerPage).InclusiveBetween(1, 100);
+    }
+}
+
 public class ListLibrariesSummary : Summary<ListLibrariesEndpoint>
 {
     public ListLibrariesSummary()
@@ -22,6 +32,7 @@ public class ListLibrariesSummary : Summary<ListLibrariesEndpoint>
         Summary = "Lists partner libraries";
         Description = "Retrieves a paginated list of registered partner libraries.";
         Response<PagedResult<LibraryDto>>(200, "Libraries retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (Page < 1 or PerPage outside 1..100)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing library:Audit permission)");
     }

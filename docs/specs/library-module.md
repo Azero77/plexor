@@ -98,13 +98,19 @@ The following table maps every endpoint in `docs/api-audit/04-library.md` agains
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | `/library/libraries/{LibraryId}/access-codes/generate` | `POST` | `GenerateBatchEndpoint` | `library:GenerateCodes` on `ResourceArn.ForLibrary` | `201 Created`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found` | Returns `GenerateBatchResponse(Guid BatchId, int GeneratedCount, List<string> Codes)`. Validates `Quantity` ($1 \dots 1000$) and `FaceValue` ($0 < v \le 1000$). |
 | `/library/admin/access-codes/generate-single` | `POST` | `GenerateAdminCodeEndpoint` | `library:GenerateCodes` on `ResourceArn.ForTenant` | `201 Created`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Returns `GenerateAdminCodeResponse(Guid CodeId, string PlainTextCode)`. Code formatted with `ADM-` prefix. Auth rewired to `library:GenerateCodes` in Tier-0. |
-| `/library/access-codes/batches/{BatchId}/distribute` | `POST` | `DistributeBatchEndpoint` | `library:SellCodes` on `ResourceArn.ForTenant` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Bulk transitions `Minted` $\rightarrow$ `Distributed`. Returns `404 Batch.NotFound` if batch missing; returns `409 AccessCode.InvalidStatus` if already distributed. |
-| `/library/access-codes/void` | `POST` | `VoidCodeEndpoint` | `library:SellCodes` on `ResourceArn.ForTenant` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Persists `VoidedReason` (max 512 chars) to DB and domain event. Rejects empty reason with 400. Re-void returns `409 AccessCode.AlreadyVoided`. Tenant mismatch returns `403`. Auth rewired to `library:SellCodes`. |
+| `/library/access-codes/batches/{BatchId}/distribute` | `POST` | `DistributeBatchEndpoint` | `library:ManageInventory` on `ResourceArn.ForTenant` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Bulk transitions `Minted` $\rightarrow$ `Distributed`. `LibraryManagerAccess` only (ADR-0018 D3.3). Returns `404 Batch.NotFound` if batch missing; returns `409 AccessCode.InvalidStatus` if already distributed. |
+| `/library/access-codes/sell` | `POST` | `SellCodeEndpoint` | `library:SellCodes` on owning `ResourceArn.ForLibrary` (or `ForTenant` if `LibraryId == null`) | `201 Created`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Records immutable `SaleRecord` (`Distributed` $\rightarrow$ `Sold`) or late POS sale on unsold `Redeemed` code (keeps `Redeemed`, clears `UnsoldRedemption` fraud flag). Handler re-evaluates `library:SellCodes` against owning library/tenant ARN; duplicate sale returns `409 AccessCode.AlreadySold`. |
+| `/library/access-codes/void` | `POST` | `VoidCodeEndpoint` | `library:ManageInventory` on `ResourceArn.ForTenant` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | `LibraryManagerAccess` only (ADR-0018 D3.3). Persists `VoidedReason` (max 512 chars) to DB and domain event. Rejects empty reason with 400. Re-void returns `409 AccessCode.AlreadyVoided`. Tenant mismatch returns `403`. |
+| `/library/access-codes/batches/{BatchId}/void` | `POST` | `VoidBatchEndpoint` | `library:ManageInventory` on `ResourceArn.ForTenant` (+ owning library check in handler) | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found` | `LibraryManagerAccess` only (ADR-0018 D3.3). Recalls/voids all voidable codes in batch; skips terminal codes idempotently. Rejects batches > 500 codes (`Batch.OverCap`). |
 | `/library/redeem` | `POST` | `RedeemCodeEndpoint` | `courses:Enroll` on `ResourceArn.ForTenant` | `200 OK`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Strictly enforces security order: 401 unauthenticated $\rightarrow$ 404 missing code $\rightarrow$ 403 tenant mismatch $\rightarrow$ 200 idempotent re-redeem (same user) $\rightarrow$ 409 invalid status $\rightarrow$ enrollment execution & audit log. |
-| `/library/libraries/{LibraryId}/audit-logs` | `GET` | `GetRedemptionLogsEndpoint` | `library:Audit` on `ResourceArn.ForLibrary` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Requires non-empty `LibraryId` (400 if missing). Scoped strictly to `ResourceArn.ForLibrary`. Returns `PagedResult<RedemptionAuditLogDto>`. |
+| `/library/libraries/{LibraryId}/audit-logs`<br>`/library/audit-logs` | `GET` | `GetRedemptionLogsEndpoint` | `library:Audit` on `ResourceArn.ForLibrary` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Requires non-empty `LibraryId` (400 if missing). Scoped strictly to `ResourceArn.ForLibrary`. Returns `PagedResult<RedemptionAuditLogDto>`. |
+| `/library/analytics/funnel` | `GET` | `GetLibraryFunnelEndpoint` | `library:Audit` on `ForLibrary` if `LibraryId`, else `ForTenant` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Access-code lifecycle funnel per tenant/library/batch. |
+| `/library/analytics/revenue` | `GET` | `GetLibraryRevenueEndpoint` | `library:Audit` on `ForLibrary` if `LibraryId`, else `ForTenant` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Revenue by period/currency derived from `SaleRecord` rows. |
+| `/library/analytics/fraud-queue` | `GET` | `GetFraudQueueEndpoint` | `library:Audit` on `ForLibrary` if `LibraryId`, else `ForTenant` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Fraud flags (`UnsoldRedemption` cleared once a `SaleRecord` exists, `VoidAfterRedeem`, `RedemptionVelocity`). |
+| `/library/analytics/provisioning-queue` | `GET` | `GetProvisioningQueueEndpoint` | `library:Audit` on `ForLibrary` if `LibraryId`, else `ForTenant` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Failed/parked provisioning queue joined with Courses provisioning state. |
 | `/library/libraries` | `POST` | `CreateLibraryEndpoint` | `library:Audit` on `ResourceArn.ForTenant` | `201 Created`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Creates library profile. Returns `CreateLibraryResponse(Guid Id)`. |
 | `/library/libraries/{Id}` | `GET` | `GetLibraryEndpoint` | `library:Audit` on `ResourceArn.ForLibrary` | `200 OK`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found` | Retrieves single library profile `LibraryDto`. |
-| `/library/libraries` | `GET` | `ListLibrariesEndpoint` | `library:Audit` on `ResourceArn.ForTenant` | `200 OK`<br>`401 Unauthorized`<br>`403 Forbidden` | Retrieves paginated list of libraries for tenant. |
+| `/library/libraries` | `GET` | `ListLibrariesEndpoint` | `library:Audit` on `ResourceArn.ForTenant` | `200 OK`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden` | Retrieves paginated list of libraries for tenant. Validates `Page >= 1` and `PerPage` in `1..100` (`400` on invalid). |
 | `/library/libraries/{Id}` | `PATCH` | `UpdateLibraryEndpoint` | `library:Audit` on `ResourceArn.ForLibrary` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found` | Updates library profile attributes (Name, Address, ContactNumber). |
 | `/library/libraries/{Id}` | `DELETE` | `DeleteLibraryEndpoint` | `library:Audit` on `ResourceArn.ForLibrary` | `204 NoContent`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found` | Soft-deletes / removes library record. |
 | `/library/libraries/{Id}/resources` | `POST` | `AuthorizeResourceEndpoint` | `library:AttachCourses` on `ResourceArn.ForLibrary` | `204 NoContent`<br>`400 Bad Request`<br>`401 Unauthorized`<br>`403 Forbidden`<br>`404 Not Found`<br>`409 Conflict` | Authorizes course ARN pattern for library. Owned by Accountant (*Amendment D*). Returns 409 if already authorized. |
@@ -117,31 +123,25 @@ The following table maps every endpoint in `docs/api-audit/04-library.md` agains
 This section identifies all known defects, unimplemented PRD specifications, and structural discrepancies between documentation, user stories, and code:
 
 ### 6.1 PRD Specifications Without Matching Production Endpoints
-1. **Library Worker Code Generation Discrepancy:**
+1. **Library Worker Code Generation Discrepancy (Resolved by ADR-0016 D0.11):**
    - *PRD Line:* Section 4 table states: *"Library Worker: Retail point-of-sale; retrieves/generates codes for customers."*
-   - *Production Reality:* In production and test enforcement (`PermissionWiringTests.GenerateAdminCode_Worker_Should_Return403Forbidden`), Library Workers have **zero** code generation permissions. Permitting retail counter clerks to generate cryptographic access codes on demand represents an unacceptable counterfeiting vulnerability. Code generation is strictly restricted to Library Managers and Tenant Administrators.
-2. **Dedicated Point-of-Sale Sale Recording Endpoint:**
-   - *PRD Line & Story 8:* *"As a Library Worker, I want to record the sale of a code at the point of sale..."*
-   - *Gap:* The API currently has no `POST /library/access-codes/sale` endpoint. Codes transition directly from `Minted` $\rightarrow$ `Distributed` $\rightarrow$ `Redeemed`. Sales are audited retroactively through redemption logs rather than counter-side POS invocations.
-3. **Single-Action Batch Recall Endpoint:**
-   - *Story 6:* *"As a Library Manager, I want to recall an entire batch with one action..."*
-   - *Gap:* There is currently no `POST /library/access-codes/batches/{BatchId}/void` endpoint. Batch invalidation must currently be performed by sequentially invoking `POST /library/access-codes/void` per code.
-4. **Tenant-Wide Un-Scoped Audit Log Endpoint for Accountant:**
-   - *Story 10:* *"As a Library Accountant, I want tenant-wide audit logs..."*
-   - *Gap:* Following Tier-0 fix `#48`, `GetRedemptionLogsEndpoint` requires a non-empty `LibraryId` and scopes authorization strictly to `ResourceArn.ForLibrary(...)`. The legacy tenant-wide fallback path was removed to prevent Library Managers from reading other libraries' data. A dedicated `GET /library/audit-logs` endpoint with `ResourceArn.ForTenant` authorization is missing for the Accountant.
-5. **Specialized Fraud Queue and Failed Provisioning Queue Endpoints:**
-   - *Stories 14 & 15:* Specifying a fraud-flag queue (unsold redemptions, void-after-redeem, velocity anomalies) and failed-provisioning queue.
-   - *Gap:* While events and exceptions are logged into `RedemptionAuditLog` and system logs, specialized query endpoints (e.g., `GET /library/fraud/queue`, `GET /library/provisioning/failures`) have not yet been materialized.
-6. **Aggregated Inventory Funnel & Revenue Endpoints:**
-   - *Stories 12 & 13:* Specifying stock funnels (Minted/Distributed/Sold/Redeemed/Voided/Expired/Outstanding) and periodic revenue attribution per library.
-   - *Gap:* No dedicated aggregation endpoints (e.g., `GET /library/libraries/{Id}/funnel` or `GET /library/libraries/{Id}/revenue`) exist; consumers must calculate funnels manually from raw logs.
-7. **Automated Background Code Expiration:**
-   - *Glossary & Story 12:* Defining the `Expired` state.
-   - *Gap:* The domain `AccessCodeStatus` enum contains `Minted`, `Distributed`, `Redeemed`, and `Voided`. `Expired` is not yet an enum value, and no background worker exists to sweep expired codes.
+   - *Production Reality:* Library Workers hold `library:SellCodes` **only** (zero code-generation, distribute, or void permissions). Code generation (`library:GenerateCodes`) and inventory management (`library:ManageInventory`: distribute, void, void-batch) are strictly restricted to Library Managers and Tenant Administrators.
+2. **Dedicated Point-of-Sale Sale Recording Endpoint (Implemented):**
+   - `POST /library/access-codes/sell` is implemented (`library:SellCodes` re-evaluated against owning library or tenant for unassigned admin codes). Supports late POS sale on unsold `Redeemed` codes (keeps `Redeemed`, clears `UnsoldRedemption` fraud flag).
+3. **Single-Action Batch Recall Endpoint (Implemented):**
+   - `POST /library/access-codes/batches/{BatchId}/void` is implemented (`library:ManageInventory`, `LibraryManagerAccess` only).
+4. **Tenant-Wide Un-Scoped Audit Log Endpoint for Accountant (Pending — T15):**
+   - *Story 10:* `GetRedemptionLogsEndpoint` currently requires a non-empty `LibraryId` and scopes authorization to `ResourceArn.ForLibrary(...)`. Allowing optional `LibraryId` on `GET /library/audit-logs` with `library:Audit` on `ForTenant(tid)` is tracked in T15 alongside `GET /library/access-codes/search` and Manager inventory reads (`GET /library/libraries/{LibraryId}/access-codes`, `GET /library/access-codes/batches/{BatchId}`).
+5. **Specialized Fraud Queue and Failed Provisioning Queue Endpoints (Implemented):**
+   - `GET /library/analytics/fraud-queue` and `GET /library/analytics/provisioning-queue` are implemented.
+6. **Aggregated Inventory Funnel & Revenue Endpoints (Implemented):**
+   - `GET /library/analytics/funnel` and `GET /library/analytics/revenue` are implemented.
+7. **Automated Background Code Expiration (Implemented):**
+   - `AccessCodeStatus.Expired` and `AccessCodeExpirySweepService` are implemented.
 
 ### 6.2 Endpoint Coverage Verification
-- **Total Audited Endpoints in `docs/api-audit/04-library.md`:** 13
-- **Endpoints Appearing in $\ge 1$ Story Row:** 13 (100% coverage)
+- **Total Implemented Endpoints in `docs/LibraryEndpoints.md`:** 19
+- **Historical Audited Endpoints in `docs/api-audit/04-library.md`:** 13
 - **Orphaned Endpoints:** 0
 
 ---

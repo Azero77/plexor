@@ -105,19 +105,129 @@ public class PermissionWiringTests
         voidRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
-    [Fact]
-    public async Task SellCode_Worker_Should_Return403Forbidden()
+    private async Task<(Guid LibraryId, Guid BatchId, List<string> RawCodes)> SetupDistributedBatchAsync(Guid tenantId, string name = "POS Library")
     {
-        // Arrange
+        var courseArn = $"az:course:{tenantId}:course/sec-{Guid.NewGuid():N}";
+
+        var libRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, "/library/libraries", "Manager", tenantId,
+            new { Name = name, Address = "Main St", ContactNumber = "123" }));
+        libRes.StatusCode.Should().Be(HttpStatusCode.Created);
+        var libBody = await libRes.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        var libraryId = libBody!.RootElement.GetProperty("id").GetGuid();
+
+        var authRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/resources", "Accountant", tenantId,
+            new { Id = libraryId, ResourceArn = courseArn }));
+        authRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var genRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/access-codes/generate", "Manager", tenantId,
+            new { LibraryId = libraryId, Quantity = 2, TargetResourceArn = courseArn, FaceValue = 25m }));
+        genRes.StatusCode.Should().Be(HttpStatusCode.Created);
+        var genBody = await genRes.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        var batchId = genBody!.RootElement.GetProperty("batchId").GetGuid();
+        var rawCodes = genBody.RootElement.GetProperty("codes").EnumerateArray().Select(c => c.GetString()!).ToList();
+
+        var distRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/distribute", "Manager", tenantId, new { }));
+        distRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        return (libraryId, batchId, rawCodes);
+    }
+
+    [Fact]
+    public async Task SellCode_Worker_ForOwnLibrary_Should_SucceedWith201()
+    {
         var tenantId = Guid.NewGuid();
+        var (libraryA, _, rawCodes) = await SetupDistributedBatchAsync(tenantId, "Library A");
+
         var sellReq = CreateRequest(HttpMethod.Post, "/library/access-codes/sell", "Worker", tenantId,
-            new { RawCode = "ANY-CODE" });
+            new { RawCode = rawCodes[0], LibraryId = libraryA });
+        sellReq.Headers.Add("X-Scoped-Library-Id", libraryA.ToString());
 
-        // Act
         var response = await _client.SendAsync(sellReq);
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+    }
 
-        // Assert: Worker has no sell permissions
+    [Fact]
+    public async Task SellCode_Worker_ScopedToLibraryA_SellingCodeOwnedByLibraryB_Should_Return403Forbidden()
+    {
+        var tenantId = Guid.NewGuid();
+        var (libraryA, _, _) = await SetupDistributedBatchAsync(tenantId, "Library A");
+        var (_, _, rawCodesB) = await SetupDistributedBatchAsync(tenantId, "Library B");
+
+        // Worker scoped to Library A attempts to sell Library B's code while passing LibraryId = A
+        var sellReq = CreateRequest(HttpMethod.Post, "/library/access-codes/sell", "Worker", tenantId,
+            new { RawCode = rawCodesB[0], LibraryId = libraryA });
+        sellReq.Headers.Add("X-Scoped-Library-Id", libraryA.ToString());
+
+        var response = await _client.SendAsync(sellReq);
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task DistributeBatch_WorkerAndAccountant_Should_Return403Forbidden_WhileManagerSucceeds()
+    {
+        var tenantId = Guid.NewGuid();
+        var courseArn = $"az:course:{tenantId}:course/dist-rbac-{Guid.NewGuid():N}";
+
+        var libRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, "/library/libraries", "Manager", tenantId,
+            new { Name = "Dist Lib", Address = "Main St", ContactNumber = "123" }));
+        var libraryId = (await libRes.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>())!.RootElement.GetProperty("id").GetGuid();
+
+        await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/resources", "Accountant", tenantId,
+            new { Id = libraryId, ResourceArn = courseArn }));
+
+        var genRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/access-codes/generate", "Manager", tenantId,
+            new { LibraryId = libraryId, Quantity = 1, TargetResourceArn = courseArn, FaceValue = 25m }));
+        var batchId = (await genRes.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>())!.RootElement.GetProperty("batchId").GetGuid();
+
+        var workerRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/distribute", "Worker", tenantId, new { }));
+        var accountantRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/distribute", "Accountant", tenantId, new { }));
+        var managerRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/distribute", "Manager", tenantId, new { }));
+
+        workerRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        accountantRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        managerRes.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task GenerateBatch_Worker_Should_Return403Forbidden()
+    {
+        var tenantId = Guid.NewGuid();
+        var libraryId = Guid.NewGuid();
+        var request = CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/access-codes/generate", "Worker", tenantId,
+            new { LibraryId = libraryId, Quantity = 1, TargetResourceArn = $"az:course:{tenantId}:course/gen-w", FaceValue = 10m });
+
+        var response = await _client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task VoidBatch_Accountant_Should_Return403Forbidden_WhileManagerSucceeds()
+    {
+        var tenantId = Guid.NewGuid();
+        var (_, batchId, _) = await SetupDistributedBatchAsync(tenantId, "Void Batch Lib");
+
+        var accountantRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/void", "Accountant", tenantId,
+            new { BatchId = batchId, Reason = "Accountant attempt" }));
+        var managerRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/void", "Manager", tenantId,
+            new { BatchId = batchId, Reason = "Manager recall" }));
+
+        accountantRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        managerRes.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(-1, 10)]
+    [InlineData(1, 0)]
+    [InlineData(1, 101)]
+    public async Task ListLibraries_InvalidPagination_Should_Return400BadRequest(int page, int perPage)
+    {
+        var tenantId = Guid.NewGuid();
+        var request = CreateRequest(HttpMethod.Get, $"/library/libraries?page={page}&perPage={perPage}", "Accountant", tenantId);
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]

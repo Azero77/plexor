@@ -223,4 +223,74 @@ public class SellCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
             .AnyAsync(s => s.AccessCodeId == codeInDb.Id);
         hasSale.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task SellCode_OnRedeemedUnsoldCode_Should_Return201_KeepRedeemedStatus_ClearFraudFlag_AndBlockSecondSale()
+    {
+        // Arrange: Distributed code redeemed WITHOUT prior sale -> raises UnsoldRedemption fraud flag
+        var tenantId = Guid.NewGuid();
+        var (libraryId, _, rawCodes) = await SetupDistributedBatchAsync(tenantId, faceValue: 65m);
+        var rawCode = rawCodes[0];
+
+        var redeemRes = await Client.PostAsJsonAsync("/library/redeem", new RedeemCodeRequest
+        {
+            RawCode = rawCode
+        });
+        redeemRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var codeBeforeSale = await DbContext.AccessCodes
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstAsync(c => c.TenantId == tenantId && c.Status == AccessCodeStatus.Redeemed);
+
+        // Ensure the UnsoldRedemption audit entry exists and is visible in the fraud queue before late sale
+        var fraudBefore = await Client.GetFromJsonAsync<List<JsonDocument>>($"/library/analytics/fraud-queue?libraryId={libraryId}");
+        fraudBefore.Should().NotBeNull();
+        fraudBefore!.Should().Contain(f =>
+            f.RootElement.GetProperty("type").GetString() == "UnsoldRedemption" &&
+            f.RootElement.GetProperty("accessCodeId").GetGuid() == codeBeforeSale.Id);
+
+        // Act: Late POS sale on the Redeemed unsold code
+        var lateSaleRes = await Client.PostAsJsonAsync("/library/access-codes/sell", new SellCodeRequest
+        {
+            RawCode = rawCode,
+            LibraryId = libraryId
+        });
+
+        // Assert: 201 Created, immutable SaleRecord created, status stays Redeemed
+        lateSaleRes.StatusCode.Should().Be(HttpStatusCode.Created);
+        var saleResponse = await lateSaleRes.Content.ReadFromJsonAsync<SellCodeResponse>();
+        saleResponse.Should().NotBeNull();
+        saleResponse!.AccessCodeId.Should().Be(codeBeforeSale.Id);
+        saleResponse.LibraryId.Should().Be(libraryId);
+        saleResponse.Price.Should().Be(65m);
+
+        var codeAfterSale = await DbContext.AccessCodes
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstAsync(c => c.Id == codeBeforeSale.Id);
+        codeAfterSale.Status.Should().Be(AccessCodeStatus.Redeemed);
+
+        var saleRecordExists = await DbContext.SaleRecords
+            .IgnoreQueryFilters()
+            .AnyAsync(s => s.Id == saleResponse.Id && s.AccessCodeId == codeBeforeSale.Id);
+        saleRecordExists.Should().BeTrue();
+
+        // Fraud queue no longer lists UnsoldRedemption for this code
+        var fraudAfter = await Client.GetFromJsonAsync<List<JsonDocument>>($"/library/analytics/fraud-queue?libraryId={libraryId}");
+        fraudAfter.Should().NotBeNull();
+        fraudAfter!.Should().NotContain(f =>
+            f.RootElement.GetProperty("type").GetString() == "UnsoldRedemption" &&
+            f.RootElement.GetProperty("accessCodeId").GetGuid() == codeBeforeSale.Id);
+
+        // Second sale attempt returns 409 AccessCode.AlreadySold
+        var secondSaleRes = await Client.PostAsJsonAsync("/library/access-codes/sell", new SellCodeRequest
+        {
+            RawCode = rawCode,
+            LibraryId = libraryId
+        });
+        secondSaleRes.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var conflictBody = await secondSaleRes.Content.ReadFromJsonAsync<JsonDocument>();
+        conflictBody!.RootElement.GetProperty("title").GetString().Should().Be("AccessCode.AlreadySold");
+    }
 }

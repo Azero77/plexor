@@ -18,10 +18,10 @@ Common status behavior: validation/domain validation failures → `400 ProblemDe
 | DELETE | `/library/libraries/{Id}/resources` | `library:AttachCourses` / library | Deauthorize resource from library |
 | POST | `/library/libraries/{LibraryId}/access-codes/generate` | `library:GenerateCodes` / library | Mint a batch of access codes |
 | POST | `/library/admin/access-codes/generate-single` | `library:GenerateCodes` / tenant | Mint one admin/unassigned code |
-| POST | `/library/access-codes/batches/{BatchId}/distribute` | `library:SellCodes` / tenant | Mark batch as distributed |
-| POST | `/library/access-codes/sell` | `library:SellCodes` / library if supplied, else tenant | Record point-of-sale sale |
-| POST | `/library/access-codes/void` | `library:SellCodes` / tenant | Void a single access code |
-| POST | `/library/access-codes/batches/{BatchId}/void` | `library:SellCodes` / tenant (+ library check in handler) | Recall/void an entire batch |
+| POST | `/library/access-codes/batches/{BatchId}/distribute` | `library:ManageInventory` / tenant (`LibraryManager` only) | Mark batch as distributed |
+| POST | `/library/access-codes/sell` | `library:SellCodes` / owning library (or tenant for unassigned admin code) | Record point-of-sale sale (incl. late sale on unsold `Redeemed`) |
+| POST | `/library/access-codes/void` | `library:ManageInventory` / tenant (`LibraryManager` only) | Void a single access code |
+| POST | `/library/access-codes/batches/{BatchId}/void` | `library:ManageInventory` / tenant (+ owning library check in handler) | Recall/void an entire batch |
 | POST | `/library/redeem` | `courses:Enroll` / tenant | Redeem a code for the logged-in user |
 | GET | `/library/libraries/{LibraryId}/audit-logs`<br>`/library/audit-logs` | `library:Audit` / library | Redemption audit logs (paginated) |
 | GET | `/library/analytics/funnel` | `library:Audit` / library if `LibraryId`, else tenant | Access-code lifecycle funnel |
@@ -43,9 +43,9 @@ Common status behavior: validation/domain validation failures → `400 ProblemDe
 ### GET `/library/libraries`
 - **Endpoint:** `.../Endpoints/Libraries/ListLibraries/ListLibrariesEndpoint.cs` (`ListLibrariesEndpoint`)
 - **Auth:** `library:Audit` on tenant ARN.
-- **Request query (`ListLibrariesRequest`):** `Page: int = 1`, `PerPage: int = 10`. No explicit validator.
+- **Request query (`ListLibrariesRequest`):** `Page: int = 1`, `PerPage: int = 10`. Validation: `Page >= 1`, `PerPage` in `1..100`.
 - **Response:** `200 OK`, `PagedResult<LibraryDto>` where `LibraryDto { Id: Guid, Name: string, Address: string, ContactNumber: string, AllowedResources: List<string> }` and `PagedResult<T> { Items: IEnumerable<T>, TotalCount: int, CurrentPage: int, PageSize: int, TotalPages: int, HasNextPage: bool, HasPreviousPage: bool }`.
-- **Errors:** `401`; `403`.
+- **Errors:** `400` validation (`Page < 1` or `PerPage` outside `1..100`); `401`; `403`.
 
 ### GET `/library/libraries/{Id}`
 - **Endpoint:** `.../Endpoints/Libraries/GetLibrary/GetLibraryEndpoint.cs` (`GetLibraryEndpoint`)
@@ -102,28 +102,28 @@ Common status behavior: validation/domain validation failures → `400 ProblemDe
 
 ### POST `/library/access-codes/batches/{BatchId}/distribute`
 - **Endpoint:** `.../Endpoints/AccessCodes/DistributeBatch/DistributeBatchEndpoint.cs` (`DistributeBatchEndpoint`)
-- **Auth:** `library:SellCodes` on tenant ARN.
+- **Auth:** `library:ManageInventory` on tenant ARN (`LibraryManagerAccess` only).
 - **Request:** `BatchId: Guid` route/body. Validation: `BatchId` non-empty.
 - **Response:** `204 No Content`.
 - **Errors:** `400` validation; `401` unauthenticated / `Tenant.NotFound`; `403`; `404` `Batch.NotFound`; `409` `AccessCode.InvalidStatus` when no codes in the batch are `Minted`.
 
 ### POST `/library/access-codes/sell`
 - **Endpoint:** `.../Endpoints/AccessCodes/SellCode/SellCodeEndpoint.cs` (`SellCodeEndpoint`)
-- **Auth:** `library:SellCodes`; ARN is `ResourceArn.ForLibrary(tenantId, LibraryId)` when `LibraryId` is supplied, otherwise tenant ARN. Handler resolves the selling library from the code's own `LibraryId` when assigned; for unassigned admin codes it uses the request `LibraryId` (missing both → validation error). Comment notes unassigned-code sales rely on a tenant-level grant.
+- **Auth:** `library:SellCodes`. Endpoint initially checks `ResourceArn.ForLibrary(tenantId, LibraryId)` when `LibraryId` is supplied, otherwise tenant ARN. After loading the code, the handler re-evaluates `library:SellCodes` against `ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId)` for assigned codes, or `ResourceArn.ForTenant(accessCode.TenantId)` for unassigned admin codes (`LibraryId == null`); mismatch returns `403`. A Worker scoped to Library A cannot sell a code owned by Library B even when passing `LibraryId = A`.
 - **Request body (`SellCodeRequest`):** `RawCode: string`, `LibraryId: Guid?`. Validation: `RawCode` non-empty.
-- **Response:** `201 Created` (`Location: /library/access-codes/sales/{Id}`), body `SellCodeResponse { Id: Guid, AccessCodeId: Guid, LibraryId: Guid, Price: decimal, Currency: string, SoldAt: DateTime }`. Price/currency snapshot from code metadata (`FaceValue`, `Currency`, default `USD`); creates immutable `SaleRecord`; transitions code `Distributed → Sold`.
-- **Errors:** `400` validation / `AccessCode.MissingLibrary`; `401` `User.Unauthenticated`; `403` `AccessCode.TenantMismatch` / missing permission; `404` `AccessCode.NotFound`; `409` `AccessCode.AlreadySold`, `AccessCode.InvalidStatus`, or `AccessCode.Expired`.
+- **Response:** `201 Created` (`Location: /library/access-codes/sales/{Id}`), body `SellCodeResponse { Id: Guid, AccessCodeId: Guid, LibraryId: Guid, Price: decimal, Currency: string, SoldAt: DateTime }`. Price/currency snapshot from code metadata (`FaceValue`, `Currency`, default `USD`); creates immutable `SaleRecord`. Transitions `Distributed → Sold`. On a `Redeemed` code with no existing `SaleRecord` (late POS sale), records the immutable `SaleRecord`, keeps status `Redeemed`, and clears the `UnsoldRedemption` fraud flag from `GET /library/analytics/fraud-queue`. Duplicate sales return `409 AccessCode.AlreadySold`.
+- **Errors:** `400` validation / `AccessCode.MissingLibrary`; `401` `User.Unauthenticated`; `403` `AccessCode.TenantMismatch` / missing permission on owning library or tenant; `404` `AccessCode.NotFound`; `409` `AccessCode.AlreadySold`, `AccessCode.InvalidStatus`, or `AccessCode.Expired`.
 
 ### POST `/library/access-codes/void`
 - **Endpoint:** `.../Endpoints/AccessCodes/VoidCode/VoidCodeEndpoint.cs` (`VoidCodeEndpoint`)
-- **Auth:** `library:SellCodes` on tenant ARN.
+- **Auth:** `library:ManageInventory` on tenant ARN (`LibraryManagerAccess` only).
 - **Request body (`VoidCodeRequest`):** `RawCode: string`, `Reason: string`. Validation: both non-empty; `Reason` max 512.
 - **Response:** `204 No Content`. Voiding a redeemed code emits a revocation integration event for the redeeming user.
 - **Errors:** `400` validation / `AccessCode.EmptyReason`; `401`; `403` `AccessCode.TenantMismatch` / missing permission; `404` `AccessCode.NotFound`; `409` `AccessCode.AlreadyVoided` or `AccessCode.InvalidStatus` (e.g., expired).
 
 ### POST `/library/access-codes/batches/{BatchId}/void`
 - **Endpoint:** `.../Endpoints/AccessCodes/VoidBatch/VoidBatchEndpoint.cs` (`VoidBatchEndpoint`)
-- **Auth:** `library:SellCodes` on tenant ARN. Additionally, if the batch is library-bound, the handler re-evaluates `library:SellCodes` on the owning library ARN via `IPolicyEvaluatorService`.
+- **Auth:** `library:ManageInventory` on tenant ARN (`LibraryManagerAccess` only). Additionally, if the batch is library-bound, the handler re-evaluates `library:ManageInventory` on the owning library ARN via `IPolicyEvaluatorService`.
 - **Request:** `BatchId: Guid` route; body `Reason: string`. Validation: `BatchId` non-empty; `Reason` non-empty, max 512.
 - **Response:** `200 OK`, `VoidBatchResponse { BatchId: Guid, TotalCodes: int, VoidedCount: int, SkippedCount: int, VoidedCodeIds: List<Guid> }`. Terminal `Voided`/`Expired` codes are skipped idempotently.
 - **Errors:** `400` validation / `Batch.OverCap` (batch > 500 codes, nothing modified); `401` `Tenant.NotFound`; `403` missing permission; `404` `Batch.NotFound`.

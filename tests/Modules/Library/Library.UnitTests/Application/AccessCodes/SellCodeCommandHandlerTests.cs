@@ -195,4 +195,143 @@ public class SellCodeCommandHandlerTests
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("AccessCode.AlreadySold");
     }
+
+    [Fact]
+    public async Task Handle_Should_ReEvaluatePermission_AgainstOwningLibrary_AndReturnForbidden_WhenMismatch()
+    {
+        // Arrange
+        var libraryA = Guid.NewGuid();
+        var libraryB = Guid.NewGuid();
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var code = AccessCode.Mint("h", TenantId, libraryB, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
+        code.Distribute();
+        code.PopDomainEvents();
+
+        _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Worker"));
+        _passwordHasher.HashPassword("CODE-B").Returns("h");
+        _accessCodeRepository.GetByHashForUpdateAsync("h", Arg.Any<CancellationToken>()).Returns(code);
+        _tenantProvider.GetTenant().Returns(TenantId);
+
+        _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
+                ctx.RequiredPermission == "library:SellCodes" &&
+                ctx.ResourceType == "library" &&
+                ctx.ResourcePath == $"library/{libraryB}"))
+            .Returns(Error.Forbidden("Access.Denied", "Worker lacks permission for Library B"));
+
+        // Worker attempts to sell Library B's code while passing LibraryId = A
+        var command = new SellCodeCommand("CODE-B", libraryA);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
+        await _policyEvaluatorService.Received(1).Authorize(Arg.Is<AuthorizationContext>(ctx =>
+            ctx.RequiredPermission == "library:SellCodes" &&
+            ctx.TenantId == TenantId &&
+            ctx.ResourceType == "library" &&
+            ctx.ResourcePath == $"library/{libraryB}"));
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReEvaluatePermission_AgainstTenant_ForUnassignedAdminCode()
+    {
+        // Arrange
+        var libraryA = Guid.NewGuid();
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var code = AccessCode.Mint("h", TenantId, null, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
+        code.Distribute();
+        code.PopDomainEvents();
+
+        _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Worker"));
+        _passwordHasher.HashPassword("ADM-CODE").Returns("h");
+        _accessCodeRepository.GetByHashForUpdateAsync("h", Arg.Any<CancellationToken>()).Returns(code);
+        _tenantProvider.GetTenant().Returns(TenantId);
+
+        _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
+                ctx.RequiredPermission == "library:SellCodes" &&
+                ctx.ResourceType == "tenant" &&
+                ctx.ResourcePath == $"tenant/{TenantId}"))
+            .Returns(Error.Forbidden("Access.Denied", "Requires tenant-level SellCodes"));
+
+        var command = new SellCodeCommand("ADM-CODE", libraryA);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_Should_AllowLateSale_OnRedeemedCode_WithoutExistingSaleRecord()
+    {
+        // Arrange
+        var rawCode = "REDEEMED-LATE-1";
+        var hash = "hashed-late";
+        var metadata = JsonDocument.Parse("{\"FaceValue\": 45.00, \"Currency\": \"USD\"}");
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+
+        var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, metadata);
+        code.Distribute();
+        code.Redeem(Guid.NewGuid());
+        code.PopDomainEvents();
+
+        _passwordHasher.HashPassword(rawCode).Returns(hash);
+        _accessCodeRepository.GetByHashForUpdateAsync(hash, Arg.Any<CancellationToken>()).Returns(code);
+        _accessCodeRepository.UpdateAsync(code, Arg.Any<CancellationToken>()).Returns(Result.Success);
+        _saleRecordRepository.ExistsForCodeAsync(code.Id, Arg.Any<CancellationToken>()).Returns(false);
+        _tenantProvider.GetTenant().Returns(TenantId);
+        _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
+
+        var command = new SellCodeCommand(rawCode, LibraryId);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeFalse();
+        result.Value.AccessCodeId.Should().Be(code.Id);
+        result.Value.LibraryId.Should().Be(LibraryId);
+        result.Value.Price.Should().Be(45.00m);
+        code.Status.Should().Be(AccessCodeStatus.Redeemed);
+        await _saleRecordRepository.Received(1).AddAsync(
+            Arg.Is<SaleRecord>(s => s.AccessCodeId == code.Id && s.LibraryId == LibraryId && s.Price == 45.00m),
+            Arg.Any<CancellationToken>());
+        await _accessCodeRepository.Received(1).UpdateAsync(code, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnAlreadySold_WhenSecondLateSaleAttempted_OnRedeemedCode()
+    {
+        // Arrange
+        var rawCode = "REDEEMED-LATE-2";
+        var hash = "hashed-late-2";
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+
+        var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 45}"));
+        code.Distribute();
+        code.Redeem(Guid.NewGuid());
+        code.PopDomainEvents();
+
+        _passwordHasher.HashPassword(rawCode).Returns(hash);
+        _accessCodeRepository.GetByHashForUpdateAsync(hash, Arg.Any<CancellationToken>()).Returns(code);
+        _saleRecordRepository.ExistsForCodeAsync(code.Id, Arg.Any<CancellationToken>()).Returns(true);
+        _tenantProvider.GetTenant().Returns(TenantId);
+        _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
+
+        var command = new SellCodeCommand(rawCode, LibraryId);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("AccessCode.AlreadySold");
+        await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
+    }
 }

@@ -229,7 +229,22 @@ public class LibraryAnalyticsQueryService(
 
         // 1. Unsold redemptions: Redeemed entries flagged with payload UnsoldRedemption = true
         //    (no SaleRecord existed at redemption time; P3a lax gate raised the flag).
-        foreach (var log in logs.Where(IsUnsoldRedemption))
+        //    A late POS sale creates a SaleRecord and clears the flag from the queue without
+        //    mutating the immutable audit log.
+        var unsoldLogs = logs.Where(IsUnsoldRedemption).ToList();
+        var soldAccessCodeIds = new HashSet<Guid>();
+        if (unsoldLogs.Count > 0)
+        {
+            var unsoldCodeIds = unsoldLogs.Select(x => x.AggregateId).Distinct().ToList();
+            soldAccessCodeIds = (await context.SaleRecords
+                .AsNoTracking()
+                .Where(s => s.TenantId == tenantId.Value && unsoldCodeIds.Contains(s.AccessCodeId))
+                .Select(s => s.AccessCodeId)
+                .ToListAsync(cancellationToken))
+                .ToHashSet();
+        }
+
+        foreach (var log in unsoldLogs.Where(l => !soldAccessCodeIds.Contains(l.AggregateId)))
         {
             flags.Add(new FraudFlagDto(
                 "UnsoldRedemption",

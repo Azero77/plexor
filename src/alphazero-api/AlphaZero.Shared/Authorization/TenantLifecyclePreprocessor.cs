@@ -38,25 +38,59 @@ public sealed class TenantLifecyclePreprocessor : IGlobalPreProcessor
         if (globalRequirement is not null && IsPlatformResource(globalRequirement, context.Request))
             return;
 
-        var tenantProvider = httpContext.RequestServices.GetRequiredService<ITenantProvider>();
-        var tenantId = tenantProvider.GetTenant();
+        var lifecycleFailure = await CheckAsync(httpContext, ct, request: context.Request);
+        if (lifecycleFailure is not null)
+        {
+            var body = UnifiedErrorBody.From(lifecycleFailure.Value.Errors, lifecycleFailure.Value.StatusCode);
+            await httpContext.Response.SendAsync(body, lifecycleFailure.Value.StatusCode, cancellation: ct);
+        }
+    }
+
+    public static async Task<(int StatusCode, List<Error> Errors)?> CheckAsync(
+        HttpContext httpContext,
+        CancellationToken ct,
+        object? request = null,
+        bool checkExemptions = true,
+        Guid? tenantIdOverride = null)
+    {
+        if (httpContext.Response.HasStarted)
+            return null;
+
+        if (checkExemptions)
+        {
+            var endpoint = httpContext.GetEndpoint();
+            if (endpoint is not null)
+            {
+                if (endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+                    return null;
+
+                if (httpContext.Request.Path.StartsWithSegments("/tenants"))
+                    return null;
+
+                var globalRequirement = endpoint.Metadata.GetMetadata<GlobalAccessControlRequirement>();
+                if (globalRequirement is not null && IsPlatformResource(globalRequirement, request ?? httpContext))
+                    return null;
+            }
+        }
+
+        var tenantProvider = httpContext.RequestServices.GetService<ITenantProvider>();
+        var tenantId = tenantIdOverride ?? tenantProvider?.GetTenant();
         if (tenantId is null || tenantId == Guid.Empty)
-            return;
+            return null;
 
         var guard = httpContext.RequestServices.GetService<ITenantLifecycleGuard>();
         if (guard is null)
-            return;
+            return null;
 
         var result = await guard.EnsureActiveAsync(tenantId.Value, ct);
         if (!result.IsError)
-            return;
+            return null;
 
         var statusCode = result.FirstError.Type == ErrorType.Forbidden
             ? StatusCodes.Status403Forbidden
             : StatusCodes.Status404NotFound;
 
-        var body = UnifiedErrorBody.From(result.Errors, statusCode);
-        await httpContext.Response.SendAsync(body, statusCode, cancellation: ct);
+        return (statusCode, result.Errors);
     }
 
     private static bool IsPlatformResource(GlobalAccessControlRequirement requirement, object? request)

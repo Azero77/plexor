@@ -1,5 +1,6 @@
 using AlphaZero.API.Shared;
 using AlphaZero.Modules.VideoUploading.Application.Streaming.Queries;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Presentation.Extensions;
 using ErrorOr;
 using Microsoft.AspNetCore.Builder;
@@ -16,6 +17,19 @@ public static class GetStreamingInfo
         public void MapEndpoint(IEndpointRouteBuilder app)
         {
             app.MapGet("api/video/{videoId:guid}", Handler)
+               .AddEndpointFilter(async (invocationContext, next) =>
+               {
+                   var failure = await TenantLifecyclePreprocessor.CheckAsync(
+                       invocationContext.HttpContext,
+                       invocationContext.HttpContext.RequestAborted,
+                       checkExemptions: false);
+                   if (failure is not null)
+                   {
+                       return failure.Value.Errors.ToMinimalResult();
+                   }
+
+                   return await next(invocationContext);
+               })
                .WithTags("Video Streaming")
                .WithSummary("Gets streaming playback information for a video")
                .WithDescription("Retrieves the HLS/DASH manifest URL and DRM/encryption licensing information. Requires video:Stream permission or a valid playback ticket.")

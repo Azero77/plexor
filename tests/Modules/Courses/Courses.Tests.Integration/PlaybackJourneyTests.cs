@@ -29,7 +29,7 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     {
     }
 
-    private async Task<(Guid CourseId, Guid SectionId, Guid ResourceId, Guid VideoId)> CreatePublishedCourseWithVideoItem(Guid tenantId)
+    private async Task<(Guid CourseId, Guid SectionId, Guid ItemId, Guid ResourceId, Guid VideoId)> CreatePublishedCourseWithVideoItem(Guid tenantId)
     {
         SetTenant(tenantId);
 
@@ -59,14 +59,14 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
 
-        // The playback-ticket endpoint keys on the curriculum *resource* id (route ItemId is
-        // accepted by the route but the request body must carry ResourceId).
+        // The playback-ticket endpoint keys on the curriculum *resource* id and validates
+        // route SectionId/ItemId match it.
         var resourceId = await DbContext.Set<CurriculumResource>()
             .Where(r => r.CourseAssetId == videoId)
             .Select(r => r.Id)
             .SingleAsync();
 
-        return (courseId, sectionId, resourceId, videoId);
+        return (courseId, sectionId, itemId, resourceId, videoId);
     }
 
     private async Task<Guid> SeedAvailableVideoAsset(Guid courseId, Guid tenantId, string title)
@@ -108,13 +108,13 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var (courseId, sectionId, resourceId, videoId) = await CreatePublishedCourseWithVideoItem(tenantId);
+        var (courseId, sectionId, itemId, resourceId, videoId) = await CreatePublishedCourseWithVideoItem(tenantId);
         await SeedPublishedVideo(tenantId, videoId, "Lesson");
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.ToString());
 
-        // Act 1: issue the policy-based playback ticket (Courses module)
+        // Act 1: issue the playback ticket (Courses module)
         var ticketResp = await Client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{Guid.NewGuid()}/playback-ticket",
+            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
             new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
 
         // Assert 1
@@ -147,7 +147,7 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     {
         // Arrange
         var tenantId = Guid.NewGuid();
-        var (courseId, _, _, _) = await CreatePublishedCourseWithVideoItem(tenantId);
+        var (courseId, _, _, _, _) = await CreatePublishedCourseWithVideoItem(tenantId);
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
 
         // Act

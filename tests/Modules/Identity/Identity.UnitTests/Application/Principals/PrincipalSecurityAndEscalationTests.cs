@@ -3,6 +3,7 @@ using AlphaZero.Modules.Identity.Application.Principals.Commands.AttachManagedPo
 using AlphaZero.Modules.Identity.Application.Principals.Commands.CreatePrincipal;
 using AlphaZero.Modules.Identity.Application.Principals.Commands.DetachInlinePolicy;
 using AlphaZero.Modules.Identity.Application.Principals.Commands.DetachManagedPolicy;
+using AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalById;
 using AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalPolicies;
 using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
@@ -66,7 +67,7 @@ public class PrincipalSecurityAndEscalationTests
     public async Task GetPrincipalPolicies_Should_ReturnUnauthorized_WhenTenantMissing()
     {
         _tenantProvider.GetTenant().Returns((Guid?)null);
-        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider);
+        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
 
         var result = await handler.Handle(new GetPrincipalPoliciesQuery(Guid.NewGuid()), CancellationToken.None);
 
@@ -80,7 +81,7 @@ public class PrincipalSecurityAndEscalationTests
     {
         var other = MakePrincipal(TenantB, $"az:*:{TenantB}:*");
         _principalRepository.GetById(other.Id, Arg.Any<CancellationToken>()).Returns(other);
-        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider);
+        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
 
         var result = await handler.Handle(new GetPrincipalPoliciesQuery(other.Id), CancellationToken.None);
 
@@ -90,20 +91,79 @@ public class PrincipalSecurityAndEscalationTests
     }
 
     [Fact]
-    public async Task GetPrincipalPolicies_Should_Succeed_WhenSameTenantOrGlobal()
+    public async Task GetPrincipalPolicies_Should_ReturnNotFound_WhenTenantCallerRequestsGlobalPrincipal()
+    {
+        var global = MakePrincipal(Guid.Empty, null, PrincipalType.Role);
+        _principalRepository.GetById(global.Id, Arg.Any<CancellationToken>()).Returns(global);
+        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
+
+        var result = await handler.Handle(new GetPrincipalPoliciesQuery(global.Id), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.NotFound);
+        result.FirstError.Code.Should().Be("Principal.NotFound");
+    }
+
+    [Fact]
+    public async Task GetPrincipalPolicies_Should_Succeed_WhenSameTenantOrGlobalForPlatformCaller()
     {
         var same = MakePrincipal(TenantA, $"az:*:{TenantA}:*");
         _principalRepository.GetById(same.Id, Arg.Any<CancellationToken>()).Returns(same);
-        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider);
+        var handler = new GetPrincipalPoliciesQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
 
         var sameResult = await handler.Handle(new GetPrincipalPoliciesQuery(same.Id), CancellationToken.None);
         sameResult.IsError.Should().BeFalse();
 
+        SetCallerScope(ResourcePattern.All.Value);
         var global = MakePrincipal(Guid.Empty, null, PrincipalType.Role);
         _principalRepository.GetById(global.Id, Arg.Any<CancellationToken>()).Returns(global);
 
         var globalResult = await handler.Handle(new GetPrincipalPoliciesQuery(global.Id), CancellationToken.None);
         globalResult.IsError.Should().BeFalse();
+    }
+
+    // --- GetPrincipalById ---
+
+    [Fact]
+    public async Task GetPrincipalById_Should_ReturnNotFound_WhenTenantCallerRequestsGlobalPrincipal()
+    {
+        var global = MakePrincipal(Guid.Empty, null, PrincipalType.Role);
+        _principalRepository.GetById(global.Id, Arg.Any<CancellationToken>()).Returns(global);
+        var handler = new GetPrincipalByIdQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
+
+        var result = await handler.Handle(new GetPrincipalByIdQuery(global.Id), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.NotFound);
+        result.FirstError.Code.Should().Be("Principal.NotFound");
+    }
+
+    [Fact]
+    public async Task GetPrincipalById_Should_ReturnNotFound_WhenCrossTenant()
+    {
+        var other = MakePrincipal(TenantB, $"az:*:{TenantB}:*");
+        _principalRepository.GetById(other.Id, Arg.Any<CancellationToken>()).Returns(other);
+        var handler = new GetPrincipalByIdQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
+
+        var result = await handler.Handle(new GetPrincipalByIdQuery(other.Id), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.NotFound);
+        result.FirstError.Code.Should().Be("Principal.NotFound");
+    }
+
+    [Fact]
+    public async Task GetPrincipalById_Should_Succeed_WhenPlatformCallerRequestsGlobalPrincipal()
+    {
+        SetCallerScope(ResourcePattern.All.Value);
+        var global = MakePrincipal(Guid.Empty, null, PrincipalType.Role);
+        _principalRepository.GetById(global.Id, Arg.Any<CancellationToken>()).Returns(global);
+        var handler = new GetPrincipalByIdQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
+
+        var result = await handler.Handle(new GetPrincipalByIdQuery(global.Id), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Id.Should().Be(global.Id);
     }
 
     // --- AttachInlinePolicy ---
@@ -189,6 +249,87 @@ public class PrincipalSecurityAndEscalationTests
 
         var cmd = new AttachInlinePolicyCommand(target.Id, "Valid", [MakeInlineStatement($"az:course:{TenantA}:course/123")]);
         var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        _principalRepository.Received(1).Update(target);
+    }
+
+    [Theory]
+    [InlineData("identity:ManagePolicies")]
+    [InlineData("tenants:Manage")]
+    [InlineData("tenants:List")]
+    [InlineData("payments:IssueRefund")]
+    [InlineData("*")]
+    [InlineData("identity:*")]
+    [InlineData("tenants:*")]
+    public async Task AttachInlinePolicy_Should_ForbidPlatformAction_ForTenantCaller(string action)
+    {
+        var target = MakePrincipal(TenantA, $"az:*:{TenantA}:*");
+        _principalRepository.GetById(target.Id, Arg.Any<CancellationToken>()).Returns(target);
+        var handler = new AttachInlinePolicyCommandHandler(
+            _principalRepository, _tenantProvider, _authContextProvider, _evaluatorResolver,
+            Substitute.For<ILogger<AttachInlinePolicyCommandHandler>>());
+
+        var statement = PolicyStatement.Create(
+            "Sid1",
+            [action],
+            true,
+            [ResourcePattern.Create($"az:*:{TenantA}:*").Value]).Value;
+
+        var result = await handler.Handle(
+            new AttachInlinePolicyCommand(target.Id, "EscalateAction", [statement]),
+            CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Identity.Policy.PlatformNotAllowed");
+        _principalRepository.DidNotReceive().Update(Arg.Any<Principal>());
+    }
+
+    [Fact]
+    public async Task AttachInlinePolicy_Should_AllowPlatformAction_ForPlatformCaller()
+    {
+        SetCallerScope(ResourcePattern.All.Value);
+        var target = MakePrincipal(TenantA, ResourcePattern.All.Value);
+        _principalRepository.GetById(target.Id, Arg.Any<CancellationToken>()).Returns(target);
+        var handler = new AttachInlinePolicyCommandHandler(
+            _principalRepository, _tenantProvider, _authContextProvider, _evaluatorResolver,
+            Substitute.For<ILogger<AttachInlinePolicyCommandHandler>>());
+
+        var statement = PolicyStatement.Create(
+            "Sid1",
+            [Permissions.Identity.ManagePolicies.Name],
+            true,
+            [ResourcePattern.Create("az:platform:global:root").Value]).Value;
+
+        var result = await handler.Handle(
+            new AttachInlinePolicyCommand(target.Id, "PlatformAllow", [statement]),
+            CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        _principalRepository.Received(1).Update(target);
+    }
+
+    [Theory]
+    [InlineData("library:*")]
+    [InlineData("courses:*")]
+    public async Task AttachInlinePolicy_Should_AllowTenantWildcardAction_ForTenantCaller(string action)
+    {
+        var target = MakePrincipal(TenantA, $"az:*:{TenantA}:*");
+        _principalRepository.GetById(target.Id, Arg.Any<CancellationToken>()).Returns(target);
+        var handler = new AttachInlinePolicyCommandHandler(
+            _principalRepository, _tenantProvider, _authContextProvider, _evaluatorResolver,
+            Substitute.For<ILogger<AttachInlinePolicyCommandHandler>>());
+
+        var statement = PolicyStatement.Create(
+            "Sid1",
+            [action],
+            true,
+            [ResourcePattern.Create($"az:*:{TenantA}:*").Value]).Value;
+
+        var result = await handler.Handle(
+            new AttachInlinePolicyCommand(target.Id, "TenantWildcard", [statement]),
+            CancellationToken.None);
 
         result.IsError.Should().BeFalse();
         _principalRepository.Received(1).Update(target);

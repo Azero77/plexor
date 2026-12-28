@@ -1,6 +1,7 @@
 using AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalById;
 using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Repositories;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using FluentAssertions;
@@ -12,6 +13,7 @@ public class GetPrincipalByIdQueryHandlerTests
 {
     private readonly IPrincipalRepository _principalRepository = Substitute.For<IPrincipalRepository>();
     private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
+    private readonly IAuthorizationContextProvider _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
     private readonly GetPrincipalByIdQueryHandler _handler;
 
     private static readonly Guid TenantId = Guid.NewGuid();
@@ -20,7 +22,15 @@ public class GetPrincipalByIdQueryHandlerTests
     public GetPrincipalByIdQueryHandlerTests()
     {
         _tenantProvider.GetTenant().Returns(TenantId);
-        _handler = new GetPrincipalByIdQueryHandler(_principalRepository, _tenantProvider);
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(new PrincipalUserAuthorizationContext
+        {
+            Id = Guid.NewGuid(),
+            PrincipalId = Guid.NewGuid(),
+            AuthenticationMethod = nameof(AuthenticationMethod.Principal),
+            TenantId = TenantId,
+            PrincipalScope = $"az:*:{TenantId}:*"
+        });
+        _handler = new GetPrincipalByIdQueryHandler(_principalRepository, _tenantProvider, _authContextProvider);
     }
 
     [Fact]

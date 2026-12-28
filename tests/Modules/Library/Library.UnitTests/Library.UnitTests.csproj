@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Library\Application\Application.csproj" />
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Library\Infrastructure\Infrastructure.csproj" />
     <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Library\IntegrationEvents\IntegrationEvents.csproj" />
+    <ProjectReference Include="..\..\..\..\src\alphazero-api\Modules\Library\Presentation\Presentation.csproj" />
   </ItemGroup>
 
   <ItemGroup>

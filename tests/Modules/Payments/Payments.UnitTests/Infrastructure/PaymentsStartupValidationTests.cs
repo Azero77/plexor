@@ -120,5 +120,6 @@ public sealed class PaymentsStartupValidationTests
         public Task AddProviderConfigurationAsync(ProviderConfiguration configuration, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task UpdateProviderConfigurationAsync(ProviderConfiguration configuration, CancellationToken cancellationToken) => throw new NotImplementedException();
         public Task EnsureStructuralLedgerAccountsAsync(Guid providerAccountId, ProviderName provider, string currency, DateTime now, CancellationToken cancellationToken) => throw new NotImplementedException();
+        public Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken cancellationToken) => throw new NotImplementedException();
     }
 }

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Queries;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Presentation.Endpoints;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
@@ -90,6 +91,14 @@ public sealed class PaymentsDiscoveryUnitTests
             LastRefundQuery = (tenantId, purchaseId, providerAccountId, status, page, pageSize);
             return Task.FromResult(new PagedResult<RefundSummaryDto>([], 0, page, pageSize));
         }
+
+        public Task<PagedResult<WebhookEventSummaryDto>> ListWebhookEventsAsync(
+            string? providerName, string? state, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken ct) =>
+            throw new NotImplementedException();
+
+        public Task<PagedResult<SettlementDto>> ListSettlementsAsync(
+            Guid? tenantId, Guid? providerAccountId, string? currency, int page, int pageSize, CancellationToken ct) =>
+            throw new NotImplementedException();
     }
 
     private static (DefaultHttpContext Context, StubPolicyEvaluator Evaluator) BuildContext(

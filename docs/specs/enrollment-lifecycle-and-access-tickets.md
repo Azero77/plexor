@@ -19,9 +19,9 @@ This document describes the as-built architecture for course enrollment lifecycl
 ## 3. Access Tickets & Policy Operator Architecture
 
 ### Principal-per-Plan (Independent Pre-Created Principals)
-- Before a course plan is added, Identity owns creating and attaching policies to an independent **role principal** (`POST /identity/principals` + managed-policy attach). The course plan stores an immutable `PrincipalId` reference and validates at creation time that the referenced principal exists and is not soft-deleted.
-- The managed policy statement grants `courses:View` and `courses:Read` scoped to the course ARN, gated by the custom `AccessTicketValid` condition operator when an access window applies.
-- Enrollments in both windowed and unlimited-window plans record `CoursePlanId` and are assigned the selected plan's `PrincipalId` (the shared student template `...100000000002` is retired).
+- Before a course plan is added, Identity owns creating and attaching policies to an independent **role principal** (`POST /identity/principals` + managed-policy attach). The course plan stores an immutable `PrincipalId` reference and validates at creation time that the referenced principal exists and is not soft-deleted (ADR-0007 / ADR-0017 D2.3 — `AddPlan` does not auto-provision policies).
+- The managed policy statement grants `courses:View` scoped to the course ARN, gated by the custom `AccessTicketValid` condition operator when an access window applies.
+- Enrollments in both windowed and unlimited-window plans record `CoursePlanId` and are assigned the selected plan's `PrincipalId` (the legacy shared student template is retired; note that `00000000-0000-0000-0000-000000000001` is the `Student` template and `00000000-0000-0000-0000-000000000002` is the `Teacher` template in `PrincipalTemplates.json`).
 
 ### Access Ticket Minting (The Stateful Gate)
 - Endpoint: `POST /courses/{courseId}/access-tickets`
@@ -30,10 +30,16 @@ This document describes the as-built architecture for course enrollment lifecycl
   - If the student's enrollment is not found: `404 NotFound`
   - If the access window has already elapsed: marks the enrollment `Expired` (lazy expiry path b) and returns `409 Conflict` (`Enrollment.AccessWindowElapsed`)
   - If the enrollment is `Suspended` or `Expired`: returns `409 Conflict`
-  - If the enrollment is `Active`: mints an HMAC-SHA256 capability ticket with dedicated secret (`AccessTicket:Secret`) and configurable TTL (~2 hours), containing `(tid, uid, eid, exp, iat, windowStart, windowEnd)`.
+  - If the enrollment is `Active`: mints an HMAC-SHA256 capability ticket with dedicated secret (`AccessTicket:Secret`) and short TTL (**5–15 minutes** recommended for stateless cross-module checks; ADR-0017 D2.3), containing `(tid, uid, eid, exp, iat, windowStart, windowEnd)`.
+
+### Video Playback Ticket Direct DB Enforcement (ADR-0017 D2.3)
+- `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` does **not** accept or require a stateless `X-Access-Ticket` (because a course-wide stateless ticket would let a canceled/refunded user script-mint fresh single-video CDN cookies until ticket expiry).
+- Instead, it enforces `courses:View` **plus** one indexed direct DB lookup on `(TenantId, UserId, CourseId)` confirming `Enrollment.Status == Active` and within access window (`AccessExpiresOn == null || AccessExpiresOn > UtcNow`) for students. Staff holding `courses:Edit` or `courses:Approve` may preview without enrollment.
+- Route `SectionId` and `ItemId` are validated against the requested `ResourceId` (`404` on mismatch).
+- Un-enrolled students receive `403 Enrollment.Required`; suspended, expired, inactive, or access-window-elapsed students receive `409 Conflict` immediately even if holding an unexpired `X-Access-Ticket`.
 
 ### Stateless Edge Evaluation (`AccessTicketValid` Operator)
-- Traverses the `X-Access-Ticket` HTTP header on content requests.
+- Reserved for future short-TTL (5–15 min) stateless cross-module checks via the `X-Access-Ticket` HTTP header.
 - Evaluator runs in Identity without database queries:
   - Validates HMAC signature and ticket expiration (`exp`).
   - Verifies actor binding (`uid == context.Id`, `tid == context.TenantId`).

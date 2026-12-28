@@ -20,6 +20,7 @@ public interface ICourseRepository : IRepository<Course>
 public record CourseResourceDetailsDto(
     Guid CurriculumResourceId,
     Guid CurriculumItemId,
+    Guid SectionId,
     Guid CourseId,
     Guid CourseAssetId,
     // Member deliberately named after its type (C# "Color/Color" rule). Note: inside this

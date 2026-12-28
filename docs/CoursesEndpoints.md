@@ -1,6 +1,6 @@
 # Courses Module — HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
+Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (49 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
 
 ## Overview
 
@@ -66,6 +66,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoi
 | PUT | `/courses/subjects/{Id}` | `subjects:Edit` (tenant) | Update subject |
 | DELETE | `/courses/subjects/{Id}` | `subjects:Edit` (tenant) | Soft-delete subject |
 | GET | `/courses/{CourseId}/analytics` | `courses:ViewAnalytics` (course) | Course analytics |
+| GET | `/courses/analytics/tenant` | `courses:ViewAnalytics` (`az:course:{tid}:root`) | Academy-wide course & enrollment counts |
 | GET | `/courses/{CourseId}/students` | `courses:ViewAnalytics` (course) | Student progress list |
 
 ---
@@ -157,7 +158,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoi
 
 ### 11. `POST /courses/{CourseId}/access-tickets`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/AccessTickets/IssueAccessTicket.cs` (`IssueAccessTicketEndpoint`)
-- **Purpose:** Issues a short-lived HMAC-signed access-window ticket after statefully verifying the caller's enrollment is active and within its access window. Downstream sends `X-Access-Ticket`.
+- **Purpose:** Issues a short-lived HMAC-signed access-window ticket after statefully verifying the caller's enrollment is active and within its access window. Reserved for stateless cross-module checks (recommended TTL 5–15 min; ADR-0017 D2.3). **Not** used by `playback-ticket`, which performs a direct DB active-enrollment check instead.
 - **Auth:** `courses:View` on `ResourceArn.ForCourse(tenantId, req.CourseId)`; caller identity must map to non-empty tenant user id.
 - **Route:** `IssueAccessTicketRequest { Guid CourseId }` with `{CourseId:guid}` constraint; non-empty.
 - **Response:** `200 OK` `IssueAccessTicketResponse { string Ticket, int ExpiresInSeconds }` (TTL from `AccessTicketSettings.TtlSeconds`, default 7200).
@@ -165,12 +166,11 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoi
 
 ### 12. `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/Items/IssuePlaybackTicket.cs` (`IssuePlaybackTicketEndpoint`)
-- **Purpose:** Issues a short-lived (120s) HMAC-signed playback ticket for a video curriculum resource. Policy-based: enrollment is not validated here, only `courses:View` permission.
+- **Purpose:** Issues a short-lived (120s) HMAC-signed playback ticket for a video curriculum resource. Enforces `courses:View` plus one indexed direct DB lookup on `(TenantId, UserId, CourseId)` confirming `Enrollment.Status == Active` and within access window for students (ADR-0017 D2.3). Staff holding `courses:Edit` or `courses:Approve` may preview without enrollment. Does **not** require `X-Access-Ticket`.
 - **Auth:** `courses:View` on `ResourceArn.ForCourse(tenantId, req.CourseId)`; caller authentication required.
-- **Input:** route `CourseId:guid`, `SectionId:guid`, `ItemId:guid`; request DTO `IssuePlaybackTicketRequest { Guid ResourceId, Guid CourseId }`.
+- **Input:** route `CourseId:guid`, `SectionId:guid`, `ItemId:guid`; request DTO `IssuePlaybackTicketRequest { Guid ResourceId, Guid CourseId, Guid SectionId, Guid ItemId }`.
 - **Response:** `200 OK` `IssuePlaybackTicketResponse { string Ticket, Guid VideoId, int ExpiresInSeconds }`.
-- **Errors:** `400` validation (`CourseId`/`ResourceId` non-empty) or `CurriculumItem.NoVideo`; `401`; `403`; `404` `CurriculumResource.NotFound`; `409` `Tenant.Required`.
-- **Note:** route's `SectionId`/`ItemId` are not fields of the request DTO; `ResourceId` is supplied separately (body) and identifies the curriculum resource.
+- **Errors:** `400` validation (`CourseId`/`SectionId`/`ItemId`/`ResourceId` non-empty) or `CurriculumItem.NoVideo`; `401`; `403` (missing `courses:View` or un-enrolled `Enrollment.Required`); `404` `CurriculumResource.NotFound` (including mismatched route `SectionId`/`ItemId`); `409` `Tenant.Required` / `Enrollment.Suspended` / `Enrollment.Expired` / `Enrollment.NotActive` / `Enrollment.AccessWindowElapsed`.
 
 ---
 
@@ -484,7 +484,14 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoi
 - **Response:** `200 OK` `CourseAnalyticsDto { Guid CourseId, int TotalEnrollments, double AverageCompletionPercentage, List<ItemCompletionDto> ItemCompletionRates }`; item `{ int BitIndex, int CompletedCount, double CompletionPercentage }`.
 - **Errors:** `400`; `401`; `403`; `404` `CourseAnalytics.NotFound`.
 
-### 47. `GET /courses/{CourseId}/students`
+### 47. `GET /courses/analytics/tenant`
+- **File:** `src/alphazero-api/Modules/Courses/Presentation/Analytics/GetTenantAnalytics.cs` (`GetTenantAnalyticsEndpoint`)
+- **Purpose:** Lightweight Academy-wide course and enrollment status totals for Tenant Admin oversight (ADR-0016 D0.12, ADR-0018 D3.2).
+- **Auth:** `courses:ViewAnalytics` on `ResourceArn.ForServiceRoot("course", tenantId)` (`az:course:{tid}:root`; granted to `TenantAdminAccess` and `TenantCourseManagerAccess`).
+- **Response:** `200 OK` `TenantAnalyticsDto { Guid TenantId, int TotalCourses, int PublishedCourses, int DraftCourses, int UnderReviewCourses, int TotalEnrollments, int ActiveEnrollments, int SuspendedEnrollments, int ExpiredEnrollments, int InactiveEnrollments }`.
+- **Errors:** `401`; `403`; `409` `Tenant.Required`.
+
+### 48. `GET /courses/{CourseId}/students`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Analytics/ListStudentProgress.cs` (`ListStudentProgressEndpoint`)
 - **Purpose:** Paginated list of course enrollments with completion percentages.
 - **Auth:** `courses:ViewAnalytics` on `ResourceArn.ForCourse(tenantId, req.CourseId)`.

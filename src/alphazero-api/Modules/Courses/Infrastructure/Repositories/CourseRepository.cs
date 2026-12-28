@@ -72,6 +72,7 @@ public class CourseResourceQueryService : ICourseResourceQueryService
                select new CourseResourceDetailsDto(
                    resource.Id,
                    item.Id,
+                   section.Id,
                    course.Id,
                    asset.Id,
                    asset.ResourceArn,

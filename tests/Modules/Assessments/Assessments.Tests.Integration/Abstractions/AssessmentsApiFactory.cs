@@ -93,6 +93,7 @@ public class AssessmentsApiFactory : WebApplicationFactory<Program>, IAsyncLifet
             });
 
             services.AddScoped<MassTransit.IPublishEndpoint>(sp => sp.GetRequiredService<MassTransit.IBus>());
+            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard, AllowAllTenantLifecycleGuard>();
         });
     }
 
@@ -101,6 +102,12 @@ public class AssessmentsApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         await _dbContainer.DisposeAsync();
         await base.DisposeAsync();
     }
+}
+
+public sealed class AllowAllTenantLifecycleGuard : AlphaZero.Shared.Authorization.ITenantLifecycleGuard
+{
+    public Task<ErrorOr.ErrorOr<ErrorOr.Success>> EnsureActiveAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ErrorOr.ErrorOr<ErrorOr.Success>>(ErrorOr.Result.Success);
 }
 
 public sealed class AssessmentsTestAuthHandler(

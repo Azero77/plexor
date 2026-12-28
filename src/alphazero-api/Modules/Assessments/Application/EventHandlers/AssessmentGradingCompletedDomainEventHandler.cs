@@ -35,6 +35,8 @@ public class AssessmentGradingCompletedDomainEventHandler : INotificationHandler
         bool isSuccess = notification.Score >= assessment.PassingScore;
 
         var integrationEvent = new AssessmentGradingCompletedIntegrationEvent(
+            Guid.NewGuid(),
+            assessment.TenantId,
             notification.SubmissionId,
             notification.AssessmentId,
             notification.StudentId,

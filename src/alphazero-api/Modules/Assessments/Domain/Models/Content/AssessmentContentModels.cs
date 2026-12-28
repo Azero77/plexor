@@ -27,11 +27,14 @@ public class GradingData
 {
     // For MCQ
     public List<Choice>? Choices { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CorrectChoiceId { get; set; }
     public bool ShuffleOptions { get; set; }
 
     // For Handwritten/Media
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Rubric { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AiHint { get; set; }
 }
 

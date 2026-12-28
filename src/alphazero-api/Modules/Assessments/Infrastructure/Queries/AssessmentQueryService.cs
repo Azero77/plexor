@@ -1,13 +1,14 @@
 using AlphaZero.Modules.Assessments.Application.Assessments.Queries.GetAssessment;
 using AlphaZero.Modules.Assessments.Application.Assessments.Queries.ListAssessments;
 using AlphaZero.Modules.Assessments.Application.Queries;
+using AlphaZero.Modules.Assessments.Application.Submissions.Queries.GetSubmissionById;
 using AlphaZero.Modules.Assessments.Application.Submissions.Queries.GetSubmissions;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Submissions;
+using AlphaZero.Modules.Assessments.Domain.Enums;
 using AlphaZero.Modules.Assessments.Infrastructure.Persistance;
 using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
-using System.Linq;
 
 namespace AlphaZero.Modules.Assessments.Infrastructure.Queries;
 
@@ -109,7 +110,14 @@ public class AssessmentQueryService : IAssessmentQueryService
         return new PagedResult<AssessmentDto>(items, totalCount, page, perPage);
     }
 
-    public async Task<PagedResult<SubmissionSummaryDto>> GetSubmissionsAsync(Guid? assessmentId, string? status, int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<SubmissionSummaryDto>> GetSubmissionsAsync(
+        Guid? assessmentId,
+        string? status,
+        int page,
+        int perPage,
+        Guid? studentId = null,
+        bool includeInProgress = false,
+        CancellationToken cancellationToken = default)
     {
         SubmissionStatus? statusFilter = null;
         if (!string.IsNullOrEmpty(status) && Enum.TryParse<SubmissionStatus>(status, true, out var parsedStatus))
@@ -117,27 +125,134 @@ public class AssessmentQueryService : IAssessmentQueryService
             statusFilter = parsedStatus;
         }
 
-        var query = _context.Set<AssessmentSubmission>()
+        var submissions = _context.Set<AssessmentSubmission>()
             .AsNoTracking()
             .Where(s => (assessmentId == null || s.AssessmentId == assessmentId) &&
+                        (studentId == null || s.StudentId == studentId) &&
                         (statusFilter == null || s.Status == statusFilter) &&
-                        s.Status != SubmissionStatus.InProgress);
+                        (includeInProgress || s.Status != SubmissionStatus.InProgress));
+
+        var query = from s in submissions
+                    join a in _context.Set<Assessment>().AsNoTracking()
+                        on s.AssessmentId equals a.Id into assessments
+                    from a in assessments.DefaultIfEmpty()
+                    select new
+                    {
+                        Submission = s,
+                        PassingScore = a != null ? a.PassingScore : 0m
+                    };
 
         var totalCount = await query.CountAsync(cancellationToken);
 
-        var items = await query
-            .OrderByDescending(s => s.SubmittedAt)
+        var rows = await query
+            .OrderByDescending(x => x.Submission.SubmittedAt)
             .Skip((page - 1) * perPage)
             .Take(perPage)
-            .Select(s => new SubmissionSummaryDto(
-                s.Id,
-                s.AssessmentId,
-                s.StudentId,
-                s.Status.ToString(),
-                s.TotalScore,
-                s.SubmittedAt))
             .ToListAsync(cancellationToken);
 
+        var items = rows
+            .Select(x =>
+            {
+                var s = x.Submission;
+                bool? passed = s.Status == SubmissionStatus.Graded && s.TotalScore.HasValue
+                    ? s.TotalScore.Value >= x.PassingScore
+                    : null;
+                DateTime? submittedAt = s.Status == SubmissionStatus.InProgress
+                    ? null
+                    : s.SubmittedAt;
+
+                return new SubmissionSummaryDto(
+                    s.Id,
+                    s.AssessmentId,
+                    s.StudentId,
+                    s.Status.ToString(),
+                    s.TotalScore,
+                    passed,
+                    x.PassingScore,
+                    submittedAt);
+            })
+            .ToList();
+
         return new PagedResult<SubmissionSummaryDto>(items, totalCount, page, perPage);
+    }
+
+    public async Task<SubmissionDetailDto?> GetSubmissionDetailAsync(Guid submissionId, CancellationToken cancellationToken = default)
+    {
+        var submission = await _context.Set<AssessmentSubmission>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == submissionId, cancellationToken);
+
+        if (submission is null)
+            return null;
+
+        var assessmentData = await _context.Set<Assessment>()
+            .AsNoTracking()
+            .Where(a => a.Id == submission.AssessmentId)
+            .Select(a => new
+            {
+                a.PassingScore,
+                Version = a.Versions
+                    .Where(v => v.Id == submission.AssessmentVersionId)
+                    .Select(v => new { v.VersionNumber, v.Content })
+                    .FirstOrDefault()
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var passingScore = assessmentData?.PassingScore ?? 0m;
+        var versionNumber = assessmentData?.Version?.VersionNumber ?? 0;
+        var isGraded = submission.Status == SubmissionStatus.Graded;
+        var answers = submission.Responses?.Answers;
+
+        var items = new List<SubmissionDetailItemDto>();
+        if (assessmentData?.Version?.Content?.Items is not null)
+        {
+            foreach (var item in assessmentData.Version.Content.Items.Where(i => i.Type == ItemType.Question))
+            {
+                string? selectedChoiceId = null;
+                if (answers is not null && answers.TryGetValue(item.Id, out var rawAnswer) && rawAnswer is not null)
+                {
+                    selectedChoiceId = rawAnswer.ToString();
+                }
+
+                var maxPoints = item.Points ?? 0m;
+                var correctChoiceId = item.GradingData?.CorrectChoiceId;
+                bool? isCorrect = null;
+                decimal? pointsAwarded = null;
+
+                if (isGraded)
+                {
+                    var matched = !string.IsNullOrEmpty(correctChoiceId) && selectedChoiceId == correctChoiceId;
+                    isCorrect = matched;
+                    pointsAwarded = matched ? maxPoints : 0m;
+                }
+
+                items.Add(new SubmissionDetailItemDto(
+                    item.Id,
+                    selectedChoiceId,
+                    isCorrect,
+                    pointsAwarded,
+                    maxPoints,
+                    isGraded ? correctChoiceId : null));
+            }
+        }
+
+        bool? passed = isGraded && submission.TotalScore.HasValue
+            ? submission.TotalScore.Value >= passingScore
+            : null;
+        DateTime? submittedAt = submission.Status == SubmissionStatus.InProgress
+            ? null
+            : submission.SubmittedAt;
+
+        return new SubmissionDetailDto(
+            submission.Id,
+            submission.AssessmentId,
+            submission.StudentId,
+            versionNumber,
+            submission.Status.ToString(),
+            submission.TotalScore,
+            passed,
+            passingScore,
+            submittedAt,
+            items);
     }
 }

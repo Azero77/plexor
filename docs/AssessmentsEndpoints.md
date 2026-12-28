@@ -1,7 +1,7 @@
 # Assessments Module — HTTP Endpoints
 
 Source of truth: `src/alphazero-api/Modules/Assessments/Presentation`.
-The module exposes **9 HTTP endpoints**, all FastEndpoints classes discovered by `MapModulesEndpoint` (`AlphaZero.API/Program.cs`), which scans the module's Presentation assembly for `IEndpoint` implementations. There are no SignalR hubs, minimal APIs, or other HTTP surfaces in this module.
+The module exposes **12 HTTP endpoints**, all FastEndpoints classes discovered by `MapModulesEndpoint` (`AlphaZero.API/Program.cs`), which scans the module's Presentation assembly for `IEndpoint` implementations. There are no SignalR hubs, minimal APIs, or other HTTP surfaces in this module.
 
 Module registration (`AssessmentsModule.cs`):
 - Global: registers Assessments DbContext (schema `Assessments`) and singleton `IAssessmentsModule`.
@@ -19,8 +19,11 @@ Module registration (`AssessmentsModule.cs`):
 | PUT | `/assessments/{AssessmentId}/content` | Permission `assessments:Edit` on `az:assessment:{tid}:assessment/{AssessmentId}` | Add a new content version snapshot |
 | PATCH | `/assessments/{AssessmentId}/publish` | Permission `assessments:Publish` on `az:assessment:{tid}:assessment/{AssessmentId}` | Publish a `Draft` assessment (`Teacher`/`TenantCourseManager` only) |
 | PATCH | `/assessments/{AssessmentId}/archive` | Permission `assessments:Archive` on `az:assessment:{tid}:assessment/{AssessmentId}` | Archive a `Draft` or `Published` assessment (`Teacher`/`TenantCourseManager` only) |
-| GET | `/assessments/submissions` | Permission `assessments:ViewSubmissions` on assessment or tenant ARN | List non-in-progress submissions (paginated, filterable) |
-| POST | `/assessments/submissions/{SubmissionId}/submit` | Permission `assessments:Submit` on submission ARN | Submit answers, grade automatically, or mark for manual review |
+| POST | `/assessments/{AssessmentId}/submissions` | Permission `assessments:Submit` on `az:submission:{tid}:root` + `TenantUser` | Start or idempotently resume an MCQ submission (answer keys stripped) |
+| GET | `/assessments/submissions` | Permission `assessments:ViewSubmissions` on assessment or tenant ARN | List non-in-progress submissions (staff, paginated, validated filters) |
+| GET | `/assessments/submissions/me` | Authenticated `TenantUser` (tenant-scoped) | List the authenticated student's own submissions (paginated, includes `InProgress`) |
+| GET | `/assessments/submissions/{SubmissionId}` | Owner `TenantUser` OR staff `assessments:ViewSubmissions` on parent assessment | Get submission detail (`correctChoiceId` revealed only when `Graded`) |
+| POST | `/assessments/submissions/{SubmissionId}/submit` | Owner `TenantUser` + permission `assessments:Submit` on submission ARN | Submit answers, auto-grade MCQ, emit `AssessmentGradingCompletedIntegrationEvent` |
 
 ## Cross-cutting behavior
 
@@ -169,7 +172,23 @@ Module registration (`AssessmentsModule.cs`):
 
 ## Submissions
 
-### 5. List submissions
+### 8. Start or resume submission
+
+- **Endpoint:** `POST /assessments/{AssessmentId:guid}/submissions`
+- **Class / file:** `StartSubmissionEndpoint` — `Presentation/Endpoints/Submissions/Start/StartSubmissionEndpoint.cs`
+- **Purpose:** Starts a new `InProgress` MCQ submission pinned to the assessment's `CurrentVersionId`, or idempotently returns the existing `InProgress` submission for `(tenantId, assessmentId, studentId)`. Retakes are allowed once no `InProgress` submission exists.
+- **Auth:** Permission `assessments:Submit` on `ResourceArn.ForServiceRoot("submission", tenantId)` (`az:submission:{tenantId}:root`) AND authenticated `TenantUser`.
+- **Response:**
+  - `201 Created` (new submission, `Location: /assessments/submissions/{submissionId}`)
+  - `200 OK` (existing `InProgress` submission resumed)
+  - Body: `{ submissionId, assessmentId, versionNumber, status: "InProgress", title, description?, content }` with `correctChoiceId`, `rubric`, and `aiHint` stripped from `content`.
+- **Notable errors:**
+  - `400` — validation failure.
+  - `401` / `403` — unauthenticated, missing tenant, missing `assessments:Submit`, or non-`TenantUser` caller.
+  - `404` — `Assessment.NotFound` (unpublished `Draft`/`Archived` assessments are masked as `404`).
+  - `409` — `Assessment.NoContent` if the assessment has no content version or items.
+
+### 9. List submissions (staff)
 
 - **Endpoint:** `GET /assessments/submissions`
 - **Class / file:** `ListSubmissionsEndpoint` — `Presentation/Endpoints/Submissions/List/ListSubmissionsEndpoint.cs`
@@ -179,34 +198,62 @@ Module registration (`AssessmentsModule.cs`):
   | Field | Type | Default | Notes |
   |---|---|---|---|
   | `assessmentId` | `Guid?` | `null` | Optional assessment filter; also changes the permission resource scope. |
-  | `status` | `string?` | `null` | Case-insensitive `SubmissionStatus` name: `InProgress`, `Submitted`, `UnderReview`, `Graded`. Unrecognized values are silently ignored (no filter); `InProgress` is always excluded anyway. |
-  | `page` | `int` | `1` | No validation constraint applied. |
-  | `perPage` | `int` | `10` | No validation constraint applied. |
-- **Response:** `200 OK`, `PagedResult<SubmissionSummaryDto>` where each item is `id (Guid)`, `assessmentId (Guid)`, `studentId (Guid)`, `status (string)`, `totalScore (decimal?)`, `submittedAt (DateTime)`.
+  | `status` | `string?` | `null` | Case-insensitive `SubmissionStatus` name: `InProgress`, `Submitted`, `UnderReview`, `Graded`. Invalid values return `400`. `InProgress` is always excluded from this staff listing. |
+  | `page` | `int` | `1` | Must be `>= 1` (`400` otherwise). |
+  | `perPage` | `int` | `10` | Must be in `1..100` (`400` otherwise). |
+- **Response:** `200 OK`, `PagedResult<SubmissionSummaryDto>` where each item is `id (Guid)`, `assessmentId (Guid)`, `studentId (Guid)`, `status (string)`, `totalScore (decimal?)`, `passed (bool?)`, `passingScore (decimal)`, `submittedAt (DateTime?)`.
 - **Notable errors:**
+  - `400` — invalid `page`, `perPage`, or `status`, or query binding error.
   - `403` — unauthenticated, missing tenant, or missing `assessments:ViewSubmissions` on the resolved ARN.
-  - `400` — query binding error (e.g., malformed `assessmentId`).
-- **Notes:** Route literal `/assessments/submissions` shadows the parameterized `GET /assessments/{Id}` for that path (ASP.NET Core gives literal segments precedence). No FluentValidation validators exist for this query.
+- **Notes:** Route literal `/assessments/submissions` shadows the parameterized `GET /assessments/{Id}` for that path.
 
-### 6. Submit assessment
+### 10. List my submissions (student)
 
-- **Endpoint:** `POST /assessments/submissions/{SubmissionId}/submit`
+- **Endpoint:** `GET /assessments/submissions/me`
+- **Class / file:** `GetMySubmissionsEndpoint` — `Presentation/Endpoints/Submissions/Me/GetMySubmissionsEndpoint.cs`
+- **Purpose:** Returns a paginated history of the authenticated `TenantUser`'s own submissions in the current tenant (including `InProgress`). `StudentId` is always taken from the JWT token.
+- **Auth:** Authenticated `TenantUser` (tenant-scoped). Staff `Principal` callers receive `403`.
+- **Request inputs (query):** `GetMySubmissionsRequest`
+  | Field | Type | Default | Notes |
+  |---|---|---|---|
+  | `assessmentId` | `Guid?` | `null` | Optional assessment filter. |
+  | `status` | `string?` | `null` | Optional case-insensitive `SubmissionStatus` name. Invalid values return `400`. |
+  | `page` | `int` | `1` | Must be `>= 1` (`400` otherwise). |
+  | `perPage` | `int` | `10` | Must be in `1..100` (`400` otherwise). |
+- **Response:** `200 OK`, `PagedResult<SubmissionSummaryDto>` (includes `passed?`, `passingScore`, `submittedAt?`).
+- **Notable errors:**
+  - `400` — invalid `page`, `perPage`, or `status`.
+  - `401` / `403` — unauthenticated, missing tenant, or non-`TenantUser` caller.
+
+### 11. Get submission detail
+
+- **Endpoint:** `GET /assessments/submissions/{SubmissionId:guid}`
+- **Class / file:** `GetSubmissionByIdEndpoint` — `Presentation/Endpoints/Submissions/GetById/GetSubmissionByIdEndpoint.cs`
+- **Purpose:** Returns detailed submission state and per-question review items. `correctChoiceId` (along with `isCorrect` and `pointsAwarded`) is included **only** when `status == "Graded"`.
+- **Auth:** Owner `TenantUser` (`submission.StudentId == caller.UserId`) OR staff with `assessments:ViewSubmissions` on `ResourceArn.ForAssessment(tenantId, submission.AssessmentId)`. Cross-student access returns `403`.
+- **Response:** `200 OK`, `SubmissionDetailDto`: `{ id, assessmentId, studentId, versionNumber, status, totalScore?, passed?, passingScore, submittedAt?, items: [{ questionId, selectedChoiceId?, isCorrect?, pointsAwarded?, maxPoints, correctChoiceId? }] }`.
+- **Notable errors:**
+  - `401` / `403` — unauthenticated, missing tenant, cross-student, or missing `assessments:ViewSubmissions`.
+  - `404` — `Submission.NotFound`.
+
+### 12. Submit assessment
+
+- **Endpoint:** `POST /assessments/submissions/{SubmissionId:guid}/submit`
 - **Class / file:** `SubmitAssessmentEndpoint` — `Presentation/Endpoints/Submissions/Submit/SubmitAssessment.cs`
-- **Purpose:** Submits a student's responses for an in-progress submission, runs automated grading, and either finalizes the score (`Graded`) or marks it `UnderReview` when the assessment version contains handwritten/voice/video questions.
-- **Auth:** Permission `assessments:Submit` on `ResourceArn.ForAssessmentSubmission(tenantId, submissionId)` (`az:submission:{tenantId}:submission/{submissionId}`).
+- **Purpose:** Submits the owning student's responses for an `InProgress` submission, runs automated MCQ grading, and emits `AssessmentGradingCompletedIntegrationEvent` (via EF outbox) with `EventId`, `TenantId`, `SubmissionId`, `AssessmentId`, `StudentId`, `Score`, and `IsSuccess`.
+- **Auth:** Owner `TenantUser` (`submission.StudentId == caller.UserId`) + permission `assessments:Submit` on `ResourceArn.ForAssessmentSubmission(tenantId, submissionId)` (`az:submission:{tenantId}:submission/{submissionId}`). Cross-student calls return `403`.
 - **Request inputs:** `SubmitAssessmentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|
-  | Route | `submissionId` | `Guid` | Submission ID; also used for authorization ARN and command. |
-  | Body | `submissionId` | `Guid` | Duplicates the route parameter. |
-  | Body | `responses` | `AssessmentSubmissionResponses` | `{ answers: Dictionary<string, object> }` keyed by question ID; for MCQ values are expected to be the selected `choiceId` string. |
-- **Response:** `200 OK`, `SubmitAssessmentResponse`: `{ score: decimal | null, status: "Graded" | "UnderReview" }`.
+  | Route | `submissionId` | `Guid` | Route-only (`[RouteParam]`); body no longer accepts duplicate `submissionId`. |
+  | Body | `responses` | `AssessmentSubmissionResponses` | Required, non-null `{ answers: Dictionary<string, object> }` with non-null `answers`. |
+- **Response:** `200 OK`, `SubmitAssessmentResponse`: `{ score: decimal | null, passed: bool | null, status: "Graded" | "UnderReview" }`.
 - **Notable errors:**
-  - `400` — domain `Submission.Empty` ("Cannot submit an empty response.") when `answers` is empty.
-  - `403` — unauthenticated, missing tenant, or missing `assessments:Submit` on submission ARN.
-  - `404` — `Submission.NotFound`; `Assessment.NotFound` when the assessment/version for the submission cannot be loaded.
+  - `400` — validation failure (missing/null `responses` or `answers`) or domain `Submission.Empty` when `answers` is empty.
+  - `401` / `403` — unauthenticated, missing tenant, missing `assessments:Submit`, non-`TenantUser`, or cross-student (`Submission.Forbidden`).
+  - `404` — `Submission.NotFound`; `Assessment.NotFound`.
   - `409` — `Submission.Status` ("Only in-progress submissions can be submitted.").
-- **Notes:** No submission-creation endpoint exists in this module (submissions are presumably created elsewhere/by messaging). No FluentValidation validator exists; a missing/null `responses` or `answers` payload is not guarded and may produce `500`. `McqQuestionResolver` is the only registered `IQuestionResolver`; missing/unmatched answers score 0, and `score` is `null` for submissions sent to review.
+- **Notes:** Students start submissions via `POST /assessments/{AssessmentId}/submissions`. `McqQuestionResolver` is the only registered `IQuestionResolver`; missing/unmatched answers score `0`.
 
 ---
 

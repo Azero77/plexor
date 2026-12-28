@@ -41,6 +41,7 @@
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Identity\Application\Application.csproj" />
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Documents\Domain\Domain.csproj" />
     <ProjectReference Include="..\..\src\alphazero-api\Modules\Documents\Application\Application.csproj" />
+    <ProjectReference Include="..\..\src\alphazero-api\Modules\Notifications\Notifications.csproj" />
   </ItemGroup>
 
   <ItemGroup>

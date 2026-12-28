@@ -114,7 +114,11 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
         var assignmentTenantSegment = assignment.TenantId == Guid.Empty
             ? ResourceArn.GlobalTenant
             : assignment.TenantId.ToString();
-        string scope = $"az:*:{assignmentTenantSegment}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
+        string scope = assignment.Resource.Service == "tenant"
+            && assignment.TenantId != Guid.Empty
+            && string.Equals(assignment.Resource.ResourcePath, $"tenant/{assignmentTenantSegment}", StringComparison.OrdinalIgnoreCase)
+            ? $"az:*:{assignmentTenantSegment}:*"
+            : $"az:*:{assignmentTenantSegment}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
         
         foreach (var policy in assignment.Policies)
         {

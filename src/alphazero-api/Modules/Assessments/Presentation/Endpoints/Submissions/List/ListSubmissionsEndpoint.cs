@@ -24,6 +24,7 @@ public class ListSubmissionsSummary : Summary<ListSubmissionsEndpoint>
         Summary = "Lists assessment submissions";
         Description = "Retrieves a paginated list of submissions optionally filtered by assessment or status.";
         Response<PagedResult<SubmissionSummaryDto>>(200, "Submissions retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (invalid page, perPage, or status)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing assessments:ViewSubmissions permission)");
     }

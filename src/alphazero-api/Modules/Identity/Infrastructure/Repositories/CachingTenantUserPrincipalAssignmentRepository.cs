@@ -43,12 +43,7 @@ public class CachingTenantUserPrincipalAssignmentRepository : TenantUserPrincipa
         if (resourceArn is null)
             return assignments.FirstOrDefault();
 
-        var path = ResourceArn.Create(resourceArn).Value.ResourcePath;
-        
-        return assignments
-           .Where(a => a.Resource.IsRequestedPathContainedInResource(path))
-           .OrderByDescending(a => a.TimeCreated)
-           .FirstOrDefault();
+        return TenantUserPrincipalAssignmentRepository.SelectActiveAssignment(assignments, resourceArn);
     }
 
     public override Task<TenantUserPrincipalAssignment?> GetAssignmentAsync(

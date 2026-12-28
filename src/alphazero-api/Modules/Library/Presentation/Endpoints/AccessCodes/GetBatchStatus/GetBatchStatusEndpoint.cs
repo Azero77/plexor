@@ -1,7 +1,5 @@
 using AlphaZero.Modules.Library.Application.AccessCodes.Queries;
 using AlphaZero.Modules.Library.Application.AccessCodes.Queries.GetBatchStatus;
-using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using FluentValidation;
@@ -39,13 +37,18 @@ public class GetBatchStatusEndpoint(LibraryModule module)
     public override void Configure()
     {
         Get("/library/access-codes/batches/{BatchId}");
-        this.AccessControl("library:Audit", (_, tenantId) => ResourceArn.ForTenant(tenantId));
         Description(d => d.WithTags("Library"));
         Summary(new GetBatchStatusSummary());
     }
 
     public override async Task HandleAsync(GetBatchStatusRequest req, CancellationToken ct)
     {
+        if (User.Identity?.IsAuthenticated != true)
+        {
+            await Send.UnauthorizedAsync(ct);
+            return;
+        }
+
         var result = await module.Send(new GetBatchStatusQuery(req.BatchId), ct);
         if (result.IsError)
         {

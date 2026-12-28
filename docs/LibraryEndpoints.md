@@ -165,7 +165,7 @@ Access codes are stored **hashed only**. Plaintext is returned once at mint time
 
 ### GET `/library/access-codes/batches/{BatchId}`
 - **Endpoint:** `.../Endpoints/AccessCodes/GetBatchStatus/GetBatchStatusEndpoint.cs` (`GetBatchStatusEndpoint`)
-- **Auth:** `library:Audit` on tenant ARN at endpoint level; handler re-evaluates `library:Audit` against the owning library ARN when the batch is library-bound.
+- **Auth:** Authenticated caller; handler evaluates `library:Audit` against the owning library ARN when the batch is library-bound, or the tenant ARN for unassigned batches (no tenant-level preprocessor gate so library-scoped callers are not rejected before owning-library evaluation).
 - **Request:** `BatchId: Guid` route.
 - **Response:** `200 OK`, `BatchStatusDto { BatchId, LibraryId?, TargetResourceArn, TotalCodes, Minted, Distributed, Sold, Redeemed, Voided, Expired, CreatedAt }`.
 - **Errors:** `400` empty `BatchId`; `401`; `403`; `404` `Batch.NotFound`.

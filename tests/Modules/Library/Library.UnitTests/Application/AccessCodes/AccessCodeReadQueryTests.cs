@@ -139,4 +139,76 @@ public class AccessCodeReadQueryTests
             && c.ResourceType == "library"
             && c.ResourcePath == $"library/{libraryId}"));
     }
+
+    [Fact]
+    public async Task GetBatchStatus_Should_Succeed_WhenLibraryScopedCallerOwnsBatch()
+    {
+        var tenantId = Guid.NewGuid();
+        var libraryId = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        _tenantProvider.GetTenant().Returns(tenantId);
+
+        var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
+        _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
+        _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
+                c.RequiredPermission == "library:Audit"
+                && c.ResourceType == "library"
+                && c.ResourcePath == $"library/{libraryId}"))
+            .Returns(Result.Success);
+
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator);
+        var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Should().BeEquivalentTo(dto);
+        await _policyEvaluator.DidNotReceive().Authorize(Arg.Is<AuthorizationContext>(c =>
+            c.ResourceType == "tenant"));
+    }
+
+    [Fact]
+    public async Task GetBatchStatus_Should_Return403_WhenLibraryScopedCallerRequestsUnassignedBatch()
+    {
+        var tenantId = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        var expectedTenantArn = ResourceArn.ForTenant(tenantId);
+        _tenantProvider.GetTenant().Returns(tenantId);
+
+        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
+        _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
+        _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
+                c.RequiredPermission == "library:Audit"
+                && c.ResourceType == expectedTenantArn.Service
+                && c.ResourcePath == expectedTenantArn.ResourcePath))
+            .Returns(Error.Forbidden("Access.Denied", "Forbidden"));
+
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator);
+        var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.Value.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetBatchStatus_Should_Succeed_WhenTenantScopedCallerRequestsUnassignedBatch()
+    {
+        var tenantId = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        var expectedTenantArn = ResourceArn.ForTenant(tenantId);
+        _tenantProvider.GetTenant().Returns(tenantId);
+
+        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
+        _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
+        _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
+                c.RequiredPermission == "library:Audit"
+                && c.ResourceType == expectedTenantArn.Service
+                && c.ResourcePath == expectedTenantArn.ResourcePath))
+            .Returns(Result.Success);
+
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator);
+        var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Should().BeEquivalentTo(dto);
+    }
 }

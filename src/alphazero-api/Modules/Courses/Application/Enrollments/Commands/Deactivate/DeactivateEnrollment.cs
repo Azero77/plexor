@@ -65,6 +65,7 @@ public class DeactivateEnrollmentByIdCommandValidator : AbstractValidator<Deacti
 
 public sealed class DeactivateEnrollmentByIdCommandHandler(
     IEnrollmentRepository repository,
+    IAuthorizationContextProvider authorizationContextProvider,
     ILogger<DeactivateEnrollmentByIdCommandHandler> logger,
     EnrollmentStatusTransitionService enrollmentStatusTransitionService) : IRequestHandler<DeactivateEnrollmentByIdCommand, ErrorOr<Success>>
 {
@@ -82,8 +83,13 @@ public sealed class DeactivateEnrollmentByIdCommandHandler(
             logger.LogInformation("Enrollment {EnrollmentId} is already inactive; deactivation is idempotent.", request.EnrollmentId);
             return Result.Success;
         }
-        var result = await enrollmentStatusTransitionService.Deactivate(enrollment, new EnrollmentStatusTransitionService.EnrollmentChangingStatusMetadata(null), cancellationToken);
-        
+
+        var user = authorizationContextProvider.Get().IsError ? null : authorizationContextProvider.CurrentAuthorizationContext;
+        var result = await enrollmentStatusTransitionService.Deactivate(
+            enrollment,
+            new EnrollmentStatusTransitionService.EnrollmentChangingStatusMetadata(user?.Id),
+            cancellationToken);
+        if (result.IsError) return result.Errors;
 
         logger.LogWarning("Enrollment {EnrollmentId} for User {UserId} in Course {CourseId} has been DEACTIVATED (operator path).",
             enrollment.Id, enrollment.StudentId, enrollment.CourseId);

@@ -1,6 +1,6 @@
 # Courses Module — HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
+Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (48 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
 
 ## Overview
 
@@ -52,13 +52,14 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 | PATCH | `/courses/{CourseId}/publish` | `courses:Publish` (course) | Publish course |
 | PATCH | `/courses/{CourseId}/archive` | `courses:Edit` (course) | Archive course |
 | POST | `/courses/enroll` | `courses:Enroll` (course) | Enroll student |
-| GET | `/courses/enrollments/{Id}` | `enrollments:View` (enrollment) | Get enrollment |
-| GET | `/courses/enrollments` | `enrollments:List` (tenant) | List student's enrollments |
-| GET | `/courses/dashboard/{StudentId}` | `enrollments:View` (user) | Student dashboard across academies |
-| POST | `/courses/enrollments/{EnrollmentId}/complete` | `enrollments:Complete` (enrollment) | Complete item by bit index |
-| PATCH | `/courses/enrollments/{Id}/suspend` | `courses:Edit` (enrollment) | Suspend enrollment |
-| PATCH | `/courses/enrollments/{Id}/reactivate` | `courses:Edit` (enrollment) | Reactivate enrollment |
-| POST | `/courses/enrollments/{Id}/deactivate` | `courses:Edit` (enrollment) | Deactivate enrollment |
+| GET | `/courses/enrollments/{Id}` | Owner `TenantUser` OR `enrollments:View` (`course`) | Get enrollment |
+| GET | `/courses/enrollments` | Own `TenantUser` OR `enrollments:List` (`tenant`) | List student's enrollments |
+| GET | `/courses/dashboard/{StudentId}` | Matching `TenantUser` (`token.UserId == StudentId`) | Student dashboard across academies |
+| POST | `/courses/enrollments/{EnrollmentId}/complete` | Owner `TenantUser` OR `enrollments:Complete` (`course`) | Complete item by bit index |
+| PATCH | `/courses/enrollments/{Id}/suspend` | `enrollments:Manage` (`course`) | Suspend enrollment |
+| PATCH | `/courses/enrollments/{Id}/reactivate` | `enrollments:Manage` (`course`) | Reactivate enrollment |
+| POST | `/courses/enrollments/{Id}/deactivate` | `enrollments:Manage` (`course`) | Deactivate enrollment |
+| GET | `/courses/enrollments/{Id}/audit` | `enrollments:View` (`course`) | List enrollment audit history (staff-only) |
 | POST | `/courses/subjects` | `subjects:Create` (tenant) | Create subject |
 | GET | `/courses/subjects` | `subjects:List` (tenant) | List subjects (paged) |
 | GET | `/courses/subjects/{id}` | `subjects:View` (subject) | Get subject |
@@ -366,7 +367,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 ### 34. `GET /courses/enrollments/{Id}`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Get/GetEnrollment.cs` (`GetEnrollmentEndpoint`)
 - **Purpose:** Returns enrollment details and completion stats.
-- **Auth:** `enrollments:View` on `ResourceArn.ForEnrollment(tenantId, req.Id)`.
+- **Auth:** Owner `TenantUser` (`enrollment.StudentId == caller.UserId`) OR staff holding `enrollments:View` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (ADR-0017 D2.2).
 - **Route:** `GetEnrollmentRequest { Guid Id }` — NotEmpty.
 - **Response:** `200 OK` `EnrollmentResponse { Guid Id, Guid StudentId, Guid CourseId, string Status, int CompletedItemsCount, int ActiveItemsCount, double CompletionPercentage, DateTime EnrolledOn, Guid TenantId, DateTime? LastStatusChangedOn, Guid? LastStatusChangedBy }`.
 - **Errors:** `400`; `401`; `403`; `404` `Enrollment.NotFound`.
@@ -374,15 +375,15 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 ### 35. `GET /courses/enrollments`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/List/ListStudentEnrollments.cs` (`ListStudentEnrollmentsEndpoint`)
 - **Purpose:** Paged tenant-scoped list of a student's enrollments (any status).
-- **Auth:** `enrollments:List` on `ResourceArn.ForTenant(tenantId)`.
-- **Query:** `ListStudentEnrollmentsRequest { Guid? StudentId, int Page = 1, int PerPage = 10 }` — missing `StudentId` becomes `Guid.Empty` and fails `NotEmpty`; paging bounds as above.
+- **Auth:** Self-service `TenantUser` reads own enrollments (`StudentId` omitted or equal to `caller.UserId`); staff or cross-student reads require `enrollments:List` on `ResourceArn.ForTenant(tenantId)` (ADR-0017 D2.2).
+- **Query:** `ListStudentEnrollmentsRequest { Guid? StudentId, int Page = 1, int PerPage = 10 }` — `StudentId` defaults to caller id for `TenantUser`, required (`NotEmpty`) for staff; paging bounds as above.
 - **Response:** `200 OK` `PagedResult<EnrollmentDto>` (`EnrollmentDto` has `Id`, `StudentId`, `CourseId`, `Status`, `CompletedItemsCount`, `ActiveItemsCount`, `CompletionPercentage`, `EnrolledOn`, `TenantId`, `LastStatusChangedOn`, `LastStatusChangedBy`).
-- **Errors:** `400` (StudentId/paging); `401`; `403`.
+- **Errors:** `400` (StudentId required for staff / paging); `401`; `403`.
 
 ### 36. `GET /courses/dashboard/{StudentId}`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Dashboard/GetStudentDashboard.cs` (`GetStudentDashboardEndpoint`)
-- **Purpose:** Student learning dashboard across all academies (tenants), grouped by academy.
-- **Auth:** `enrollments:View` on `ResourceArn.ForUser(req.StudentId)`.
+- **Purpose:** Student learning dashboard across all academies (tenants), grouped by academy (ADR-0001 cross-Academy read preserved).
+- **Auth:** Authenticated `TenantUser` where `token.UserId == StudentId` (`403` otherwise; ADR-0017 D2.2).
 - **Route:** `GetStudentDashboardRequest { Guid StudentId }` — NotEmpty.
 - **Response:** `200 OK` `DashboardResponse { Dictionary<Guid, List<EnrollmentDto>> Academies }` where dashboard `EnrollmentDto { Guid EnrollmentId, Guid CourseId, string Status, int CompletedItemsCount, int ActiveItemsCount, double CompletionPercentage, DateTime EnrolledOn }`.
 - **Errors:** `400`; `401`; `403`.
@@ -390,15 +391,15 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 ### 37. `POST /courses/enrollments/{EnrollmentId}/complete`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/CompleteItem/CompleteItem.cs` (`CompleteItemEndpoint`)
 - **Purpose:** Marks a curriculum item completed by setting its progress bit (`BitIndex`), not an item ID. Legacy misspelled `/enrollements/...` route was removed.
-- **Auth:** `enrollments:Complete` on `ResourceArn.ForEnrollment(tenantId, req.EnrollmentId)`.
+- **Auth:** Owner `TenantUser` (`enrollment.StudentId == caller.UserId`) OR staff holding `enrollments:Complete` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (ADR-0017 D2.2).
 - **Input:** route `EnrollmentId`; body `CompleteItemRequest { Guid EnrollmentId, int BitIndex }` — `EnrollmentId` NotEmpty, `BitIndex >= 0`.
 - **Response:** `204 No Content`.
 - **Errors:** `400`; `401`; `403`; `404` `Enrollment.NotFound` / `Course.Item`; `409` `Enrollment.Status` (inactive enrollment).
 
 ### 38. `PATCH /courses/enrollments/{Id}/suspend`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Suspend/SuspendEnrollment.cs` (`SuspendEnrollmentEndpoint`)
-- **Purpose:** Support/billing reversible pause of enrollment access; idempotent, progress retained. Actor guard admits system service or access-controlled tenant-admin caller.
-- **Auth:** `courses:Edit` on `ResourceArn.ForEnrollment(tenantId, req.Id)`.
+- **Purpose:** Support/billing reversible pause of enrollment access; idempotent, progress retained. Actor guard admits system service or access-controlled staff caller.
+- **Auth:** `enrollments:Manage` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (granted to `TenantAdminAccess`, `TenantCourseManagerAccess`, `CourseWorkerAccess`, `TenantSupportAccess`; ADR-0018 D3.2). If the enrollment does not exist, evaluated against `ResourceArn.ForTenant(tenantId)` before returning `404`.
 - **Input:** route `Id`; body `SuspendEnrollmentRequest { Guid Id, string? Reason }` — `Id` NotEmpty, `Reason` max 512.
 - **Response:** `204 No Content` (also when already suspended).
 - **Errors:** `400`; `401`; `403`; `404` `Enrollment.NotFound`; `409` `Enrollment.InvalidTransition`.
@@ -406,18 +407,26 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (47 FastEndpoi
 ### 39. `PATCH /courses/enrollments/{Id}/reactivate`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Reactivate/ReactivateEnrollment.cs` (`ReactivateEnrollmentEndpoint`)
 - **Purpose:** Reactivates a suspended, deactivated, or expired enrollment; idempotent, progress preserved. Actor guard as above.
-- **Auth:** `courses:Edit` on `ResourceArn.ForEnrollment(tenantId, req.Id)`.
+- **Auth:** `enrollments:Manage` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (ADR-0018 D3.2). If the enrollment does not exist, evaluated against `ResourceArn.ForTenant(tenantId)` before returning `404`.
 - **Input:** `ReactivateEnrollmentRequest { Guid Id }` — NotEmpty.
 - **Response:** `204 No Content` (also when already active).
 - **Errors:** `400`; `401`; `403`; `404` `Enrollment.NotFound`; `409` `Enrollment.InvalidTransition`.
 
 ### 40. `POST /courses/enrollments/{Id}/deactivate`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Deactivate/DeactivateEnrollment.cs` (`DeactivateEnrollmentEndpoint`)
-- **Purpose:** Support/admin deactivation of enrollment; idempotent, progress retained for reactivation. Uses `DeactivateEnrollmentByIdCommand`; actor guard as above.
-- **Auth:** `courses:Edit` on `ResourceArn.ForEnrollment(tenantId, req.Id)`.
+- **Purpose:** Support/admin deactivation of enrollment; idempotent, progress retained for reactivation. Uses `DeactivateEnrollmentByIdCommand`, which records the caller's real actor ID (not `null`) on `LastStatusChangedBy` and the `EnrollmentAuditEntries` row.
+- **Auth:** `enrollments:Manage` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (ADR-0018 D3.2). If the enrollment does not exist, evaluated against `ResourceArn.ForTenant(tenantId)` before returning `404`.
 - **Input:** `DeactivateEnrollmentRequest { Guid Id }` — NotEmpty.
 - **Response:** `204 No Content` (also when already inactive).
 - **Errors:** `400`; `401`; `403`; `404` `Enrollment.NotFound`.
+
+### 40b. `GET /courses/enrollments/{Id}/audit`
+- **File:** `src/alphazero-api/Modules/Courses/Presentation/Enrollments/Audit/GetEnrollmentAudit.cs` (`GetEnrollmentAuditEndpoint`)
+- **Purpose:** Staff-only paged lifecycle audit log for an enrollment, ordered newest first (ADR-0018 D3.2).
+- **Auth:** `enrollments:View` resolved against parent `ResourceArn.ForCourse(tenantId, enrollment.CourseId)` (Students receive `403`). If the enrollment does not exist, evaluated against `ResourceArn.ForTenant(tenantId)` before returning `404`.
+- **Query:** `GetEnrollmentAuditRequest { Guid Id, int Page = 1, int PerPage = 25 }` — `Id` NotEmpty, `Page >= 1`, `PerPage` 1..100.
+- **Response:** `200 OK` `PagedResult<EnrollmentAuditEntryDto>` where `EnrollmentAuditEntryDto { Guid Id, string EventKind, Guid? ActorId, DateTime OccurredOn, Dictionary<string, string> Metadata }`.
+- **Errors:** `400` validation / paging bounds; `401`; `403`; `404` `Enrollment.NotFound`.
 
 ---
 

@@ -6,7 +6,7 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 
 - **Route prefix:** All Identity routes start with `/identity`.
 - **Authentication:** FastEndpoints requires authentication by default; only endpoints calling `AllowAnonymous()` are public. Global JWT bearer validation accepts both the external IDP authority/audience and the internal issuer/audience (`Program.cs`).
-- **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:global:tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:app:global:app`).
+- **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:platform:global:root`).
 - **Errors:** Domain/validation failures are returned via `SendErrorResponseAsync` using the unified body `{ "status": <code>, "title": <code-or-Request.Failed>, "errors": [{ "code", "description", "type", "metadata" }] }`. Status mapping: Validation/Failure → 400, Conflict → 409, NotFound → 404, Unauthorized → 401, Forbidden → 403, Unexpected → 500; multiple errors → 400.
 - **Feature flags:** None of these endpoints is feature-flagged or conditionally mapped; all are discovered from the Identity Presentation assembly. Module-wide, `Testing:BypassIAM=true` swaps `IAMPreprocessor` for `IAMDevPreprocessor` (skips permission evaluation) in `Program.cs`.
 - **IDP vs internal tokens:** `POST /identity/auth/exchange-tenant-token` expects an authenticated external IDP JWT with a `sub` claim (and optional `name`); internal tenant-user/principal JWTs are issued by the auth endpoints and consumed by the other endpoints. Global/TenantUser authentication (including password management for students and staff) is owned by Keycloak; Identity's password surface is limited to local non-managed `PrincipalType.User` principals via `POST /identity/users/{userId}/reset-password`.
@@ -56,7 +56,8 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 - **Success:** `200 OK` — `TokenResponse { token: string, tenantUserId: Guid, deviceId: Guid? }`; for principals `tenantUserId` is the principal ID and `deviceId` is `null`.
 - **Errors:**
   - `401` `Auth.NotFoundCredentials` (username not found in tenant), `Auth.InvalidCredentials` (wrong password), `Principal.Deleted`
-  - `403` `Auth.ManagedPrincipal` (managed principals cannot log in with password)
+  - `403` `Auth.ManagedPrincipal` (managed principals cannot log in with password), `Tenant.Suspended` (academy is suspended)
+  - `404` `Tenant.NotFound` (tenant not found or deactivated)
 - **Conditional:** No.
 
 ### POST `/identity/auth/exchange-tenant-token`
@@ -325,7 +326,7 @@ The bootstrap operator is upserted idempotently on startup via `IdentitySeedRead
 
 ## Managed Policies
 
-Managed policy endpoints require `identity:ManagePolicies` evaluated against the global application ARN (`ResourceArn.AppUrn` = `az:app:global:app`), not a tenant ARN.
+Managed policy endpoints require `identity:ManagePolicies` evaluated against the global application ARN (`ResourceArn.AppUrn` = `az:platform:global:root`), not a tenant ARN.
 
 ### POST `/identity/policies/managed`
 

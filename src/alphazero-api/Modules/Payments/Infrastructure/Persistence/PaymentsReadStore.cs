@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Payments.Application.Queries;
+using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
 
@@ -263,5 +264,152 @@ public sealed class PaymentsReadStore(AppDbContext context) : IPaymentsReadStore
             .ToListAsync(cancellationToken);
 
         return new PagedResult<RefundSummaryDto>(items, total, page, pageSize);
+    }
+
+    public async Task<PagedResult<WebhookEventSummaryDto>> ListWebhookEventsAsync(
+        string? providerName,
+        string? state,
+        DateTime? fromUtc,
+        DateTime? toUtc,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        // Metadata only — MUST NOT join or load WebhookEventPayloads blobs.
+        var query = context.WebhookEvents.AsNoTracking();
+
+        if (providerName is not null)
+            query = query.Where(w => w.ProviderName == providerName);
+
+        if (state is not null)
+        {
+            if (string.Equals(state, "Pending", StringComparison.Ordinal))
+                query = query.Where(w => w.ProcessingOutcome == null);
+            else
+                query = query.Where(w => w.ProcessingOutcome == state);
+        }
+
+        if (fromUtc.HasValue)
+            query = query.Where(w => w.ReceivedAt >= fromUtc.Value);
+
+        if (toUtc.HasValue)
+            query = query.Where(w => w.ReceivedAt <= toUtc.Value);
+
+        var total = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderByDescending(w => w.ReceivedAt)
+            .ThenBy(w => w.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(w => new WebhookEventSummaryDto(
+                w.Id,
+                w.ProviderName,
+                w.ProviderAccountId,
+                w.ExternalEventId,
+                w.EventType,
+                w.ExternalObjectId,
+                w.SignatureVerified,
+                w.Environment,
+                w.Livemode,
+                w.DeliveryCount,
+                w.ReceivedAt,
+                w.ProcessedAt,
+                w.ProcessingOutcome ?? "Pending"))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<WebhookEventSummaryDto>(items, total, page, pageSize);
+    }
+
+    public async Task<PagedResult<SettlementDto>> ListSettlementsAsync(
+        Guid? tenantId,
+        Guid? providerAccountId,
+        string? currency,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = context.Settlements.AsNoTracking();
+
+        if (tenantId is { } t && t != Guid.Empty)
+            query = query.Where(s => s.TenantId == t);
+        if (providerAccountId is { } pa && pa != Guid.Empty)
+            query = query.Where(s => s.ProviderAccountId == pa);
+        if (currency is not null)
+            query = query.Where(s => s.Currency == currency);
+
+        var total = await query.CountAsync(cancellationToken);
+        var rows = await query
+            .OrderByDescending(s => s.RecordedAt)
+            .ThenBy(s => s.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(s => new
+            {
+                s.Id,
+                s.TenantId,
+                s.ProviderAccountId,
+                s.PaymentReviewCaseId,
+                s.PayableAccountId,
+                s.SourceAccountId,
+                s.ProviderTransactionId,
+                s.Amount,
+                s.Currency,
+                s.RecordedByUserId,
+                s.ApprovedByUserId,
+                s.RecordedAt,
+                s.ExternalReference,
+                s.DestinationSnapshot,
+                s.EvidenceReference,
+                s.Notes,
+                LedgerEntryId = s.LedgerEntry != null ? s.LedgerEntry.Id : (Guid?)null
+            })
+            .ToListAsync(cancellationToken);
+
+        var settlementIds = rows.Select(r => r.Id).ToArray();
+        var staleFindingsBySettlement = new Dictionary<Guid, Guid>();
+        if (settlementIds.Length > 0)
+        {
+            var findings = await context.ReconciliationFindings.AsNoTracking()
+                .Where(f => f.Kind == "StaleSettlement"
+                    && f.AggregateId != null
+                    && settlementIds.Contains(f.AggregateId.Value))
+                .OrderByDescending(f => f.Id)
+                .Select(f => new { SettlementId = f.AggregateId!.Value, FindingId = f.Id })
+                .ToListAsync(cancellationToken);
+
+            foreach (var finding in findings)
+                staleFindingsBySettlement.TryAdd(finding.SettlementId, finding.FindingId);
+        }
+
+        var items = rows
+            .Select(s =>
+            {
+                var staleFindingId = staleFindingsBySettlement.TryGetValue(s.Id, out var fid)
+                    ? fid
+                    : (Guid?)null;
+                return new SettlementDto(
+                    s.Id,
+                    s.TenantId,
+                    s.ProviderAccountId,
+                    s.PaymentReviewCaseId,
+                    s.PayableAccountId,
+                    s.SourceAccountId,
+                    s.ProviderTransactionId,
+                    s.Amount,
+                    s.Currency,
+                    s.RecordedByUserId,
+                    s.ApprovedByUserId,
+                    s.RecordedAt,
+                    s.ExternalReference,
+                    s.DestinationSnapshot,
+                    s.EvidenceReference,
+                    s.Notes,
+                    s.LedgerEntryId,
+                    staleFindingId,
+                    staleFindingId.HasValue);
+            })
+            .ToArray();
+
+        return new PagedResult<SettlementDto>(items, total, page, pageSize);
     }
 }

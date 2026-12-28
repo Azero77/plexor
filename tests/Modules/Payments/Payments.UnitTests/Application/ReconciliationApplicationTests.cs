@@ -291,5 +291,6 @@ public sealed class ReconciliationApplicationTests
         public Task AddProviderConfigurationAsync(ProviderConfiguration configuration, CancellationToken ct) => Task.CompletedTask;
         public Task UpdateProviderConfigurationAsync(ProviderConfiguration configuration, CancellationToken ct) => Task.CompletedTask;
         public Task EnsureStructuralLedgerAccountsAsync(Guid providerAccountId, ProviderName provider, string currency, DateTime now, CancellationToken ct) => Task.CompletedTask;
+        public Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson, DateTime occurredAt, CancellationToken ct) => Task.FromResult(Guid.NewGuid());
     }
 }

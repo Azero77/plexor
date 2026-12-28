@@ -2,7 +2,7 @@
 
 This document lists all HTTP endpoints exposed by the Payments module's Presentation layer (`src/alphazero-api/Modules/Payments/Presentation`). It is verified against the current endpoint source files and their request/response DTOs and validators.
 
-- **Total endpoints:** 56
+- **Total endpoints:** 59
 - **Module wiring:** `PaymentsModule.cs` does **not** map routes itself; it registers Payments infrastructure, migrations, consumers, the EF outbox, and `IPaymentsModule`. Endpoints are FastEndpoints classes auto-discovered by `AddFastEndpoints` in `AlphaZero.API/Program.cs` and exposed at the paths below.
 - **Error envelope:** All `ErrorOr` errors are returned by `SendErrorResponseAsync` as `{ "status": number, "title": string, "errors": [{ "code", "description", "type", "metadata" }] }`. `Validation` / `Failure` / multiple errors map to `400`, `NotFound` to `404`, `Conflict` to `409`, `Unauthorized` to `401`, `Forbidden` to `403`, `Unexpected` to `500`.
 - **Authorization conventions:**
@@ -47,6 +47,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | GET | `/payments/providers` | `payments:ManageProviders` (AppUrn) | List registered providers and accounts |
 | GET | `/payments/provider-accounts/directory` | Any of `ManageProviders`, `ManageAcademySettings`, `ViewAnalytics`, `ViewPlatformAnalytics`, `OpenReview`, `RecordSettlement`, `AdjustLedger` | List provider accounts/routes directory (secret names hidden unless `ManageProviders`) |
 | POST | `/payments/provider-accounts` | `payments:ManageProviders` (AppUrn) | Configure a provider account |
+| PATCH | `/payments/provider-accounts/{Id:guid}` | `payments:ManageProviders` (AppUrn) | Update provider account external ID / secret names (audited) |
 | PATCH | `/payments/provider-accounts/{Id:guid}/status` | `payments:ManageProviders` (AppUrn) | Change provider account status |
 | POST | `/payments/provider-accounts/{Id:guid}/routes` | `payments:ManageProviders` (AppUrn) | Configure/upsert provider currency route |
 | POST | `/payments/provider-accounts/{Id:guid}/routes/{RouteId:guid}/disable` | `payments:ManageProviders` (AppUrn) | Disable provider currency route |
@@ -54,6 +55,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | GET | `/payments/settings/{TenantId:guid}` | `payments:ManageAcademySettings` (AppUrn) | Get Academy payment settings |
 | PUT | `/payments/settings/{TenantId:guid}` | `payments:ManageAcademySettings` (AppUrn) | Upsert Academy payment settings |
 | PUT | `/payments/tenants/{TenantId:guid}/routes/{RouteId:guid}/risk-overrides` | `payments:ManageAcademySettings` (AppUrn) | Upsert Academy route risk overrides |
+| GET | `/payments/settlements` | `payments:RecordSettlement` / `payments:ViewPlatformAnalytics` (AppUrn) | List historical settlements (paginated) |
 | POST | `/payments/settlements/review-cases` | `payments:RecordSettlement` (AppUrn) | Open settlement review case |
 | POST | `/payments/settlements/review-cases/{caseId}/revalidate` | `payments:RecordSettlement` (AppUrn) | Revalidate approved settlement intent |
 | POST | `/payments/settlements/review-cases/{caseId}/record` | `payments:RecordSettlement` (AppUrn) | Record confirmed settlement transfer |
@@ -72,6 +74,7 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 | POST | `/payments/webhooks/stripe` | Anonymous (external Stripe webhook) | Receive signed Stripe webhook |
 | POST | `/payments/webhooks/sham-cash/invoice` | Anonymous (external ShamCash webhook) | Receive ShamCash invoice webhook |
 | POST | `/payments/webhooks/sham-cash/transactions` | Anonymous (external ShamCash webhook) | Receive ShamCash transactions webhook |
+| GET | `/payments/webhooks` | `payments:RunReconciliation` (AppUrn) | List webhook event metadata (no payload blobs) |
 | GET | `/payments/webhooks/{EventId:guid}/payload` | `payments:RunReconciliation` (AppUrn) | Read webhook payload (DB or S3 archive) |
 | POST | `/payments/webhooks/{eventId}/redrive` | `payments:RunReconciliation` (AppUrn) | Re-enqueue webhook processing |
 
@@ -324,6 +327,14 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 - **Notable errors:** `400` validation (`ProviderAccount.Environment`/`Status`, lengths); `403` permission; `409` `Provider.Disabled` (provider not registered/enabled in Payments).
 - **Conditional:** Provider must exist in `Payments:EnabledProviders`.
 
+### `PATCH /payments/provider-accounts/{Id:guid}`
+- **Source:** `Endpoints/Providers/UpdateProviderAccountEndpoint.cs` (`UpdateProviderAccountEndpoint`)
+- **Purpose:** Rotates provider account secret reference names (`credentialSecretName`, `webhookSecretName`). Accepts secret **names** only (never secret values) and writes an audit entry (`ProviderAccountUpdated`) to `PaymentsAuditLogs`. `externalAccountId` is immutable per the `Payments.ProviderAccounts` DB trigger; supplying a different value returns `409 Conflict` (`ProviderAccount.IdentityImmutable`), while supplying the existing value is treated as a no-op.
+- **Auth:** `AccessControl("payments:ManageProviders", AppUrn)`.
+- **Request:** Route `Id: guid`; body `UpdateProviderAccountRequest { Id: Guid (route), ExternalAccountId: string? (max 255; immutable), CredentialSecretName: string? (max 255), WebhookSecretName: string? (max 255) }` (at least one field required).
+- **Response:** `200 OK` `ProviderAccountDto`.
+- **Notable errors:** `400` validation (`ProviderAccount.NoChanges`, `ProviderAccount.Identity`, `ProviderAccount.SecretReference`); `403` permission; `404` `ProviderAccount.NotFound`; `409` `ProviderAccount.IdentityImmutable`.
+
 ### `PATCH /payments/provider-accounts/{Id:guid}/status`
 - **Source:** `Endpoints/Providers/SetProviderAccountStatusEndpoint.cs` (`SetProviderAccountStatusEndpoint`)
 - **Purpose:** Changes a provider account's operational status.
@@ -384,6 +395,14 @@ This document lists all HTTP endpoints exposed by the Payments module's Presenta
 - **Notable errors:** `400` validation; `401` actor missing; `403` permission; `404` `ProviderCurrencyRoute.NotFound`; `409`/domain validation if weaker than route defaults or dispute hold < short hold.
 
 ## Settlements
+
+### `GET /payments/settlements`
+- **Source:** `Endpoints/Settlements/ListSettlementsEndpoint.cs` (`ListSettlementsEndpoint`)
+- **Purpose:** Lists recorded historical settlements, including `ExternalReference`, `LedgerEntryId`, and `StaleSettlementFindingId` when a critical `StaleSettlement` reconciliation finding exists.
+- **Auth:** `PaymentsMultiPermissionAuth`: either `payments:RecordSettlement` or `payments:ViewPlatformAnalytics` on `AppUrn` (`az:platform:global:root`).
+- **Request:** Query `TenantId: Guid?`, `ProviderAccountId: Guid?`, `Currency: string?` (3-letter ISO), `Page: int = 1`, `PageSize: int = 25` (`1..100`).
+- **Response:** `200 OK` `PagedResult<SettlementDto>`.
+- **Notable errors:** `400` `Payments.Pagination` / `Payments.Currency`; `403` permission.
 
 ### `POST /payments/settlements/review-cases`
 - **Source:** `Endpoints/Settlements/OpenSettlementReviewEndpoint.cs` (`OpenSettlementReviewEndpoint`)
@@ -539,6 +558,14 @@ Provider-facing ingest endpoints are anonymous and externally callable; payment 
 - **Request:** Raw JSON batch body plus ShamCash headers; no explicit body-size limit in this endpoint.
 - **Response:** `200 OK` `WebhookIngestResponse { EventId: Guid, IsNew: bool }`.
 - **Notable errors:** `400` `Webhook.Payload`/`Webhook.Envelope`/`Webhook.ProviderAccount`/`Webhook.UnsupportedEventType`; `401` `Webhook.MissingEventId`/`Webhook.InvalidSignature`; `404` `Payments.ProviderCapabilityUnavailable` if ShamCash event normalizer is not registered.
+
+### `GET /payments/webhooks`
+- **Source:** `Endpoints/Webhooks/ListWebhookEventsEndpoint.cs` (`ListWebhookEventsEndpoint`)
+- **Purpose:** Lists webhook event metadata from `WebhookEvents` (never joins or loads `WebhookEventPayloads` blobs) so operators can discover pending, failed, or stuck events.
+- **Auth:** `AccessControl("payments:RunReconciliation", AppUrn)`.
+- **Request:** Query `ProviderName: string?`, `State: string?` (`Pending | Processed | Duplicate | Failed | Skipped`), `FromUtc: DateTime?`, `ToUtc: DateTime?`, `Page: int = 1`, `PageSize: int = 25` (`1..100`).
+- **Response:** `200 OK` `PagedResult<WebhookEventSummaryDto> { Id, ProviderName, ProviderAccountId?, ExternalEventId, EventType, ExternalObjectId?, SignatureVerified, Environment, Livemode?, DeliveryCount, ReceivedAt, ProcessedAt?, State }`.
+- **Notable errors:** `400` `Payments.Pagination` / `Payments.DateRange` / `Webhook.State` / `ProviderName` validation; `403` permission.
 
 ### `GET /payments/webhooks/{EventId:guid}/payload`
 - **Source:** `Endpoints/Webhooks/GetWebhookPayloadEndpoint.cs` (`GetWebhookPayloadEndpoint`)

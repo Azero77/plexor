@@ -123,6 +123,9 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             ("PATCH /payments/provider-accounts/{id}/status", await _client.PatchAsJsonAsync(
                     $"/payments/provider-accounts/{randomId}/status", new { status = "Degraded" }),
                 "payments:ManageProviders", "platform", "root"),
+            ("PATCH /payments/provider-accounts/{id}", await _client.PatchAsJsonAsync(
+                    $"/payments/provider-accounts/{randomId}", new { credentialSecretName = "cred-rotated" }),
+                "payments:ManageProviders", "platform", "root"),
             ("POST /payments/provider-accounts/{id}/routes", await _client.PostAsJsonAsync(
                     $"/payments/provider-accounts/{randomId}/routes",
                     new
@@ -138,6 +141,8 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
                 "payments:ManageProviders", "platform", "root"),
             ("POST /payments/webhooks/{eventId}/redrive", await _client.PostAsJsonAsync(
                     $"/payments/webhooks/{randomId}/redrive", new { }),
+                "payments:RunReconciliation", "platform", "root"),
+            ("GET /payments/webhooks", await _client.GetAsync("/payments/webhooks"),
                 "payments:RunReconciliation", "platform", "root"),
             ("POST /payments/reconciliation/run", await _client.PostAsJsonAsync(
                     "/payments/reconciliation/run", new { kind = "ProviderHealth" }),
@@ -483,5 +488,112 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             .StatusCode.Should().Be(HttpStatusCode.OK);
         (await _client.GetAsync("/payments/refunds?status=NotAStatus"))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Webhooks_list_endpoint_checks_RunReconciliation_and_validates_filters()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:IssueRefund"];
+        (await _client.GetAsync("/payments/webhooks"))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:RunReconciliation"];
+        var okResp = await _client.GetAsync("/payments/webhooks?providerName=stripe&state=Pending&page=1&pageSize=25");
+        okResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await okResp.Content.ReadAsStringAsync();
+        body.Should().NotContain("payloadJson");
+
+        (await _client.GetAsync("/payments/webhooks?state=NotAState"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await _client.GetAsync("/payments/webhooks?pageSize=101"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await _client.GetAsync("/payments/webhooks?fromUtc=2026-12-20T00:00:00Z&toUtc=2026-12-10T00:00:00Z"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Settlements_list_endpoint_allows_RecordSettlement_and_ViewPlatformAnalytics()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        _factory.Evaluator.AllowedPermissions = ["payments:IssueRefund"];
+        (await _client.GetAsync("/payments/settlements"))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        foreach (var perm in new[] { "payments:RecordSettlement", "payments:ViewPlatformAnalytics" })
+        {
+            _factory.Evaluator.AllowedPermissions = [perm];
+            (await _client.GetAsync("/payments/settlements?page=1&pageSize=25&currency=USD"))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        _factory.Evaluator.AllowedPermissions = ["payments:RecordSettlement"];
+        (await _client.GetAsync("/payments/settlements?currency=US"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await _client.GetAsync("/payments/settlements?pageSize=101"))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Provider_account_patch_validates_updates_and_audits()
+    {
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+        var accountId = Guid.NewGuid();
+
+        // Denied without ManageProviders
+        _factory.Evaluator.AllowedPermissions = ["payments:RecordSettlement"];
+        (await _client.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}",
+                new { credentialSecretName = "shamcash/test/cred-v2" }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Empty body -> 400
+        _factory.Evaluator.AllowedPermissions = ["payments:ManageProviders"];
+        (await _client.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Unknown account -> 404
+        (await _client.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}",
+                new { credentialSecretName = "shamcash/test/cred-v2" }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Create then patch
+        var createResp = await _client.PostAsJsonAsync("/payments/provider-accounts", new
+        {
+            id = accountId,
+            providerName = "sham-cash",
+            environment = "Test",
+            externalAccountId = "sc-patch-orig",
+            status = "Active",
+            credentialSecretName = "shamcash/test/cred-v1",
+            webhookSecretName = "shamcash/test/hook-v1"
+        });
+        createResp.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        // Changing externalAccountId -> 409 ProviderAccount.IdentityImmutable
+        var conflictResp = await _client.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}", new
+        {
+            externalAccountId = "sc-patch-changed",
+            credentialSecretName = "shamcash/test/cred-v2"
+        });
+        conflictResp.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await conflictResp.Content.ReadAsStringAsync()).Should().Contain("ProviderAccount.IdentityImmutable");
+
+        // Rotating secret names (with same externalAccountId as no-op) -> 200 OK
+        var patchResp = await _client.PatchAsJsonAsync($"/payments/provider-accounts/{accountId}", new
+        {
+            externalAccountId = "sc-patch-orig",
+            credentialSecretName = "shamcash/test/cred-v2",
+            webhookSecretName = "shamcash/test/hook-v2"
+        });
+        var patchBody = await patchResp.Content.ReadAsStringAsync();
+        patchResp.StatusCode.Should().Be(HttpStatusCode.OK, because: patchBody);
+        patchBody.Should().Contain("sc-patch-orig");
+        patchBody.Should().Contain("shamcash/test/cred-v2");
+        patchBody.Should().Contain("shamcash/test/hook-v2");
     }
 }

@@ -31,6 +31,10 @@
     <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Documents\Domain\Domain.csproj" />
     <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Documents\Infrastructure\Infrastructure.csproj" />
     <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Documents\Presentation\Presentation.csproj" />
+    <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Courses\Domain\Domain.csproj" />
+    <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Courses\Infrastructure\Infrastructure.csproj" />
+    <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Identity\Domain\Domain.csproj" />
+    <ProjectReference Include="..\..\..\src\alphazero-api\Modules\Identity\Infrastructure\Infrastructure.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

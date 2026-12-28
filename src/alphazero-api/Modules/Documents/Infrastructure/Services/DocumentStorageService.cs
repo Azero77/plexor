@@ -38,18 +38,25 @@ public class DocumentStorageService : IDocumentStorageService
         return await _s3Client.GetPreSignedURLAsync(request);
     }
 
-    public async Task<string> GenerateDownloadPresignedUrlAsync(string key, string fileName, TimeSpan expiresIn)
+    public async Task<string> GenerateDownloadPresignedUrlAsync(string key, string fileName, TimeSpan expiresIn, string? contentType = null)
     {
+        var overrides = new ResponseHeaderOverrides
+        {
+            ContentDisposition = $"attachment; filename=\"{Uri.EscapeDataString(fileName)}\""
+        };
+
+        if (!string.IsNullOrWhiteSpace(contentType))
+        {
+            overrides.ContentType = contentType;
+        }
+
         var request = new GetPreSignedUrlRequest
         {
             BucketName = _bucketName, // Currently only private downloads are supported via presigned URL
             Key = key,
             Verb = HttpVerb.GET,
             Expires = DateTime.UtcNow.Add(expiresIn),
-            ResponseHeaderOverrides = new ResponseHeaderOverrides
-            {
-                ContentDisposition = $"attachment; filename=\"{Uri.EscapeDataString(fileName)}\""
-            }
+            ResponseHeaderOverrides = overrides
         };
 
         return await _s3Client.GetPreSignedURLAsync(request);

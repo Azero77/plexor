@@ -1,12 +1,13 @@
 # Documents Module HTTP Endpoints
 
 Source of truth: `src/alphazero-api/Modules/Documents/Presentation/**` (5 endpoints).
-`DocumentsModule.cs` wires persistence, MassTransit saga/outbox, and consumers; it does not map or conditionally enable HTTP routes. All endpoints are registered unconditionally (**no feature flag/conditional mapping**) and **none is anonymous**.
+`DocumentsModule.cs` wires persistence, MassTransit saga/outbox, and consumers; it does not map or conditionally enable HTTP routes. All endpoints are registered unconditionally (**no feature flag/conditional mapping**). `GET /documents/{DocumentId}/download-url` allows anonymous access **only** when `document.IsPublic == true`; all other endpoints require authentication.
 
-Authorization is declared via `AccessControl(permission, resourceArnResolver)`:
-- `api/documents...` routes are Minimal API endpoints with a `documents:*` permission on `ResourceArn.ForTenant(tenantId)` or `ResourceArn.ForDocument(tenantId, id)`.
-- `/documents/{DocumentId}/download-url` is a FastEndpoints endpoint with `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`.
-- The FastEndpoints global `IAMPreprocessor` evaluates the permission (bypassed when `Testing:BypassIAM=true` via `IAMDevPreprocessor`). All handlers rely on an active tenant from `ITenantProvider`; missing tenant returns `401` (`Tenant.NotFound`).
+Authorization:
+- `api/documents...` routes are Minimal API endpoints with `AccessControl(permission, resourceArnResolver)` enforced by `MinimalApiAccessControlFilter` (bypassed only in Development/Testing when `Testing:BypassIAM=true`). All handlers rely on an active tenant from `ITenantProvider`; missing tenant returns `401` (`Tenant.NotFound`).
+- `GET /documents/{DocumentId}/download-url` is a FastEndpoints endpoint configured with `AllowAnonymous()` that authorizes inside the handler:
+  - `IsPublic == true`: anonymous access allowed (tenant optional, resolved from the document).
+  - `IsPublic == false`: requires an authenticated caller with active tenant matching `document.TenantId`, holding either staff permission (`documents:View` or `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`) **or** an active enrollment in a course referencing that document (checked via `CheckActiveDocumentEnrollmentRequest` over MassTransit).
 
 Error conventions: Minimal API endpoints return the unified error body `{ status, title, errors: [{ code, description, type, metadata }] }` via `ToMinimalResult()`; FastEndpoints returns the same unified body via `SendErrorResponseAsync`, with `ProblemDetails` for framework binding/validation errors. Validation failures → `400`; unauthenticated / missing tenant → `401`; forbidden/missing permission → `403`; missing document → `404`.
 
@@ -15,10 +16,14 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 | Method | Route | Auth (permission / scope) | Purpose |
 |---|---|---|---|
 | POST | `/api/documents/upload` | `documents:Upload` / tenant | Initialize upload and get S3 pre-signed upload URL |
-| GET | `/api/documents` | `documents:View` / tenant | List documents (optional file-type filter) |
+| GET | `/api/documents` | `documents:View` / tenant (staff-only) | List documents (optional file-type filter) |
 | GET | `/api/documents/{id:guid}` | `documents:View` / document | Get document details/metadata |
 | DELETE | `/api/documents/{id:guid}` | `documents:Delete` / document | Soft-delete a document |
-| GET | `/documents/{DocumentId}/download-url` | `content:read` / document | Get CDN or pre-signed download URL for a variant |
+| GET | `/documents/{DocumentId}/download-url` | Public (`IsPublic=true`) or staff (`documents:View`/`content:read`) or active course enrollment (`IsPublic=false`) | Get CDN or pre-signed download URL |
+
+## Scope Boundaries (ADR-0016)
+- **Batch upload deferred (D0.4):** There is no `/api/documents/upload/batch` endpoint in MVP. Clients upload multiple files by calling single-file `POST /api/documents/upload` per file.
+- **Per-document editorial review deferred (D0.8):** Review workflow is course-level only; documents do not carry an editorial `ReviewStatus`.
 
 ---
 
@@ -55,7 +60,7 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 ### GET `/api/documents`
 - **Endpoint:** `src/alphazero-api/Modules/Documents/Presentation/Endpoints/ListDocuments.cs` (`ListDocuments.Endpoint`, Minimal API).
 - **Purpose:** Lists tenant documents for the Asset Library, ordered by `CreatedOn` descending.
-- **Auth:** `documents:View` on `ResourceArn.ForTenant(tenantId)`.
+- **Auth:** **Staff-only** — `documents:View` on `ResourceArn.ForTenant(tenantId)`. (`StudentAccess` does not hold `documents:View`; Students receive `403`.)
 - **Request query:** `type: string?` — optional file-type filter. Normalized to lower-case with leading `.` trimmed (e.g. `pdf`, `.JPG`); blank ignored.
 - **Response:** `200 OK`, `List<DocumentSummaryResponse>`:
   ```json
@@ -66,7 +71,11 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
     "description": "string|null",
     "fileType": "string",
     "fileSizeBytes": 0,
-    "createdOn": "datetime"
+    "createdOn": "datetime",
+    "type": "Unknown|Image|Video|Audio|Pdf|Document",
+    "status": "Pending|Processing|Ready|Faulted",
+    "isPublic": false,
+    "publicUrl": "string|null"
   }]
   ```
 - **Errors:** `401` `Tenant.NotFound` / unauthenticated; `403` missing permission; no declared `400` (unknown type simply yields empty list).
@@ -89,6 +98,7 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
     "type": "Unknown|Image|Video|Audio|Pdf|Document",
     "status": "Pending|Processing|Ready|Faulted",
     "isPublic": false,
+    "publicUrl": "string|null",
     "metadata": { "key": "value" }
   }
   ```
@@ -96,14 +106,19 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 
 ### GET `/documents/{DocumentId}/download-url`
 - **Endpoint:** `src/alphazero-api/Modules/Documents/Presentation/Endpoints/GetDocumentDownloadUrl.cs` (`GetDocumentDownloadUrlEndpoint`, FastEndpoints; tag `Documents`).
-- **Purpose:** Resolves a variant download URL. Public documents return `{DocumentPublicCdnDomain}/{variantKey}` directly; private documents return a pre-signed download URL (1-hour expiry, filename `{Title}-{VariantName}.webp`).
-- **Auth:** `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`.
-- **Request:** route `DocumentId: Guid` (non-empty); query `VariantName: string?` (passed as `""` when null).
+- **Purpose:** Resolves a CDN or pre-signed download URL for a document. Public documents (`IsPublic == true`) return `{DocumentPublicCdnDomain}/{key}` directly; private documents (`IsPublic == false`) return a pre-signed download URL (1-hour expiry).
+- **Auth:**
+  - `IsPublic == true`: **anonymous allowed** (tenant optional; resolved from the document).
+  - `IsPublic == false`: requires authenticated caller with matching tenant AND either **staff permission** (`documents:View` or `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`) **or** an **active enrollment** in a course referencing the document (checked via `CheckActiveDocumentEnrollmentRequest` in `Courses`; un-enrolled / other-course students receive `403`).
+- **Variant fallback & filename:**
+  - `VariantName` is optional. When omitted, empty, or `original`, resolves `Metadata["Variants"]["original"]` when present and otherwise falls back to the document's source `S3Key`.
+  - Download filename extension and `Content-Type` header override are derived from `doc.FileType` (e.g., `pdf` → `.pdf` / `application/pdf`; never hardcoded to `.webp`).
+- **Request:** route `DocumentId: Guid` (non-empty); query `VariantName: string?`.
 - **Response:** `200 OK`, `GetDocumentDownloadUrlResponse`:
   ```json
   { "url": "string" }
   ```
-- **Errors:** `400` validation (`Document.Variants` when requested variant missing, `Document.Metadata` when document has no `Variants` metadata / unsupported); `401` `Tenant.NotFound` / unauthenticated; `403` missing permission; `404` `Document.NotFound` (not found for tenant) or `Document.Domain.NotFound` (private CDN domain not configured).
+- **Errors:** `400` validation (`Document.Variants` when requested non-original variant is missing, `Document.Metadata` when document has no `Variants` metadata for a non-original variant, `Document.S3Key` when source key is empty); `401` `Tenant.NotFound` / unauthenticated (private docs); `403` missing staff permission and no active enrollment (private docs); `404` `Document.NotFound` (missing or cross-tenant private doc) or `Document.Domain.NotFound` (CDN domain not configured).
 - **Note:** Route has **no `api/` prefix** (FastEndpoints `Get("/documents/{DocumentId}/download-url")` with no route prefix configured).
 
 ---
@@ -123,8 +138,8 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 ## Pre-defined Permission Grants (reference)
 
 From `Modules/Identity/Domain/SeedData/ManagedPolicies.json`:
-- `StudentAccess`, `TeacherAccess`: `documents:View`, `content:read`.
-- `TenantAdminAccess`: `documents:View` only (no `content:read`).
+- `StudentAccess`: no `documents:View` and no `content:read` (students access public docs anonymously and private docs via active course enrollment only).
+- `TeacherAccess`, `TenantAdminAccess`: `documents:View`, `content:read`.
 - `CourseWorkerAccess`: `documents:Upload`, `documents:View`, `content:read`.
 - `TenantCourseManagerAccess`: `documents:*`, `content:read`.
 - `SuperAdminAccess`: `*`.

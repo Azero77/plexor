@@ -1,6 +1,8 @@
 using AlphaZero.Modules.Courses.Application.Enrollments.Commands.Deactivate;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
+using AlphaZero.Modules.Courses.Domain.Events;
 using AlphaZero.Modules.Courses.Domain.Services;
+using AlphaZero.Shared.Authorization;
 using ErrorOr;
 using FluentAssertions;
 using MediatR;
@@ -14,16 +16,30 @@ namespace AlphaZero.Modules.Courses.UnitTests.Application.Enrollments;
 public class DeactivateEnrollmentByIdCommandHandlerTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
+    private static readonly Guid ActorId = Guid.NewGuid();
 
     private readonly IEnrollmentRepository _repository = Substitute.For<IEnrollmentRepository>();
+    private readonly IAuthorizationContextProvider _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
     private readonly IPublisher _publisher = Substitute.For<IPublisher>();
     private readonly ILogger<DeactivateEnrollmentByIdCommandHandler> _logger = Substitute.For<ILogger<DeactivateEnrollmentByIdCommandHandler>>();
     private readonly DeactivateEnrollmentByIdCommandHandler _handler;
 
     public DeactivateEnrollmentByIdCommandHandlerTests()
     {
+        var context = new PrincipalUserAuthorizationContext
+        {
+            Id = ActorId,
+            PrincipalId = ActorId,
+            TenantId = TenantId,
+            AuthenticationMethod = nameof(AuthenticationMethod.Principal),
+            RequiredPermission = "enrollments:Manage",
+            ResourcePath = $"az:course:{TenantId}:course/{Guid.NewGuid()}"
+        };
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(context);
+        _authContextProvider.CurrentAuthorizationContext.Returns(context);
+
         var transitionService = new EnrollmentStatusTransitionService(_publisher, _repository, Substitute.For<ILogger<EnrollmentStatusTransitionService>>());
-        _handler = new DeactivateEnrollmentByIdCommandHandler(_repository, _logger, transitionService);
+        _handler = new DeactivateEnrollmentByIdCommandHandler(_repository, _authContextProvider, _logger, transitionService);
     }
 
     private static EnrollmentAggregate CreateEnrollment()
@@ -32,7 +48,7 @@ public class DeactivateEnrollmentByIdCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_Should_DeactivateActiveEnrollment_AndPersist()
+    public async Task Handle_Should_DeactivateActiveEnrollment_AndPersist_WithCallerActorId()
     {
         // Arrange
         var enrollment = CreateEnrollment();
@@ -45,6 +61,9 @@ public class DeactivateEnrollmentByIdCommandHandlerTests
         result.IsError.Should().BeFalse();
         enrollment.Status.Should().Be(EnrollmentStatus.Inactive);
         _repository.Received(1).Update(enrollment);
+        await _publisher.Received(1).Publish(
+            Arg.Is<EnrollmentDeactivatedDomainEvent>(e => e.EnrollmentId == enrollment.Id && e.ActorId == ActorId),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

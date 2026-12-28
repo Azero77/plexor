@@ -1,9 +1,12 @@
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollmentAudit;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetStudentDashboard;
 using AlphaZero.Modules.Courses.Application.Queries;
+using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Application.Courses.Queries.GetCourseView;
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Database;
 using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
@@ -60,6 +63,67 @@ public class EnrollmentQueryService : IEnrollmentQueryService
                 && enrollment.CourseId == courseId
                 && enrollment.Status == EnrollmentStatus.Active
                 && (enrollment.AccessExpiresOn == null || enrollment.AccessExpiresOn > nowUtc), cancellationToken);
+
+    public async Task<bool> HasActiveEnrollmentForDocumentAsync(Guid tenantId, Guid studentId, Guid documentId, DateTime nowUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var documentArn = ResourceArn.ForDocument(tenantId, documentId);
+
+        var enrolledCourseIds = _context.Set<Enrollment>()
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AsNoTracking()
+            .Where(e => e.TenantId == tenantId
+                && e.StudentId == studentId
+                && e.Status == EnrollmentStatus.Active
+                && (e.AccessExpiresOn == null || e.AccessExpiresOn > nowUtc))
+            .Select(e => e.CourseId);
+
+        var attachedToCurriculum = await _context.CourseAssets
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AsNoTracking()
+            .AnyAsync(a => a.TenantId == tenantId
+                && a.ResourceArn == documentArn
+                && a.State != CourseAssetState.Archived
+                && enrolledCourseIds.Contains(a.CourseId)
+                && _context.CurriculumResources.Any(r => r.CourseAssetId == a.Id), cancellationToken);
+
+        if (attachedToCurriculum)
+        {
+            return true;
+        }
+
+        return await _context.CourseOverviews
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AsNoTracking()
+            .AnyAsync(o => o.TenantId == tenantId
+                && o.CoverImageDocumentId == documentId
+                && enrolledCourseIds.Contains(o.CourseId), cancellationToken);
+    }
+
+    public async Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.EnrollmentAuditEntries
+            .AsNoTracking()
+            .Where(a => a.SubjectId == enrollmentId);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var entries = await query
+            .OrderByDescending(a => a.OccurredOn)
+            .ThenByDescending(a => a.Id)
+            .Skip((page - 1) * perPage)
+            .Take(perPage)
+            .Select(a => new EnrollmentAuditEntryDto(
+                a.Id,
+                a.EventKind.ToString(),
+                a.ActorId,
+                a.OccurredOn,
+                a.Metadata))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<EnrollmentAuditEntryDto>(entries, totalCount, page, perPage);
+    }
 
     public async Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default)
     {

@@ -36,6 +36,13 @@ public class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions
             userId = pinnedUserId.ToString();
         }
 
+        var authMethod = "TenantUser";
+        if (Context.Request.Headers.TryGetValue("X-Test-Auth-Method", out var pinnedAuthMethod)
+            && !string.IsNullOrWhiteSpace(pinnedAuthMethod))
+        {
+            authMethod = pinnedAuthMethod.ToString();
+        }
+
         var claims = new List<Claim>
         {
             new Claim(ClaimTypes.NameIdentifier, userId),
@@ -44,7 +51,7 @@ public class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions
             // access/playback-ticket mint endpoints resolve the caller through it (spec-34).
             new Claim(CustomClaimTypes.IdentityId, "test-identity"),
             new Claim("name", "Test User"),
-            new Claim("auth_method", "TenantUser"),
+            new Claim("auth_method", authMethod),
             new Claim("sid", Guid.NewGuid().ToString())
         };
 

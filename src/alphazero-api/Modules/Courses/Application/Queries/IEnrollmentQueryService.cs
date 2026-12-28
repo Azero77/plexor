@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Courses.Application.Courses.Queries.GetCourseView;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollmentAudit;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetStudentDashboard;
 using AlphaZero.Shared.Queries;
 
@@ -16,6 +17,14 @@ public interface IEnrollmentQueryService
 {
     /// <summary>Checkout eligibility: explicit tenant/course scope and effective access-window check.</summary>
     Task<bool> HasActiveEnrollmentAsync(Guid tenantId, Guid studentId, Guid courseId, DateTime nowUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Document download eligibility (T13 / ADR-0017 D2.6): active enrollment in any course referencing the document.</summary>
+    Task<bool> HasActiveEnrollmentForDocumentAsync(Guid tenantId, Guid studentId, Guid documentId, DateTime nowUtc,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Enrollment audit history (GET /courses/enrollments/{Id}/audit): newest first, paged, tenant-scoped.</summary>
+    Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
         CancellationToken cancellationToken = default);
 
     /// <summary>Support listing (GET /courses/enrollments): all statuses of one student, paged, tenant-scoped.</summary>

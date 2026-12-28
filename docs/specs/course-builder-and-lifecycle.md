@@ -172,7 +172,9 @@ doc://{public|private}/{documentId}?variantName={variantName}
 
 ## 7. Progress Tracking & Completion Logic
 
-### 7.1 Multi-Resource Lesson Evaluation
+### 7.1 Multi-Resource Lesson Evaluation *(Deferred past MVP — ADR-0016 D0.1)*
+> **Status:** Deferred past MVP per [ADR-0016 D0.1](../adr/0016-mvp-scope-boundaries.md). MVP tracks lesson completion strictly via the existing `VARBIT` bitmask (`POST /courses/enrollments/{EnrollmentId}/complete`) with no server-side video watch-progress sync, no ≥80% watch + quiz-pass completion gate, and no drop-off analytics.
+
 When an item contains multiple components (Video + Quiz):
 - Video watch threshold: `>= 80%` of duration.
 - Quiz: Student must receive a passing score.

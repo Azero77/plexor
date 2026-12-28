@@ -30,28 +30,53 @@ public class GetStudentDashboardSummary : Summary<GetStudentDashboardEndpoint>
         Description = "Returns a list of all active course enrollments for the student, grouped by the academy (tenant) they belong to.";
         Response<DashboardResponse>(200, "Dashboard retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:View permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Requires matching TenantUser identity)");
     }
 }
 
 public class GetStudentDashboardEndpoint : Endpoint<GetStudentDashboardRequest, DashboardResponse>
 {
     private readonly CoursesModule _module;
+    private readonly IAuthorizationContextProvider _authorizationContextProvider;
 
-    public GetStudentDashboardEndpoint(CoursesModule module)
+    public GetStudentDashboardEndpoint(
+        CoursesModule module,
+        IAuthorizationContextProvider authorizationContextProvider)
     {
         _module = module;
+        _authorizationContextProvider = authorizationContextProvider;
     }
 
     public override void Configure()
     {
         Get("/courses/dashboard/{StudentId}");
-        this.AccessControl("enrollments:View", req => ResourceArn.ForUser(req.StudentId));
         Description(d => d.WithTags("Enrollment"));
         Summary(new GetStudentDashboardSummary());
     }
+
     public override async Task HandleAsync(GetStudentDashboardRequest req, CancellationToken ct)
     {
+        var authResult = _authorizationContextProvider.Get(ct);
+        if (authResult.IsError || authResult.Value is null)
+        {
+            if (authResult.IsError && authResult.FirstError.Code == "Auth.Unauthenticated")
+            {
+                await Send.UnauthorizedAsync(ct);
+                return;
+            }
+
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
+        var caller = authResult.Value;
+        if (!string.Equals(caller.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase)
+            || caller.Id != req.StudentId)
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
         var query = new GetStudentDashboardQuery(req.StudentId);
         var result = await _module.Send(query, ct);
 

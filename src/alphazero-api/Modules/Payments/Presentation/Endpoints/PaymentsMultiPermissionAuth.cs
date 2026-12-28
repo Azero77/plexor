@@ -48,6 +48,7 @@ internal static class PaymentsMultiPermissionAuth
             {
                 Id = actorId,
                 TenantId = resourceTenantId ?? headerTenantId,
+                ResourceTenantId = resource.TenantIdString,
                 AuthenticationMethod = authMethod,
                 RequiredPermission = permission,
                 ResourcePath = resource.ResourcePath,

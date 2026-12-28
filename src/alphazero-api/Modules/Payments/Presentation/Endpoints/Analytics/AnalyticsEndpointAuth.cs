@@ -61,6 +61,7 @@ internal static class AnalyticsEndpointAuth
             {
                 Id = actorId,
                 TenantId = scopedTenantId,
+                ResourceTenantId = tenantArn.TenantIdString,
                 AuthenticationMethod = authMethod,
                 RequiredPermission = "payments:ViewAnalytics",
                 ResourcePath = tenantArn.ResourcePath,
@@ -77,6 +78,7 @@ internal static class AnalyticsEndpointAuth
         {
             Id = actorId,
             TenantId = headerTenantId,
+            ResourceTenantId = platformArn.TenantIdString,
             AuthenticationMethod = authMethod,
             RequiredPermission = "payments:ViewPlatformAnalytics",
             ResourcePath = platformArn.ResourcePath,
@@ -93,6 +95,7 @@ internal static class AnalyticsEndpointAuth
             {
                 Id = actorId,
                 TenantId = headerTenantId,
+                ResourceTenantId = platformArn.TenantIdString,
                 AuthenticationMethod = authMethod,
                 RequiredPermission = "payments:IssueRefund",
                 ResourcePath = platformArn.ResourcePath,

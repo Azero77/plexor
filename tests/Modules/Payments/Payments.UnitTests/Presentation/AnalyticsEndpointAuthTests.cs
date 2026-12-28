@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using AlphaZero.Modules.Payments.Presentation.Endpoints.Analytics;
 using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -133,6 +135,68 @@ public sealed class AnalyticsEndpointAuthTests
             httpContext, BuildStaffUser(), tenantId, allowImplicitTenantClaim: false, CancellationToken.None, allowIssueRefund: true);
         allowedWithFlag.IsError.Should().BeFalse();
         allowedWithFlag.Value.Should().Be(tenantId);
+    }
+
+    private sealed class StubTenantProvider(Guid? tenantId) : ITenantProvider
+    {
+        public Guid? GetTenant() => tenantId;
+    }
+
+    private sealed class RecordingEvaluator(params string[] allowed) : IPolicyEvaluatorService
+    {
+        private readonly HashSet<string> _allowed = new(allowed, StringComparer.Ordinal);
+        public List<AuthorizationContext> Evaluated { get; } = [];
+
+        public Task<ErrorOr<Success>> Authorize(AuthorizationContext context)
+        {
+            Evaluated.Add(context);
+            return Task.FromResult<ErrorOr<Success>>(
+                context.RequiredPermission is not null && _allowed.Contains(context.RequiredPermission)
+                    ? Result.Success
+                    : Error.Forbidden("Access.Denied", "Denied."));
+        }
+    }
+
+    [Fact]
+    public async Task Platform_analytics_and_refund_checks_preserve_global_ResourceTenantId_when_header_tenant_present()
+    {
+        var headerTenantId = Guid.CreateVersion7();
+        var scopedTenantId = Guid.CreateVersion7();
+        var evaluator = new RecordingEvaluator("payments:IssueRefund");
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Testing:BypassIAM"] = "false" })
+            .Build());
+        services.AddSingleton<IHostEnvironment>(new StubHostEnvironment(Environments.Production));
+        services.AddSingleton<IPolicyEvaluatorService>(evaluator);
+        services.AddSingleton<ITenantProvider>(new StubTenantProvider(headerTenantId));
+
+        var httpContext = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+
+        var result = await AnalyticsEndpointAuth.AuthorizeAndResolveTenantScopeAsync(
+            httpContext, BuildStaffUser(), scopedTenantId, allowImplicitTenantClaim: false, CancellationToken.None, allowIssueRefund: true);
+
+        result.IsError.Should().BeFalse();
+        evaluator.Evaluated.Should().HaveCount(3);
+
+        var academyCtx = evaluator.Evaluated[0];
+        academyCtx.RequiredPermission.Should().Be("payments:ViewAnalytics");
+        academyCtx.ResourceTenantId.Should().Be(scopedTenantId.ToString("D"));
+        ResourceArn.Create(academyCtx.ResourceType, academyCtx.ResourceTenantId!, academyCtx.ResourcePath).Value.Value
+            .Should().Be($"az:tenant:{scopedTenantId:D}:tenant/{scopedTenantId:D}");
+
+        foreach (var platformCtx in evaluator.Evaluated.Skip(1))
+        {
+            platformCtx.ResourceTenantId.Should().Be("global");
+            var tenantSegment = !string.IsNullOrWhiteSpace(platformCtx.ResourceTenantId)
+                ? platformCtx.ResourceTenantId
+                : platformCtx.TenantId?.ToString() ?? ResourceArn.GlobalTenant;
+            ResourceArn.Create(platformCtx.ResourceType, tenantSegment, platformCtx.ResourcePath).Value.Value
+                .Should().Be("az:platform:global:root");
+        }
+
+        evaluator.Evaluated.Select(e => e.RequiredPermission)
+            .Should().Equal("payments:ViewAnalytics", "payments:ViewPlatformAnalytics", "payments:IssueRefund");
     }
 
     private sealed class SelectiveEvaluator(params string[] allowed) : IPolicyEvaluatorService

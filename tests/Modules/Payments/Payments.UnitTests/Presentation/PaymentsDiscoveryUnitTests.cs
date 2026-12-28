@@ -5,6 +5,7 @@ using AlphaZero.Modules.Payments.Application.Settlements;
 using AlphaZero.Modules.Payments.Presentation.Endpoints;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Queries;
 using ErrorOr;
 using FluentAssertions;
@@ -24,6 +25,11 @@ public sealed class PaymentsDiscoveryUnitTests
         public string ApplicationName { get; set; } = "AlphaZero.Tests";
         public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class StubTenantProvider(Guid? tenantId) : ITenantProvider
+    {
+        public Guid? GetTenant() => tenantId;
     }
 
     private sealed class StubPolicyEvaluator(HashSet<string> allowedPermissions) : IPolicyEvaluatorService
@@ -134,6 +140,35 @@ public sealed class PaymentsDiscoveryUnitTests
             new Claim("principalId", Guid.CreateVersion7().ToString("D")),
             new Claim("type", "PlatformAdmin")
         ], "TestAuth"));
+
+    [Fact]
+    public async Task MultiPermissionAuth_preserves_global_ResourceTenantId_for_AppUrn_when_header_tenant_present()
+    {
+        var headerTenantId = Guid.CreateVersion7();
+        var (httpContext, evaluator) = BuildContext(Environments.Production, bypassIam: false, "payments:OpenReview");
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(httpContext.RequestServices.GetRequiredService<IConfiguration>());
+        services.AddSingleton<IHostEnvironment>(httpContext.RequestServices.GetRequiredService<IHostEnvironment>());
+        services.AddSingleton<IPolicyEvaluatorService>(evaluator);
+        services.AddSingleton<ITenantProvider>(new StubTenantProvider(headerTenantId));
+        httpContext.RequestServices = services.BuildServiceProvider();
+
+        var result = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
+            httpContext,
+            BuildStaffUser(),
+            [("payments:OpenReview", ResourceArn.AppUrn)],
+            CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        evaluator.Evaluated.Should().ContainSingle();
+        var ctx = evaluator.Evaluated[0];
+        ctx.ResourceTenantId.Should().Be("global");
+        var tenantSegment = !string.IsNullOrWhiteSpace(ctx.ResourceTenantId)
+            ? ctx.ResourceTenantId
+            : ctx.TenantId?.ToString() ?? ResourceArn.GlobalTenant;
+        ResourceArn.Create(ctx.ResourceType, tenantSegment, ctx.ResourcePath).Value.Value
+            .Should().Be("az:platform:global:root");
+    }
 
     [Fact]
     public async Task MultiPermissionAuth_allows_second_permission_when_first_is_denied()

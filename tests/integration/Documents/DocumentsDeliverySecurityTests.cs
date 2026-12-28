@@ -37,8 +37,12 @@ namespace Documents.Tests.Integration;
 
 public sealed class AllowAllTenantLifecycleGuard : ITenantLifecycleGuard
 {
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, ErrorOr.ErrorOr<ErrorOr.Success>> Overrides { get; } = new();
+
     public Task<ErrorOr.ErrorOr<ErrorOr.Success>> EnsureActiveAsync(Guid tenantId, CancellationToken ct = default)
-        => Task.FromResult<ErrorOr.ErrorOr<ErrorOr.Success>>(ErrorOr.Result.Success);
+        => Task.FromResult(Overrides.TryGetValue(tenantId, out var result)
+            ? result
+            : ErrorOr.Result.Success);
 }
 
 public sealed class HeaderTenantProvider(IHttpContextAccessor accessor) : ITenantProvider
@@ -401,5 +405,59 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
         privItem.GetProperty("isPublic").GetBoolean().Should().BeFalse();
         privItem.GetProperty("type").GetString().Should().Be("Pdf");
         privItem.GetProperty("publicUrl").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task SuspendedTenant_BlocksMinimalApiDocumentsAndPrivateDownload_ButAllowsPublicDownload()
+    {
+        var tenantId = Guid.NewGuid();
+        var adminId = await SeedPrincipalWithManagedPolicyAsync(tenantId, "TenantAdminAccess");
+        var publicDoc = await SeedDocumentAsync(tenantId, "Public Image", "png", isPublic: true);
+        var privateDoc = await SeedDocumentAsync(tenantId, "Private PDF", "pdf", isPublic: false);
+
+        var guard = (AllowAllTenantLifecycleGuard)_factory.Services.GetRequiredService<ITenantLifecycleGuard>();
+        guard.Overrides[tenantId] = TenantLifecycleErrors.Suspended;
+        try
+        {
+            var client = CreateActorClient(tenantId, adminId, nameof(AuthenticationMethod.Principal));
+
+            (await client.GetAsync("/api/documents")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await client.GetAsync($"/api/documents/{privateDoc.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await client.GetAsync($"/documents/{privateDoc.Id}/download-url")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+            var anonClient = _factory.CreateClient();
+            (await anonClient.GetAsync($"/documents/{publicDoc.Id}/download-url")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            guard.Overrides.TryRemove(tenantId, out _);
+        }
+    }
+
+    [Fact]
+    public async Task DeactivatedTenant_Returns404OnMinimalApiDocumentsAndPrivateDownload_ButAllowsPublicDownload()
+    {
+        var tenantId = Guid.NewGuid();
+        var adminId = await SeedPrincipalWithManagedPolicyAsync(tenantId, "TenantAdminAccess");
+        var publicDoc = await SeedDocumentAsync(tenantId, "Public Image", "png", isPublic: true);
+        var privateDoc = await SeedDocumentAsync(tenantId, "Private PDF", "pdf", isPublic: false);
+
+        var guard = (AllowAllTenantLifecycleGuard)_factory.Services.GetRequiredService<ITenantLifecycleGuard>();
+        guard.Overrides[tenantId] = TenantLifecycleErrors.NotFound;
+        try
+        {
+            var client = CreateActorClient(tenantId, adminId, nameof(AuthenticationMethod.Principal));
+
+            (await client.GetAsync("/api/documents")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"/api/documents/{privateDoc.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"/documents/{privateDoc.Id}/download-url")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+            var anonClient = _factory.CreateClient();
+            (await anonClient.GetAsync($"/documents/{publicDoc.Id}/download-url")).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            guard.Overrides.TryRemove(tenantId, out _);
+        }
     }
 }

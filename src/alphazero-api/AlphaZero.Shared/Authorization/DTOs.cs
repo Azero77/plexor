@@ -1,5 +1,6 @@
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Tenats;
+using AlphaZero.Shared.Presentation.Extensions;
 using ErrorOr;
 using FastEndpoints;
 using MediatR;
@@ -75,6 +76,13 @@ public static class EndpointExtensions
         if (env is not null && (env.IsDevelopment() || env.IsEnvironment("Testing")) &&
             config is not null && config.GetValue<bool>("Testing:BypassIAM"))
         {
+            var bypassLifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(httpContext, httpContext.RequestAborted);
+            if (bypassLifecycleFailure is not null)
+            {
+                var body = UnifiedErrorBody.From(bypassLifecycleFailure.Value.Errors, bypassLifecycleFailure.Value.StatusCode);
+                return Results.Json(body, statusCode: bypassLifecycleFailure.Value.StatusCode);
+            }
+
             return await next(invocationContext);
         }
 
@@ -102,6 +110,13 @@ public static class EndpointExtensions
         if (result.IsError)
         {
             return Results.Forbid();
+        }
+
+        var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(httpContext, httpContext.RequestAborted);
+        if (lifecycleFailure is not null)
+        {
+            var body = UnifiedErrorBody.From(lifecycleFailure.Value.Errors, lifecycleFailure.Value.StatusCode);
+            return Results.Json(body, statusCode: lifecycleFailure.Value.StatusCode);
         }
 
         return await next(invocationContext);

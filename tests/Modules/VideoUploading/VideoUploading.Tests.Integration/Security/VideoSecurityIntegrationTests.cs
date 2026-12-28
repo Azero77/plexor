@@ -76,7 +76,9 @@ public sealed class VideoSecurityApiFactory : WebApplicationFactory<Program>, IA
 
             // Non-Tenants integration tests use synthetic TenantIds without seeding Tenants rows.
             services.RemoveAll<AlphaZero.Shared.Authorization.ITenantLifecycleGuard>();
-            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard, VideoUploading.Tests.Integration.Abstractions.AllowAllTenantLifecycleGuard>();
+            services.AddSingleton<ConfigurableTenantLifecycleGuard>();
+            services.AddSingleton<AlphaZero.Shared.Authorization.ITenantLifecycleGuard>(
+                sp => sp.GetRequiredService<ConfigurableTenantLifecycleGuard>());
 
             services.AddSingleton(new Aspire.Shared.AWSResources
             {
@@ -316,4 +318,60 @@ public sealed class VideoSecurityIntegrationTests : IClassFixture<VideoSecurityA
         var resp = await anonClient.PostAsync("/hubs/video-progress/negotiate?negotiateVersion=1", content: null);
         resp.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
+
+    [Fact]
+    public async Task SuspendedTenant_BlocksVideoMinimalApiAndStreamingInfoWith403()
+    {
+        var tenantId = Guid.NewGuid();
+        var videoId = await SeedVideoAsync(tenantId, encryptionMethod: "None");
+        var adminId = await SeedPrincipalWithManagedPolicyAsync(tenantId, "TenantAdminAccess");
+
+        var guard = _factory.Services.GetRequiredService<ConfigurableTenantLifecycleGuard>();
+        guard.Overrides[tenantId] = TenantLifecycleErrors.Suspended;
+        try
+        {
+            var client = CreateActorClient(tenantId, adminId);
+
+            (await client.GetAsync("/api/video-uploading/debug/videos")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await client.GetAsync($"/api/video-uploading/debug/videos/{videoId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await client.GetAsync($"/api/video/{videoId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+        finally
+        {
+            guard.Overrides.TryRemove(tenantId, out _);
+        }
+    }
+
+    [Fact]
+    public async Task DeactivatedTenant_BlocksVideoMinimalApiAndStreamingInfoWith404()
+    {
+        var tenantId = Guid.NewGuid();
+        var videoId = await SeedVideoAsync(tenantId, encryptionMethod: "None");
+        var adminId = await SeedPrincipalWithManagedPolicyAsync(tenantId, "TenantAdminAccess");
+
+        var guard = _factory.Services.GetRequiredService<ConfigurableTenantLifecycleGuard>();
+        guard.Overrides[tenantId] = TenantLifecycleErrors.NotFound;
+        try
+        {
+            var client = CreateActorClient(tenantId, adminId);
+
+            (await client.GetAsync("/api/video-uploading/debug/videos")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"/api/video-uploading/debug/videos/{videoId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"/api/video/{videoId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            guard.Overrides.TryRemove(tenantId, out _);
+        }
+    }
+}
+
+public sealed class ConfigurableTenantLifecycleGuard : ITenantLifecycleGuard
+{
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, ErrorOr.ErrorOr<ErrorOr.Success>> Overrides { get; } = new();
+
+    public Task<ErrorOr.ErrorOr<ErrorOr.Success>> EnsureActiveAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult(Overrides.TryGetValue(tenantId, out var result)
+            ? result
+            : ErrorOr.Result.Success);
 }

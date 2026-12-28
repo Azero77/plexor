@@ -106,6 +106,20 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
                     return;
                 }
 
+                var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
+                    HttpContext,
+                    ct,
+                    checkExemptions: false,
+                    tenantIdOverride: tenantId.Value);
+                if (lifecycleFailure is not null)
+                {
+                    await this.SendErrorResponseAsync(
+                        lifecycleFailure.Value.Errors,
+                        lifecycleFailure.Value.StatusCode,
+                        ct);
+                    return;
+                }
+
                 if (tenantId.Value != accessInfo.TenantId)
                 {
                     await Send.NotFoundAsync(ct);
@@ -132,6 +146,28 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
                         await Send.ForbiddenAsync(ct);
                         return;
                     }
+                }
+            }
+            else
+            {
+                var lifecycleTenantId = _tenantProvider.GetTenant();
+                if (lifecycleTenantId is null || lifecycleTenantId == Guid.Empty)
+                {
+                    lifecycleTenantId = accessInfo.TenantId;
+                }
+
+                var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
+                    HttpContext,
+                    ct,
+                    checkExemptions: false,
+                    tenantIdOverride: lifecycleTenantId.Value);
+                if (lifecycleFailure is not null)
+                {
+                    await this.SendErrorResponseAsync(
+                        lifecycleFailure.Value.Errors,
+                        lifecycleFailure.Value.StatusCode,
+                        ct);
+                    return;
                 }
             }
         }

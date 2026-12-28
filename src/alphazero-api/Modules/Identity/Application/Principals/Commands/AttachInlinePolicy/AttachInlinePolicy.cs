@@ -69,11 +69,17 @@ public sealed class AttachInlinePolicyCommandHandler : IRequestHandler<AttachInl
         }
 
         var targetResources = request.Statements.SelectMany(s => s.Resources).ToList();
+        var hasPlatformAction = request.Statements
+            .SelectMany(s => s.Actions)
+            .Any(action => PermissionRegistry.All.Any(p =>
+                p.Scope == PermissionScope.Platform &&
+                AuthorizationHelper.IsActionMatched(p.Name, action)));
         var evalResult = _permissionEvaluatorResolver.EvaluateIfRegistered(new PermissionEvaluationRequest(
             Permissions.Identity.ManagePrincipals.Name,
             callerScope,
             tenantId.Value,
-            TargetResources: targetResources));
+            TargetResources: targetResources,
+            IsPlatformPolicy: hasPlatformAction));
         if (evalResult.IsError)
             return evalResult.Errors;
 

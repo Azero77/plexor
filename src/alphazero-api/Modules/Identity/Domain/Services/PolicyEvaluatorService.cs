@@ -175,19 +175,6 @@ public class PrincipalUserAuthorizationStrategy : IAuthorizationStrategy
     }
 }
 
-file static class PolicyTargetArnHelper
-{
-    public static string ResolveTenantSegment(AuthorizationContext context)
-    {
-        if (!string.IsNullOrWhiteSpace(context.ResourceTenantId))
-            return context.ResourceTenantId;
-
-        return context.TenantId is null || context.TenantId == Guid.Empty
-            ? ResourceArn.GlobalTenant
-            : context.TenantId.Value.ToString();
-    }
-}
-
 public static class AuthorizationHelper
 {
     public static bool IsActionMatched(string requiredPermission, string givenAction)

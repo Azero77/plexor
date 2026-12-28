@@ -76,11 +76,10 @@ public static class EndpointExtensions
         if (env is not null && (env.IsDevelopment() || env.IsEnvironment("Testing")) &&
             config is not null && config.GetValue<bool>("Testing:BypassIAM"))
         {
-            var bypassLifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(httpContext, httpContext.RequestAborted);
+            var bypassLifecycleFailure = await CheckTenantLifecycleAsync(httpContext);
             if (bypassLifecycleFailure is not null)
             {
-                var body = UnifiedErrorBody.From(bypassLifecycleFailure.Value.Errors, bypassLifecycleFailure.Value.StatusCode);
-                return Results.Json(body, statusCode: bypassLifecycleFailure.Value.StatusCode);
+                return bypassLifecycleFailure;
             }
 
             return await next(invocationContext);
@@ -112,14 +111,25 @@ public static class EndpointExtensions
             return Results.Forbid();
         }
 
-        var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(httpContext, httpContext.RequestAborted);
+        var lifecycleFailure = await CheckTenantLifecycleAsync(httpContext);
         if (lifecycleFailure is not null)
         {
-            var body = UnifiedErrorBody.From(lifecycleFailure.Value.Errors, lifecycleFailure.Value.StatusCode);
-            return Results.Json(body, statusCode: lifecycleFailure.Value.StatusCode);
+            return lifecycleFailure;
         }
 
         return await next(invocationContext);
+    }
+
+    private static async Task<IResult?> CheckTenantLifecycleAsync(HttpContext httpContext)
+    {
+        var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(httpContext, httpContext.RequestAborted);
+        if (lifecycleFailure is null)
+        {
+            return null;
+        }
+
+        var body = UnifiedErrorBody.From(lifecycleFailure.Value.Errors, lifecycleFailure.Value.StatusCode);
+        return Results.Json(body, statusCode: lifecycleFailure.Value.StatusCode);
     }
 }
 

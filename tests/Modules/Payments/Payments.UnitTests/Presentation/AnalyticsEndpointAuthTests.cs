@@ -188,9 +188,7 @@ public sealed class AnalyticsEndpointAuthTests
         foreach (var platformCtx in evaluator.Evaluated.Skip(1))
         {
             platformCtx.ResourceTenantId.Should().Be("global");
-            var tenantSegment = !string.IsNullOrWhiteSpace(platformCtx.ResourceTenantId)
-                ? platformCtx.ResourceTenantId
-                : platformCtx.TenantId?.ToString() ?? ResourceArn.GlobalTenant;
+            var tenantSegment = PolicyTargetArnHelper.ResolveTenantSegment(platformCtx);
             ResourceArn.Create(platformCtx.ResourceType, tenantSegment, platformCtx.ResourcePath).Value.Value
                 .Should().Be("az:platform:global:root");
         }

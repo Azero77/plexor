@@ -38,7 +38,7 @@ public sealed class TenantLifecyclePreprocessor : IGlobalPreProcessor
         if (globalRequirement is not null && IsPlatformResource(globalRequirement, context.Request))
             return;
 
-        var lifecycleFailure = await CheckAsync(httpContext, ct, request: context.Request);
+        var lifecycleFailure = await CheckAsync(httpContext, ct, request: context.Request, checkExemptions: false);
         if (lifecycleFailure is not null)
         {
             var body = UnifiedErrorBody.From(lifecycleFailure.Value.Errors, lifecycleFailure.Value.StatusCode);

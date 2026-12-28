@@ -163,9 +163,7 @@ public sealed class PaymentsDiscoveryUnitTests
         evaluator.Evaluated.Should().ContainSingle();
         var ctx = evaluator.Evaluated[0];
         ctx.ResourceTenantId.Should().Be("global");
-        var tenantSegment = !string.IsNullOrWhiteSpace(ctx.ResourceTenantId)
-            ? ctx.ResourceTenantId
-            : ctx.TenantId?.ToString() ?? ResourceArn.GlobalTenant;
+        var tenantSegment = PolicyTargetArnHelper.ResolveTenantSegment(ctx);
         ResourceArn.Create(ctx.ResourceType, tenantSegment, ctx.ResourcePath).Value.Value
             .Should().Be("az:platform:global:root");
     }

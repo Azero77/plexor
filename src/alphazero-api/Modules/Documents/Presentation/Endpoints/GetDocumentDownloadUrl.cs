@@ -106,17 +106,8 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
                     return;
                 }
 
-                var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
-                    HttpContext,
-                    ct,
-                    checkExemptions: false,
-                    tenantIdOverride: tenantId.Value);
-                if (lifecycleFailure is not null)
+                if (await RejectIfTenantInactiveAsync(tenantId.Value, ct))
                 {
-                    await this.SendErrorResponseAsync(
-                        lifecycleFailure.Value.Errors,
-                        lifecycleFailure.Value.StatusCode,
-                        ct);
                     return;
                 }
 
@@ -156,17 +147,8 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
                     lifecycleTenantId = accessInfo.TenantId;
                 }
 
-                var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
-                    HttpContext,
-                    ct,
-                    checkExemptions: false,
-                    tenantIdOverride: lifecycleTenantId.Value);
-                if (lifecycleFailure is not null)
+                if (await RejectIfTenantInactiveAsync(lifecycleTenantId.Value, ct))
                 {
-                    await this.SendErrorResponseAsync(
-                        lifecycleFailure.Value.Errors,
-                        lifecycleFailure.Value.StatusCode,
-                        ct);
                     return;
                 }
             }
@@ -182,5 +164,22 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
         }
 
         await Send.OkAsync(result.Value, ct);
+    }
+
+    private async Task<bool> RejectIfTenantInactiveAsync(Guid tenantId, CancellationToken ct)
+    {
+        var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
+            HttpContext,
+            ct,
+            checkExemptions: false,
+            tenantIdOverride: tenantId);
+        if (lifecycleFailure is null)
+            return false;
+
+        await this.SendErrorResponseAsync(
+            lifecycleFailure.Value.Errors,
+            lifecycleFailure.Value.StatusCode,
+            ct);
+        return true;
     }
 }

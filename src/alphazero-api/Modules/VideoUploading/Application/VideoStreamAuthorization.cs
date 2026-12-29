@@ -14,8 +14,9 @@ internal static class VideoStreamAuthorization
         Guid? courseId,
         AuthorizationContext? context,
         IPlaybackTicketSigner ticketSigner,
-        IPolicyEvaluatorService policyEvaluator,
-        ITenantProvider tenantProvider)
+        ResourceAuthorizationService resourceAuthorization,
+        ITenantProvider tenantProvider,
+        CancellationToken cancellationToken = default)
     {
         if (!string.IsNullOrWhiteSpace(ticket))
         {
@@ -39,7 +40,7 @@ internal static class VideoStreamAuthorization
             ? ResourceArn.ForCourseVideo(tenantId.Value, videoId, courseId.Value)
             : ResourceArn.ForVideo(tenantId.Value, videoId);
 
-        var authResult = await policyEvaluator.Authorize(context.ForResource("video:Stream", arn));
+        var authResult = await resourceAuthorization.AuthorizeAsync("video:Stream", arn, cancellationToken);
         return authResult.IsError ? authResult.Errors : Result.Success;
     }
 }

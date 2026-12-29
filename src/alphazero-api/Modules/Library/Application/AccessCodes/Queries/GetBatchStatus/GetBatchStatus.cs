@@ -23,8 +23,7 @@ public class GetBatchStatusQueryValidator : AbstractValidator<GetBatchStatusQuer
 public sealed class GetBatchStatusQueryHandler(
     ILibraryQueryService queryService,
     ITenantProvider tenantProvider,
-    IPolicyEvaluatorService? policyEvaluatorService = null,
-    IAuthorizationContextProvider? authorizationContextProvider = null)
+    ResourceAuthorizationService? resourceAuthorizationService = null)
     : IRequestHandler<GetBatchStatusQuery, ErrorOr<BatchStatusDto>>
 {
     public async Task<ErrorOr<BatchStatusDto>> Handle(
@@ -43,30 +42,17 @@ public sealed class GetBatchStatusQueryHandler(
             return Error.NotFound("Batch.NotFound", $"Access code batch '{request.BatchId}' does not exist.");
         }
 
-        if (policyEvaluatorService != null)
+        if (resourceAuthorizationService is not null)
         {
-            var baseContext = authorizationContextProvider?.CurrentAuthorizationContext;
-            if (baseContext is null && authorizationContextProvider is not null)
-            {
-                // Endpoint intentionally omits tenant-level AccessControl; resolve ambient context lazily.
-                var ctxResult = authorizationContextProvider.Get(cancellationToken);
-                if (ctxResult.IsError)
-                {
-                    return ctxResult.Errors;
-                }
-                baseContext = ctxResult.Value;
-            }
-            if (baseContext is null)
-            {
-                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
-            }
             var resourceArn = batch.LibraryId.HasValue
                 ? ResourceArn.ForLibrary(tenantId.Value, batch.LibraryId.Value)
                 : ResourceArn.ForTenant(tenantId.Value);
-            var authResult = await policyEvaluatorService.Authorize(baseContext.ForResource("library:Audit", resourceArn));
+            var authResult = await resourceAuthorizationService.AuthorizeAsync("library:Audit", resourceArn, cancellationToken);
             if (authResult.IsError)
             {
-                return authResult.Errors;
+                return authResult.FirstError.Code == "Auth.Unauthenticated"
+                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
+                    : authResult.Errors;
             }
         }
 

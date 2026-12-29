@@ -66,6 +66,8 @@ All statements below have `"Effect": true` (allow).
 ### `CourseWorkerAccess` (`...0014`, `TenantAssignable`)
 - **Actions**: `courses:Create`, `courses:Edit`, `courses:View`, `courses:Submit`, `courses.overview:Manage`, `enrollments:Manage`, `subjects:List`, `subjects:View`, `video:Upload`, `video:Edit`, `video:List`, `video:View`, `assessments:Create`, `assessments:Edit`, `assessments:View`, `documents:Upload`, `documents:View`, `content:read`
 
+> **Direct `video:Stream` policy decision:** `video:Stream` without a playback ticket is intentionally restricted to `TenantCourseManagerAccess` (`video:*`) and `SuperAdminAccess` (`*`). `TeacherAccess`, `CourseWorkerAccess`, and `TenantAdminAccess` do not receive blanket `video:Stream`; staff with `courses:Edit` or `courses:Approve` preview course videos via short-lived playback tickets issued by `IssuePlaybackTicket` (`AuthorizeAnyAsync`).
+
 ### `LibraryManagerAccess` (`...0015`, `TenantAssignable`)
 - **Actions**: `library:*`, `courses:View`, `subjects:List`, `subjects:View`
 

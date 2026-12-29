@@ -23,48 +23,16 @@ public class GetVideoKeyPreRequestHandler : IPreRequestHandler<GetVideoKeyQuery>
         _tenantProvider = tenantProvider;
     }
 
-    public async Task<ErrorOr<Success>> PreHandle(
+    public Task<ErrorOr<Success>> PreHandle(
         GetVideoKeyQuery request,
         AuthorizationContext? context,
-        CancellationToken cancellationToken)
-    {
-        // 1. If Ticket is provided, verify ticket (<0.05ms pure CPU crypto)
-        if (!string.IsNullOrWhiteSpace(request.Ticket))
-        {
-            if (!_ticketSigner.TryVerifyTicket(request.Ticket, out var payload, out var error))
-            {
-                return Error.Forbidden("Ticket.InvalidOrExpired", error ?? "Playback ticket is invalid or expired.");
-            }
-
-            if (payload is null || payload.VideoId != request.VideoId)
-            {
-                return Error.Forbidden("Ticket.VideoMismatch", "Ticket video ID does not match the requested video.");
-            }
-
-            return Result.Success;
-        }
-
-        // 2. Fallback to IAM policy evaluation for teachers / administrators
-        if (context is null)
-        {
-            return Error.Unauthorized("Identity.Unauthorized", "User is not authenticated.");
-        }
-
-        var tenantId = context.TenantId ?? _tenantProvider.GetTenant();
-        if (tenantId is null || tenantId == Guid.Empty)
-        {
-            return Error.Unauthorized("Identity.Unauthorized", "Tenant context missing.");
-        }
-
-        var arn = ResourceArn.ForVideo(tenantId.Value, request.VideoId);
-        var targetContext = context.ForResource("video:Stream", arn);
-        var authResult = await _policyEvaluator.Authorize(targetContext);
-
-        if (authResult.IsError)
-        {
-            return authResult.Errors;
-        }
-
-        return Result.Success;
-    }
+        CancellationToken cancellationToken) =>
+        VideoStreamAuthorization.AuthorizeAsync(
+            request.VideoId,
+            request.Ticket,
+            courseId: null,
+            context,
+            _ticketSigner,
+            _policyEvaluator,
+            _tenantProvider);
 }

@@ -91,7 +91,7 @@ Per ADR-0016 P1, Keycloak owns Global/`TenantUser` authentication and passwords;
 ### D2.6 — Documents scoping, public delivery & download contract (Option A)
 - `GET /documents/{DocumentId}/download-url`:
   - Allows **anonymous** access when `doc.IsPublic == true` (returns public CDN URL; tenant optional/resolved from document).
-  - For private documents (`doc.IsPublic == false`), requires either **staff** (`documents:View` / `content:read`) **OR** an **active enrollment** in a course referencing that document (no tenant-wide student access to other courses' PDFs). Grant `content:read` to `TenantAdminAccess`.
+  - For private documents (`doc.IsPublic == false`), requires either **staff** (`documents:View`) **OR** an **active enrollment** in a course referencing that document (no tenant-wide student access to other courses' PDFs). _(Update #152: redundant `content:read` fallback was collapsed into `documents:View` because every seeded policy granting `content:read` already grants `documents:View` or `documents:*`.)_
   - Supports `variant=original` (defaulting to source S3 key when omitted or no processed variant exists) and derives filename extension + `Content-Type` from `doc.FileType` (never hardcodes `.webp`). Route path `/documents/{DocumentId}/download-url` is unchanged.
 - `GET /api/documents` is **staff-only** (remove `documents:View` from `StudentAccess`) and adds `status`, `isPublic`, `type`, and `publicUrl?` to `DocumentSummaryResponse` (and `publicUrl?` to `DocumentDetailsResponse`).
 

@@ -37,27 +37,28 @@ public sealed class GetEnrollmentQueryAuthorizer : IQueryAuthorizer<GetEnrollmen
 {
     public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
 
-    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+    public PermissionRequirement? GetPreReadRequirement(
         GetEnrollmentQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
+            ? new PermissionRequirement(EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
             : null;
 
     public Guid? GetResourceTenantId(EnrollmentDto response) => response.TenantId;
 
-    public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(
+    public PermissionRequirement? GetPostReadStaffRequirement(
         EnrollmentDto response,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
+            ? new PermissionRequirement(EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
             : null;
 
     public bool CanAccessLoadedResource(
         GetEnrollmentQuery request,
         EnrollmentDto response,
-        AuthorizationContext context) =>
-        string.Equals(context.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase)
+        AuthorizationContext? context) =>
+        context is not null
+        && string.Equals(context.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase)
         && context.TenantId is { } tenantId
         && tenantId != Guid.Empty
         && response.StudentId == context.Id;

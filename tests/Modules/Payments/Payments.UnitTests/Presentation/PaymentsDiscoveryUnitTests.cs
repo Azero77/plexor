@@ -122,7 +122,7 @@ public sealed class PaymentsDiscoveryUnitTests
 
         var result = await evaluator.AuthorizeAnyAsync(
             BuildBaseContext(headerTenantId),
-            [("payments:OpenReview", ResourceArn.AppUrn)],
+            [new PermissionRequirement("payments:OpenReview", ResourceArn.AppUrn)],
             CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -141,7 +141,10 @@ public sealed class PaymentsDiscoveryUnitTests
 
         var result = await evaluator.AuthorizeAnyAsync(
             BuildBaseContext(),
-            [("payments:OpenReview", ResourceArn.AppUrn), ("payments:AdjustLedger", ResourceArn.AppUrn)],
+            [
+                new PermissionRequirement("payments:OpenReview", ResourceArn.AppUrn),
+                new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn)
+            ],
             CancellationToken.None);
 
         result.IsError.Should().BeFalse();

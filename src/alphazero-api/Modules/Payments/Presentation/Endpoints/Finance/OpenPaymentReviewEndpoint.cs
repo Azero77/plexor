@@ -39,12 +39,12 @@ public sealed class OpenPaymentReviewEndpoint(PaymentsModule module)
             var openReviewResource = req.TenantId is { } t && t != Guid.Empty
                 ? ResourceArn.ForTenant(t)
                 : ResourceArn.AppUrn;
-            var requirements = new List<(string Permission, ResourceArn Resource)>
+            var requirements = new List<PermissionRequirement>
             {
-                ("payments:OpenReview", openReviewResource)
+                new("payments:OpenReview", openReviewResource)
             };
             if (string.Equals(req.Type?.Trim(), "ManualCorrection", StringComparison.OrdinalIgnoreCase))
-                requirements.Add(("payments:AdjustLedger", ResourceArn.AppUrn));
+                requirements.Add(new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn));
             return requirements;
         });
         Description(d => d.WithTags("Payments - Finance Review"));

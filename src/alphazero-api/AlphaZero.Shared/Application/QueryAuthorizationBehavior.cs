@@ -10,18 +10,17 @@ namespace AlphaZero.Shared.Application;
 public enum NotFoundPolicy
 {
     MaskAsForbidden,
-    MaskAsNotFound,
-    PassThroughNotFound
+    MaskAsNotFound
 }
 
 public interface IQueryAuthorizer<in TRequest, in TResponse>
 {
     bool AllowAnonymous => false;
     NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
-    (string Permission, ResourceArn Resource)? GetPreReadRequirement(TRequest request, AuthorizationContext context) => null;
+    PermissionRequirement? GetPreReadRequirement(TRequest request, AuthorizationContext context) => null;
     Guid? GetResourceTenantId(TResponse response) => null;
-    (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(TResponse response, AuthorizationContext context) => null;
-    bool CanAccessLoadedResource(TRequest request, TResponse response, AuthorizationContext context) => false;
+    PermissionRequirement? GetPostReadStaffRequirement(TResponse response, AuthorizationContext context) => null;
+    bool CanAccessLoadedResource(TRequest request, TResponse response, AuthorizationContext? context) => false;
 }
 
 public sealed class QueryAuthorizationBehavior<TRequest, TResponse>(
@@ -64,8 +63,7 @@ public sealed class QueryAuthorizationBehavior<TRequest, TResponse>(
         var result = await next(cancellationToken);
         if (result.IsError)
         {
-            if (result.Errors.Any(e => e.Type == ErrorType.NotFound)
-                && authorizer.NotFoundPolicy != NotFoundPolicy.PassThroughNotFound)
+            if (result.Errors.Any(e => e.Type == ErrorType.NotFound))
             {
                 return Deny(authorizer.NotFoundPolicy);
             }
@@ -89,7 +87,7 @@ public sealed class QueryAuthorizationBehavior<TRequest, TResponse>(
             }
         }
 
-        if (authorizer.CanAccessLoadedResource(request, result.Value, context!))
+        if (authorizer.CanAccessLoadedResource(request, result.Value, context))
             return result;
 
         return Deny(authorizer.NotFoundPolicy);

@@ -7,9 +7,7 @@ using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion.Internal;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using System.Security.Claims;
 
 namespace AlphaZero.Shared.Authorization;
@@ -17,7 +15,7 @@ namespace AlphaZero.Shared.Authorization;
 
 public delegate ResourceArn GlobalResourceArnResolver(object request);
 public delegate ResourceArn TenantScopedResourceArnResolver(object request, Guid TenantId);
-public delegate IReadOnlyList<(string Permission, ResourceArn Resource)> AccessControlAnyResolver(object request, Guid? tenantId);
+public delegate IReadOnlyList<PermissionRequirement> AccessControlAnyResolver(object request, Guid? tenantId);
 public record GlobalAccessControlRequirement(string Action, GlobalResourceArnResolver resourceArnFactory);
 public record AccessControlWithTenantRequirement(string Action, TenantScopedResourceArnResolver resourceArnFactory);
 public record AccessControlAnyRequirement(AccessControlAnyResolver RequirementsFactory);
@@ -31,25 +29,25 @@ public static class EndpointExtensions
 
     public static void AccessControlAny<TRequest>(
         this Endpoint<TRequest> endpoint,
-        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements)
+        IReadOnlyList<PermissionRequirement> requirements)
         where TRequest : notnull =>
         endpoint.Definition.Metadata(new AccessControlAnyRequirement((_, _) => requirements));
 
     public static void AccessControlAny<TRequest, TResponse>(
         this Endpoint<TRequest, TResponse> endpoint,
-        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements)
+        IReadOnlyList<PermissionRequirement> requirements)
         where TRequest : notnull =>
         endpoint.Definition.Metadata(new AccessControlAnyRequirement((_, _) => requirements));
 
     public static void AccessControlAny<TRequest>(
         this Endpoint<TRequest> endpoint,
-        Func<TRequest, Guid?, IReadOnlyList<(string Permission, ResourceArn Resource)>> requirementsFactory)
+        Func<TRequest, Guid?, IReadOnlyList<PermissionRequirement>> requirementsFactory)
         where TRequest : notnull =>
         endpoint.Definition.Metadata(new AccessControlAnyRequirement((req, tenantId) => requirementsFactory((TRequest)req, tenantId)));
 
     public static void AccessControlAny<TRequest, TResponse>(
         this Endpoint<TRequest, TResponse> endpoint,
-        Func<TRequest, Guid?, IReadOnlyList<(string Permission, ResourceArn Resource)>> requirementsFactory)
+        Func<TRequest, Guid?, IReadOnlyList<PermissionRequirement>> requirementsFactory)
         where TRequest : notnull =>
         endpoint.Definition.Metadata(new AccessControlAnyRequirement((req, tenantId) => requirementsFactory((TRequest)req, tenantId)));
     public static void AccessControl<TRequest>(this Endpoint<TRequest> endpoint, string action, Func<TRequest, ResourceArn> resourceArnFactory)
@@ -100,20 +98,6 @@ public static class EndpointExtensions
         EndpointFilterDelegate next)
     {
         var httpContext = invocationContext.HttpContext;
-        var config = httpContext.RequestServices.GetService<IConfiguration>();
-        var env = httpContext.RequestServices.GetService<IHostEnvironment>();
-
-        if (env is not null && (env.IsDevelopment() || env.IsEnvironment("Testing")) &&
-            config is not null && config.GetValue<bool>("Testing:BypassIAM"))
-        {
-            var bypassLifecycleFailure = await CheckTenantLifecycleAsync(httpContext);
-            if (bypassLifecycleFailure is not null)
-            {
-                return bypassLifecycleFailure;
-            }
-
-            return await next(invocationContext);
-        }
 
         if (httpContext.User?.Identity?.IsAuthenticated != true)
         {

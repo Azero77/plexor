@@ -25,9 +25,9 @@ public sealed class ListLedgerAccountsEndpoint(PaymentsModule module)
     {
         Get("/payments/ledger-accounts");
         this.AccessControlAny([
-            ("payments:RecordSettlement", ResourceArn.AppUrn),
-            ("payments:AdjustLedger", ResourceArn.AppUrn),
-            ("payments:OpenReview", ResourceArn.AppUrn)
+            new PermissionRequirement("payments:RecordSettlement", ResourceArn.AppUrn),
+            new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn),
+            new PermissionRequirement("payments:OpenReview", ResourceArn.AppUrn)
         ]);
         Description(d => d.WithTags("Payments - Finance Review"));
         Summary(s =>

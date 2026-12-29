@@ -47,9 +47,9 @@ public sealed class ResourceAuthorizationAndAccessControlAnyTests
         var result = await ((IPolicyEvaluatorService)evaluator).AuthorizeAnyAsync(
             baseContext,
             [
-                ("payments:ManageProviders", ResourceArn.AppUrn),
-                ("payments:OpenReview", tenantArn),
-                ("payments:AdjustLedger", ResourceArn.AppUrn)
+                new PermissionRequirement("payments:ManageProviders", ResourceArn.AppUrn),
+                new PermissionRequirement("payments:OpenReview", tenantArn),
+                new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn)
             ]);
 
         result.IsError.Should().BeFalse();
@@ -74,7 +74,10 @@ public sealed class ResourceAuthorizationAndAccessControlAnyTests
 
         var deniedResult = await ((IPolicyEvaluatorService)evaluator).AuthorizeAnyAsync(
             baseContext,
-            [("payments:OpenReview", ResourceArn.AppUrn), ("payments:AdjustLedger", ResourceArn.AppUrn)]);
+            [
+                new PermissionRequirement("payments:OpenReview", ResourceArn.AppUrn),
+                new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn)
+            ]);
         deniedResult.IsError.Should().BeTrue();
         deniedResult.FirstError.Code.Should().Be("Access.Denied");
         evaluator.Evaluated.Should().HaveCount(2);
@@ -90,14 +93,35 @@ public sealed class ResourceAuthorizationAndAccessControlAnyTests
         provider.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
         var nullResult = await service.AuthorizeAsync("payments:ViewAnalytics", ResourceArn.AppUrn);
         nullResult.IsError.Should().BeTrue();
+        nullResult.FirstError.Type.Should().Be(ErrorType.Unauthorized);
         nullResult.FirstError.Code.Should().Be("Auth.Unauthenticated");
 
         provider.Get(Arg.Any<CancellationToken>()).Returns(AuthorizationContext.Empty);
-        var emptyResult = await service.AuthorizeAnyAsync([("payments:ViewAnalytics", ResourceArn.AppUrn)]);
+        var emptyResult = await service.AuthorizeAnyAsync([new PermissionRequirement("payments:ViewAnalytics", ResourceArn.AppUrn)]);
         emptyResult.IsError.Should().BeTrue();
+        emptyResult.FirstError.Type.Should().Be(ErrorType.Unauthorized);
         emptyResult.FirstError.Code.Should().Be("Auth.Unauthenticated");
 
         evaluator.Evaluated.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ResourceAuthorizationService_AuthorizeAsync_with_explicit_context_does_not_read_provider()
+    {
+        var provider = Substitute.For<IAuthorizationContextProvider>();
+        var evaluator = new RecordingPolicyEvaluator("video:Stream");
+        var service = new ResourceAuthorizationService(provider, evaluator);
+        var explicitContext = CreateBaseContext(Guid.NewGuid());
+        var resource = ResourceArn.ForTenant(explicitContext.TenantId!.Value);
+
+        var result = await service.AuthorizeAsync(
+            explicitContext,
+            new PermissionRequirement("video:Stream", resource));
+
+        result.IsError.Should().BeFalse();
+        provider.DidNotReceiveWithAnyArgs().Get(default);
+        evaluator.Evaluated.Should().ContainSingle()
+            .Which.RequiredPermission.Should().Be("video:Stream");
     }
 
     [Fact]
@@ -116,8 +140,8 @@ public sealed class ResourceAuthorizationAndAccessControlAnyTests
         var httpContext = new DefaultHttpContext { RequestServices = services };
         var requirement = new AccessControlAnyRequirement((_, _) =>
         [
-            ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
-            ("payments:ManageProviders", ResourceArn.AppUrn)
+            new PermissionRequirement("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
+            new PermissionRequirement("payments:ManageProviders", ResourceArn.AppUrn)
         ]);
         httpContext.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(requirement), "test"));
 

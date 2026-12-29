@@ -15,25 +15,25 @@ public sealed class QueryAuthorizationBehaviorTests
     private sealed class StubAuthorizer(
         bool allowAnonymous = false,
         NotFoundPolicy notFoundPolicy = NotFoundPolicy.MaskAsForbidden,
-        Func<TestQuery, AuthorizationContext, (string, ResourceArn)?>? preRead = null,
+        Func<TestQuery, AuthorizationContext, PermissionRequirement?>? preRead = null,
         Func<TestDto, Guid?>? resourceTenantId = null,
-        Func<TestDto, AuthorizationContext, (string, ResourceArn)?>? postRead = null,
-        Func<TestQuery, TestDto, AuthorizationContext, bool>? canAccess = null)
+        Func<TestDto, AuthorizationContext, PermissionRequirement?>? postRead = null,
+        Func<TestQuery, TestDto, AuthorizationContext?, bool>? canAccess = null)
         : IQueryAuthorizer<TestQuery, TestDto>
     {
         public bool AllowAnonymous => allowAnonymous;
         public NotFoundPolicy NotFoundPolicy => notFoundPolicy;
 
-        public (string Permission, ResourceArn Resource)? GetPreReadRequirement(TestQuery request, AuthorizationContext context)
+        public PermissionRequirement? GetPreReadRequirement(TestQuery request, AuthorizationContext context)
             => preRead?.Invoke(request, context);
 
         public Guid? GetResourceTenantId(TestDto response)
             => resourceTenantId?.Invoke(response);
 
-        public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(TestDto response, AuthorizationContext context)
+        public PermissionRequirement? GetPostReadStaffRequirement(TestDto response, AuthorizationContext context)
             => postRead?.Invoke(response, context);
 
-        public bool CanAccessLoadedResource(TestQuery request, TestDto response, AuthorizationContext context)
+        public bool CanAccessLoadedResource(TestQuery request, TestDto response, AuthorizationContext? context)
             => canAccess?.Invoke(request, response, context) ?? false;
     }
 
@@ -94,12 +94,17 @@ public sealed class QueryAuthorizationBehaviorTests
     }
 
     [Fact]
-    public async Task Unauthenticated_WhenAnonymousAllowed_RunsHandlerOnce()
+    public async Task Unauthenticated_WhenAnonymousAllowed_RunsHandlerOnce_AndPassesNullContext()
     {
         var expected = new TestDto(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "public");
         var cp = Substitute.For<IAuthorizationContextProvider>();
         cp.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
-        var behavior = CreateBehavior(new StubAuthorizer(allowAnonymous: true, canAccess: (_, _, _) => true), cp);
+        var receivedContext = AuthenticatedContext();
+        var behavior = CreateBehavior(
+            new StubAuthorizer(
+                allowAnonymous: true,
+                canAccess: (_, _, ctx) => { receivedContext = ctx; return true; }),
+            cp);
         var calls = 0;
 
         var result = await behavior.Handle(new TestQuery(expected.Id), _ =>
@@ -109,6 +114,7 @@ public sealed class QueryAuthorizationBehaviorTests
         }, CancellationToken.None);
 
         calls.Should().Be(1);
+        receivedContext.Should().BeNull();
         result.IsError.Should().BeFalse();
         result.Value.Should().Be(expected);
     }
@@ -127,7 +133,7 @@ public sealed class QueryAuthorizationBehaviorTests
         var ownerCalled = false;
 
         var authorizer = new StubAuthorizer(
-            preRead: (_, c) => ("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
+            preRead: (_, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
             postRead: (_, _) => { postReadCalled = true; return null; },
             canAccess: (_, _, _) => { ownerCalled = true; return false; });
 
@@ -159,10 +165,10 @@ public sealed class QueryAuthorizationBehaviorTests
         pe.Authorize(Arg.Any<AuthorizationContext>()).Returns(Error.Forbidden("Access.Denied", "nope"));
 
         var authorizer = new StubAuthorizer(
-            preRead: (_, c) => ("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
+            preRead: (_, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
             resourceTenantId: d => d.TenantId,
-            postRead: (d, c) => ("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
-            canAccess: (_, d, c) => d.OwnerId == c.Id);
+            postRead: (d, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
+            canAccess: (_, d, c) => c is not null && d.OwnerId == c.Id);
 
         var behavior = CreateBehavior(authorizer, cp, pe);
         var calls = 0;
@@ -191,8 +197,8 @@ public sealed class QueryAuthorizationBehaviorTests
         var authorizer = new StubAuthorizer(
             notFoundPolicy: NotFoundPolicy.MaskAsForbidden,
             resourceTenantId: d => d.TenantId,
-            postRead: (d, c) => ("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
-            canAccess: (_, d, c) => d.OwnerId == c.Id);
+            postRead: (d, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
+            canAccess: (_, d, c) => c is not null && d.OwnerId == c.Id);
 
         var behavior = CreateBehavior(authorizer, cp, pe);
         var calls = 0;
@@ -225,9 +231,9 @@ public sealed class QueryAuthorizationBehaviorTests
             .Returns(Error.Forbidden("Access.Denied", "nope"));
 
         var authorizer = new StubAuthorizer(
-            preRead: (_, c) => ("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
+            preRead: (_, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForServiceRoot("assessment", c.TenantId)),
             resourceTenantId: d => d.TenantId,
-            postRead: (d, c) => ("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
+            postRead: (d, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
             canAccess: (_, _, _) => false);
 
         var behavior = CreateBehavior(authorizer, cp, pe);
@@ -247,7 +253,6 @@ public sealed class QueryAuthorizationBehaviorTests
     [Theory]
     [InlineData(NotFoundPolicy.MaskAsForbidden, ErrorType.Forbidden)]
     [InlineData(NotFoundPolicy.MaskAsNotFound, ErrorType.NotFound)]
-    [InlineData(NotFoundPolicy.PassThroughNotFound, ErrorType.Forbidden)]
     public async Task CrossTenantDto_AlwaysDenied_AndRespectsNotFoundPolicy(NotFoundPolicy policy, ErrorType expectedErrorType)
     {
         var callerTenant = Guid.NewGuid();
@@ -262,7 +267,7 @@ public sealed class QueryAuthorizationBehaviorTests
         var authorizer = new StubAuthorizer(
             notFoundPolicy: policy,
             resourceTenantId: d => d.TenantId,
-            postRead: (d, c) => ("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
+            postRead: (d, c) => new PermissionRequirement("assessments:ViewSubmissions", ResourceArn.ForAssessment(c.TenantId!.Value, d.ParentId)),
             canAccess: (_, _, _) => true);
 
         var behavior = CreateBehavior(authorizer, cp, pe);
@@ -276,7 +281,6 @@ public sealed class QueryAuthorizationBehaviorTests
     [Theory]
     [InlineData(NotFoundPolicy.MaskAsForbidden, ErrorType.Forbidden, "Access.Denied")]
     [InlineData(NotFoundPolicy.MaskAsNotFound, ErrorType.NotFound, "Access.NotFound")]
-    [InlineData(NotFoundPolicy.PassThroughNotFound, ErrorType.NotFound, "Submission.NotFound")]
     public async Task NotFoundFromHandler_AppliesDeclaredNotFoundPolicy(NotFoundPolicy policy, ErrorType expectedType, string expectedCode)
     {
         var cp = Substitute.For<IAuthorizationContextProvider>();

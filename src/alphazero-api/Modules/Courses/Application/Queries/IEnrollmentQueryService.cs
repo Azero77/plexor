@@ -28,7 +28,7 @@ public interface IEnrollmentQueryService
         CancellationToken cancellationToken = default);
 
     /// <summary>Support listing (GET /courses/enrollments): all statuses of one student, paged, tenant-scoped.</summary>
-    Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default);
+    Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default, Guid? tenantId = null);
 
     /// <summary>Spec-34 roster read path: tenant-pinned listing of every status for one student (explicit tenant argument, no paging).</summary>
     Task<List<EnrollmentDto>> GetStudentEnrollmentsForTenantAsync(Guid studentId, Guid tenantId, CancellationToken cancellationToken = default);

@@ -38,18 +38,18 @@ public class ListStudentEnrollmentsEndpoint : Endpoint<ListStudentEnrollmentsReq
 {
     private readonly CoursesModule _module;
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly IPolicyEvaluatorService _policyEvaluatorService;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
     private readonly ITenantProvider _tenantProvider;
 
     public ListStudentEnrollmentsEndpoint(
         CoursesModule module,
         IAuthorizationContextProvider authorizationContextProvider,
-        IPolicyEvaluatorService policyEvaluatorService,
+        ResourceAuthorizationService resourceAuthorizationService,
         ITenantProvider tenantProvider)
     {
         _module = module;
         _authorizationContextProvider = authorizationContextProvider;
-        _policyEvaluatorService = policyEvaluatorService;
+        _resourceAuthorizationService = resourceAuthorizationService;
         _tenantProvider = tenantProvider;
     }
 
@@ -62,34 +62,21 @@ public class ListStudentEnrollmentsEndpoint : Endpoint<ListStudentEnrollmentsReq
 
     public override async Task HandleAsync(ListStudentEnrollmentsRequest req, CancellationToken ct)
     {
-        var authResult = _authorizationContextProvider.Get(ct);
-        if (authResult.IsError || authResult.Value is null)
-        {
-            if (authResult.IsError && authResult.FirstError.Code == "Auth.Unauthenticated")
-            {
-                await Send.UnauthorizedAsync(ct);
-                return;
-            }
-
-            await Send.ForbiddenAsync(ct);
+        var context = await EnrollmentEndpointAuth.ResolveCallerAndTenantAsync(
+            this, _authorizationContextProvider, _tenantProvider, ct);
+        if (context is null)
             return;
-        }
 
-        var tenantId = _tenantProvider.GetTenant();
-        if (tenantId is null || tenantId == Guid.Empty)
-        {
-            await Send.ForbiddenAsync(ct);
-            return;
-        }
-
-        var caller = authResult.Value;
+        var (caller, tenantId) = context.Value;
         var isTenantUser = string.Equals(caller.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase);
         var isSelfRead = isTenantUser && (req.StudentId is null || req.StudentId == caller.Id);
 
         if (!isSelfRead)
         {
-            var evalResult = await _policyEvaluatorService.Authorize(
-                caller.ForResource(EnrollmentPermissions.List, ResourceArn.ForTenant(tenantId.Value)));
+            var evalResult = await _resourceAuthorizationService.AuthorizeAsync(
+                EnrollmentPermissions.List,
+                ResourceArn.ForTenant(tenantId),
+                ct);
             if (evalResult.IsError)
             {
                 await Send.ForbiddenAsync(ct);
@@ -98,7 +85,7 @@ public class ListStudentEnrollmentsEndpoint : Endpoint<ListStudentEnrollmentsReq
         }
 
         var effectiveStudentId = isSelfRead ? caller.Id : (req.StudentId ?? Guid.Empty);
-        var query = new GetStudentEnrollmentsQuery(effectiveStudentId, req.Page, req.PerPage);
+        var query = new GetStudentEnrollmentsQuery(effectiveStudentId, req.Page, req.PerPage, tenantId);
         var result = await _module.Send(query, ct);
 
         if (result.IsError)

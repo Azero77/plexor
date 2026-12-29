@@ -125,14 +125,16 @@ public class EnrollmentQueryService : IEnrollmentQueryService
         return new PagedResult<EnrollmentAuditEntryDto>(entries, totalCount, page, perPage);
     }
 
-    public async Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default, Guid? tenantId = null)
     {
         // All statuses on purpose: this is the support listing (status is an output field; a
-        // deactivated enrollment must be visible to support agents). Tenant scoping comes from
-        // the enrollment query filter.
+        // deactivated enrollment must be visible to support agents).
         var query = _context.Set<Enrollment>()
             .AsNoTracking()
             .Where(e => e.StudentId == studentId);
+
+        if (tenantId is { } tid && tid != Guid.Empty)
+            query = query.Where(e => e.TenantId == tid);
 
         var totalCount = await query.CountAsync(cancellationToken);
 

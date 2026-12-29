@@ -34,18 +34,18 @@ public class DeactivateEnrollmentEndpoint : Endpoint<DeactivateEnrollmentRequest
 {
     private readonly CoursesModule _module;
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly IPolicyEvaluatorService _policyEvaluatorService;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
     private readonly ITenantProvider _tenantProvider;
 
     public DeactivateEnrollmentEndpoint(
         CoursesModule module,
         IAuthorizationContextProvider authorizationContextProvider,
-        IPolicyEvaluatorService policyEvaluatorService,
+        ResourceAuthorizationService resourceAuthorizationService,
         ITenantProvider tenantProvider)
     {
         _module = module;
         _authorizationContextProvider = authorizationContextProvider;
-        _policyEvaluatorService = policyEvaluatorService;
+        _resourceAuthorizationService = resourceAuthorizationService;
         _tenantProvider = tenantProvider;
     }
 
@@ -58,33 +58,18 @@ public class DeactivateEnrollmentEndpoint : Endpoint<DeactivateEnrollmentRequest
 
     public override async Task HandleAsync(DeactivateEnrollmentRequest req, CancellationToken ct)
     {
-        var authResult = _authorizationContextProvider.Get(ct);
-        if (authResult.IsError || authResult.Value is null)
-        {
-            if (authResult.IsError && authResult.FirstError.Code == "Auth.Unauthenticated")
-            {
-                await Send.UnauthorizedAsync(ct);
-                return;
-            }
-
-            await Send.ForbiddenAsync(ct);
+        var context = await EnrollmentEndpointAuth.ResolveCallerAndTenantAsync(
+            this, _authorizationContextProvider, _tenantProvider, ct);
+        if (context is null)
             return;
-        }
 
-        var tenantId = _tenantProvider.GetTenant();
-        if (tenantId is null || tenantId == Guid.Empty)
-        {
-            await Send.ForbiddenAsync(ct);
-            return;
-        }
-
+        var (caller, tenantId) = context.Value;
         var enrollmentResult = await _module.Send(new GetEnrollmentQuery(req.Id), ct);
         var targetArn = enrollmentResult.IsError
-            ? ResourceArn.ForTenant(tenantId.Value)
-            : ResourceArn.ForCourse(tenantId.Value, enrollmentResult.Value.CourseId);
+            ? ResourceArn.ForTenant(tenantId)
+            : ResourceArn.ForCourse(tenantId, enrollmentResult.Value.CourseId);
 
-        var resourceContext = authResult.Value.ForResource(EnrollmentPermissions.Manage, targetArn);
-        var evalResult = await _policyEvaluatorService.Authorize(resourceContext);
+        var evalResult = await _resourceAuthorizationService.AuthorizeAsync(EnrollmentPermissions.Manage, targetArn, ct);
         if (evalResult.IsError)
         {
             await Send.ForbiddenAsync(ct);
@@ -97,8 +82,10 @@ public class DeactivateEnrollmentEndpoint : Endpoint<DeactivateEnrollmentRequest
             return;
         }
 
-        var command = new DeactivateEnrollmentByIdCommand(req.Id);
-        var result = await _module.Send(command, resourceContext, ct);
+        var result = await _module.Send(
+            new DeactivateEnrollmentByIdCommand(req.Id),
+            caller.ForResource(EnrollmentPermissions.Manage, targetArn),
+            ct);
 
         if (result.IsError)
         {

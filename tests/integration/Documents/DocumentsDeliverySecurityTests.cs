@@ -8,6 +8,7 @@ using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Documents.Domain.Models;
 using AlphaZero.Modules.Identity.Domain.Models.Principals;
+using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Infrastructure.Models;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
@@ -361,8 +362,42 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    private async Task<Guid> SeedPrincipalWithActionsAsync(Guid tenantId, params string[] actions)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var identityDb = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+
+        var policyId = Guid.NewGuid();
+        var statement = ManagedPolicyStatement.Create($"Allow-{policyId:N}"[..16], actions.ToList(), true).Value;
+        var policy = new ManagedPolicy(policyId, $"TestPolicy-{policyId:N}"[..24], new List<ManagedPolicyStatement> { statement });
+        identityDb.ManagedPolicies.Add(policy);
+
+        var principalId = Guid.NewGuid();
+        var dataModel = new PrincipalDataModel
+        {
+            Id = principalId,
+            Username = $"doc_{Guid.NewGuid():N}"[..20],
+            PasswordHash = "hashed_pw",
+            Name = "Custom Policy User",
+            PrincipalType = PrincipalType.User,
+            PrincipalScopePattern = $"az:*:{tenantId}:*",
+            TenantId = tenantId,
+            IsDeleted = false
+        };
+        dataModel.PrincipalPolicyAssignments.Add(new PrincipalPolicyAssignment
+        {
+            PrincipalId = principalId,
+            ManagedPolicyId = policy.Id
+        });
+
+        identityDb.Principals.Add(dataModel);
+        await identityDb.SaveChangesAsync();
+
+        return principalId;
+    }
+
     [Fact]
-    public async Task TenantAdmin_DownloadsPrivatePdf_Returns200ViaContentRead()
+    public async Task TenantAdmin_DownloadsPrivatePdf_Returns200ViaDocumentsView()
     {
         var tenantId = Guid.NewGuid();
         var adminId = await SeedPrincipalWithManagedPolicyAsync(tenantId, "TenantAdminAccess");
@@ -377,6 +412,46 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
         url.Should().Contain(".pdf");
         url.Should().NotContain(".webp");
         Uri.UnescapeDataString(url).Should().Contain("application/pdf");
+    }
+
+    [Fact]
+    public async Task PrincipalWithOnlyContentRead_PrivatePdf_Returns403()
+    {
+        var tenantId = Guid.NewGuid();
+        var userId = await SeedPrincipalWithActionsAsync(tenantId, "content:read");
+        var doc = await SeedDocumentAsync(tenantId, "Private PDF", "pdf", isPublic: false);
+
+        var client = CreateActorClient(tenantId, userId, nameof(AuthenticationMethod.Principal));
+        var response = await client.GetAsync($"/documents/{doc.Id}/download-url");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task PrincipalWithOnlyDocumentsView_PrivatePdf_Returns200()
+    {
+        var tenantId = Guid.NewGuid();
+        var userId = await SeedPrincipalWithActionsAsync(tenantId, "documents:View");
+        var doc = await SeedDocumentAsync(tenantId, "Private PDF", "pdf", isPublic: false);
+
+        var client = CreateActorClient(tenantId, userId, nameof(AuthenticationMethod.Principal));
+        var response = await client.GetAsync($"/documents/{doc.Id}/download-url");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task CrossTenantCaller_PrivatePdf_ReturnsMasked404()
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var adminA = await SeedPrincipalWithManagedPolicyAsync(tenantA, "TenantAdminAccess");
+        var docB = await SeedDocumentAsync(tenantB, "Tenant B Private PDF", "pdf", isPublic: false);
+
+        var client = CreateActorClient(tenantA, adminA, nameof(AuthenticationMethod.Principal));
+        var response = await client.GetAsync($"/documents/{docB.Id}/download-url");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

@@ -12,9 +12,7 @@ using FluentAssertions;
 using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Xunit;
@@ -28,7 +26,7 @@ public sealed class GetDocumentDownloadUrlEndpointLifecycleTests
     private static readonly Guid UserId = Guid.NewGuid();
 
     private static async Task<(DefaultHttpContext HttpContext, ITenantLifecycleGuard Guard, IPolicyEvaluatorService PolicyEvaluator)>
-        InvokeAsync(bool isPublic, ErrorOr<Success> guardResult, bool authenticated = true, bool bypassIam = false)
+        InvokeAsync(bool isPublic, ErrorOr<Success> guardResult, bool authenticated = true)
     {
         var mediator = Substitute.For<IMediator>();
         mediator.Send(Arg.Any<GetDocumentAccessInfoQuery>(), Arg.Any<CancellationToken>())
@@ -63,15 +61,7 @@ public sealed class GetDocumentDownloadUrlEndpointLifecycleTests
         var guard = Substitute.For<ITenantLifecycleGuard>();
         guard.EnsureActiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(guardResult);
 
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Testing:BypassIAM"] = bypassIam ? "true" : "false"
-            })
-            .Build();
-
-        var env = Substitute.For<IHostEnvironment>();
-        env.EnvironmentName.Returns(bypassIam ? Environments.Development : Environments.Production);
+        var resourceAuthService = new ResourceAuthorizationService(authProvider, policyEvaluator);
 
         var services = new ServiceCollection()
             .AddFastEndpoints()
@@ -98,11 +88,9 @@ public sealed class GetDocumentDownloadUrlEndpointLifecycleTests
             httpContext,
             module,
             authProvider,
-            policyEvaluator,
+            resourceAuthService,
             tenantProvider,
-            bus,
-            config,
-            env);
+            bus);
 
         await endpoint.HandleAsync(new GetDocumentDownloadUrlRequest { DocumentId = DocumentId }, CancellationToken.None);
         return (httpContext, guard, policyEvaluator);
@@ -167,16 +155,15 @@ public sealed class GetDocumentDownloadUrlEndpointLifecycleTests
     }
 
     [Fact]
-    public async Task PrivateDocument_WithBypassIamAndSuspendedTenant_StillReturns403TenantSuspended()
+    public async Task PrivateDocument_Unauthenticated_Returns401BeforeLifecycleOrAuth()
     {
-        var (httpContext, guard, _) = await InvokeAsync(
+        var (httpContext, guard, policyEvaluator) = await InvokeAsync(
             isPublic: false,
             guardResult: TenantLifecycleErrors.Suspended,
-            authenticated: false,
-            bypassIam: true);
+            authenticated: false);
 
-        httpContext.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-        (await ReadBodyAsync(httpContext)).Should().Contain("Tenant.Suspended");
-        await guard.Received(1).EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>());
+        httpContext.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        await guard.DidNotReceiveWithAnyArgs().EnsureActiveAsync(default, default);
+        await policyEvaluator.DidNotReceiveWithAnyArgs().Authorize(default!);
     }
 }

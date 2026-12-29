@@ -328,7 +328,7 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
     }
 
     [Fact]
-    public async Task EnrolledStudent_DownloadsOwnCoursePrivatePdf_WithPdfFilenameAndContentType()
+    public async Task EnrolledStudentWithoutDocumentsView_PrivatePdf_Returns403()
     {
         var tenantId = Guid.NewGuid();
         var enrolledStudent = Guid.NewGuid();
@@ -338,13 +338,7 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
         var client = CreateActorClient(tenantId, enrolledStudent, nameof(AuthenticationMethod.TenantUser));
         var response = await client.GetAsync($"/documents/{doc.Id}/download-url?variantName=original");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        var url = json.GetProperty("url").GetString()!;
-        url.Should().Contain(doc.S3Key);
-        url.Should().Contain(".pdf");
-        url.Should().NotContain(".webp");
-        Uri.UnescapeDataString(url).Should().Contain("application/pdf");
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

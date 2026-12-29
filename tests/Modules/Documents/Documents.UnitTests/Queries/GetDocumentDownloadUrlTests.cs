@@ -20,7 +20,6 @@ public class GetDocumentDownloadUrlTests
     private readonly IAuthorizationContextProvider _authContextProvider;
     private readonly IPolicyEvaluatorService _policyEvaluator;
     private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
-    private readonly IDocumentEnrollmentEligibilityService _enrollmentEligibilityService;
     private readonly IDocumentStorageService _documentStorageService;
     private readonly IDocumentRepository _documentRepository;
     private readonly Aspire.Shared.AWSResources _awsResources;
@@ -32,7 +31,6 @@ public class GetDocumentDownloadUrlTests
         _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
         _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
         _tenantLifecycleGuard = Substitute.For<ITenantLifecycleGuard>();
-        _enrollmentEligibilityService = Substitute.For<IDocumentEnrollmentEligibilityService>();
         _documentStorageService = Substitute.For<IDocumentStorageService>();
         _documentRepository = Substitute.For<IDocumentRepository>();
         _awsResources = new Aspire.Shared.AWSResources
@@ -59,7 +57,6 @@ public class GetDocumentDownloadUrlTests
             _authContextProvider,
             resourceAuthService,
             _tenantLifecycleGuard,
-            _enrollmentEligibilityService,
             _documentStorageService,
             _documentRepository,
             _awsResources);
@@ -370,39 +367,7 @@ public class GetDocumentDownloadUrlTests
     }
 
     [Fact]
-    public async Task Handle_ReturnsPresignedUrl_WhenDocumentsViewDeniedButStudentHasActiveEnrollment()
-    {
-        var tenantId = Guid.NewGuid();
-        var userId = Guid.NewGuid();
-        var documentId = Guid.NewGuid();
-        var s3Key = $"documents/{tenantId}/{documentId}/handout.pdf";
-        _tenantProvider.GetTenant().Returns(tenantId);
-        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(new AuthorizationContext
-        {
-            Id = userId,
-            TenantId = tenantId,
-            AuthenticationMethod = nameof(AuthenticationMethod.TenantUser)
-        });
-        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
-            .Returns(Error.Forbidden("Access.Denied", "Denied"));
-        _enrollmentEligibilityService.HasActiveEnrollmentAsync(tenantId, userId, documentId, Arg.Any<CancellationToken>())
-            .Returns(true);
-
-        var document = Document.Create(documentId, tenantId, "Handout", null, "pdf", s3Key, 1024, null, false, DateTime.UtcNow).Value;
-        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
-            .Returns(document);
-        _documentStorageService.GenerateDownloadPresignedUrlAsync(s3Key, "Handout.pdf", Arg.Any<TimeSpan>(), "application/pdf")
-            .Returns($"https://r2.cloudflare.com/{s3Key}?sig=enrolled");
-
-        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId), CancellationToken.None);
-
-        result.IsError.Should().BeFalse();
-        result.Value.Url.Should().Be($"https://r2.cloudflare.com/{s3Key}?sig=enrolled");
-        await _enrollmentEligibilityService.Received(1).HasActiveEnrollmentAsync(tenantId, userId, documentId, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task Handle_Forbidden_WhenDocumentsViewDeniedAndNoActiveEnrollment()
+    public async Task Handle_Forbidden_WhenDocumentsViewDenied()
     {
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
@@ -416,8 +381,6 @@ public class GetDocumentDownloadUrlTests
         });
         _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Error.Forbidden("Access.Denied", "Denied"));
-        _enrollmentEligibilityService.HasActiveEnrollmentAsync(tenantId, userId, documentId, Arg.Any<CancellationToken>())
-            .Returns(false);
 
         var document = Document.Create(documentId, tenantId, "Handout", null, "pdf", "docs/handout.pdf", 1024, null, false, DateTime.UtcNow).Value;
         _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
@@ -427,11 +390,12 @@ public class GetDocumentDownloadUrlTests
 
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Document.AccessDenied");
         await _documentStorageService.DidNotReceiveWithAnyArgs().GenerateDownloadPresignedUrlAsync(default!, default!, default, default);
     }
 
     [Fact]
-    public async Task Handle_AuthorizesWithTypedDocumentsViewPermission_AndSkipsEnrollmentCheckWhenAllowed()
+    public async Task Handle_AuthorizesWithTypedDocumentsViewPermission()
     {
         var tenantId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
@@ -449,7 +413,6 @@ public class GetDocumentDownloadUrlTests
         result.IsError.Should().BeFalse();
         await _policyEvaluator.Received(1).Authorize(Arg.Is<AuthorizationContext>(ctx =>
             ctx.RequiredPermission == Permissions.Documents.View.Name));
-        await _enrollmentEligibilityService.DidNotReceiveWithAnyArgs().HasActiveEnrollmentAsync(default, default, default, default);
     }
 
     [Fact]

@@ -122,7 +122,6 @@ public static class DependencyInjection
 
         moduleServices.AddScoped<IDocumentRepository, DocumentRepository>();
         moduleServices.AddScoped<IDocumentQueryService, DocumentQueryService>();
-        moduleServices.AddScoped<IDocumentEnrollmentEligibilityService, DocumentEnrollmentEligibilityService>();
         moduleServices.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         
         moduleServices.AddScoped<IDocumentMetadataPipeline, DocumentMetadataPipeline>();

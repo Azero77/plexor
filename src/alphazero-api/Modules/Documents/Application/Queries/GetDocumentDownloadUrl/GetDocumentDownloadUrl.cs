@@ -30,7 +30,6 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
     private readonly ResourceAuthorizationService _resourceAuthorizationService;
     private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
-    private readonly IDocumentEnrollmentEligibilityService _enrollmentEligibilityService;
     private readonly IDocumentStorageService _privateDocumentStorageService;
     private readonly IDocumentRepository _documentRepository;
     private readonly Aspire.Shared.AWSResources _awsResources;
@@ -40,7 +39,6 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
         IAuthorizationContextProvider authorizationContextProvider,
         ResourceAuthorizationService resourceAuthorizationService,
         ITenantLifecycleGuard tenantLifecycleGuard,
-        IDocumentEnrollmentEligibilityService enrollmentEligibilityService,
         [FromKeyedServices(StorageType.OutputPrivate)]
         IDocumentStorageService outputPrivateDocumentStorageService,
         IDocumentRepository documentRepository,
@@ -50,7 +48,6 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
         _authorizationContextProvider = authorizationContextProvider;
         _resourceAuthorizationService = resourceAuthorizationService;
         _tenantLifecycleGuard = tenantLifecycleGuard;
-        _enrollmentEligibilityService = enrollmentEligibilityService;
         _privateDocumentStorageService = outputPrivateDocumentStorageService;
         _documentRepository = documentRepository;
         _awsResources = awsResources;
@@ -89,15 +86,7 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
                 docArn,
                 cancellationToken);
             if (canViewDocs.IsError)
-            {
-                var hasActiveEnrollment = await _enrollmentEligibilityService.HasActiveEnrollmentAsync(
-                    tenantId.Value,
-                    caller.Id,
-                    document.Id,
-                    cancellationToken);
-                if (!hasActiveEnrollment)
-                    return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
-            }
+                return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
         }
 
         var key = document.GetVariantDownloadKey(request.VariantName);

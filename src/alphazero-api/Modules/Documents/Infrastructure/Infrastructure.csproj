@@ -18,7 +18,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\AlphaZero.Shared\AlphaZero.Shared.csproj" />
     <ProjectReference Include="..\..\..\aspire\Aspire.Shared\Aspire.Shared.csproj" />
-    <ProjectReference Include="..\..\Courses\IntegrationEvents\IntegrationEvents.csproj" />
     <ProjectReference Include="..\Application\Application.csproj" />
   </ItemGroup>
 

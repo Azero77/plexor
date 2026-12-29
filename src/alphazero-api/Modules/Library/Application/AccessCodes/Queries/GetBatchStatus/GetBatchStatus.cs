@@ -23,7 +23,7 @@ public class GetBatchStatusQueryValidator : AbstractValidator<GetBatchStatusQuer
 public sealed class GetBatchStatusQueryHandler(
     ILibraryQueryService queryService,
     ITenantProvider tenantProvider,
-    ResourceAuthorizationService? resourceAuthorizationService = null)
+    ResourceAuthorizationService resourceAuthorizationService)
     : IRequestHandler<GetBatchStatusQuery, ErrorOr<BatchStatusDto>>
 {
     public async Task<ErrorOr<BatchStatusDto>> Handle(
@@ -42,18 +42,13 @@ public sealed class GetBatchStatusQueryHandler(
             return Error.NotFound("Batch.NotFound", $"Access code batch '{request.BatchId}' does not exist.");
         }
 
-        if (resourceAuthorizationService is not null)
+        var resourceArn = batch.LibraryId.HasValue
+            ? ResourceArn.ForLibrary(tenantId.Value, batch.LibraryId.Value)
+            : ResourceArn.ForTenant(tenantId.Value);
+        var authResult = await resourceAuthorizationService.AuthorizeAsync(Permissions.Library.Audit.Name, resourceArn, cancellationToken);
+        if (authResult.IsError)
         {
-            var resourceArn = batch.LibraryId.HasValue
-                ? ResourceArn.ForLibrary(tenantId.Value, batch.LibraryId.Value)
-                : ResourceArn.ForTenant(tenantId.Value);
-            var authResult = await resourceAuthorizationService.AuthorizeAsync("library:Audit", resourceArn, cancellationToken);
-            if (authResult.IsError)
-            {
-                return authResult.FirstError.Code == "Auth.Unauthenticated"
-                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
-                    : authResult.Errors;
-            }
+            return authResult.Errors;
         }
 
         return batch;

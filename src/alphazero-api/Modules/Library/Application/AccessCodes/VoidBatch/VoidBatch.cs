@@ -36,14 +36,14 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
     private readonly ITenantProvider _tenantProvider;
     private readonly ILogger<VoidBatchCommandHandler> _logger;
     private readonly ICurrentTenantUserRepository? _currentUserRepository;
-    private readonly ResourceAuthorizationService? _resourceAuthorizationService;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
 
     public VoidBatchCommandHandler(
         IAccessCodeRepository repository,
         ITenantProvider tenantProvider,
         ILogger<VoidBatchCommandHandler> logger,
-        ICurrentTenantUserRepository? currentUserRepository = null,
-        ResourceAuthorizationService? resourceAuthorizationService = null)
+        ResourceAuthorizationService resourceAuthorizationService,
+        ICurrentTenantUserRepository? currentUserRepository = null)
     {
         _repository = repository;
         _tenantProvider = tenantProvider;
@@ -89,18 +89,13 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
 
         // 3. Evaluate permission against the owning library, or tenant root for unassigned batches.
         var libraryId = codes.FirstOrDefault(c => c.LibraryId.HasValue)?.LibraryId;
-        if (_resourceAuthorizationService is not null)
+        var resourceArn = libraryId.HasValue
+            ? ResourceArn.ForLibrary(tenantId.Value, libraryId.Value)
+            : ResourceArn.ForTenant(tenantId.Value);
+        var authResult = await _resourceAuthorizationService.AuthorizeAsync(Permissions.Library.ManageInventory.Name, resourceArn, cancellationToken);
+        if (authResult.IsError)
         {
-            var resourceArn = libraryId.HasValue
-                ? ResourceArn.ForLibrary(tenantId.Value, libraryId.Value)
-                : ResourceArn.ForTenant(tenantId.Value);
-            var authResult = await _resourceAuthorizationService.AuthorizeAsync("library:ManageInventory", resourceArn, cancellationToken);
-            if (authResult.IsError)
-            {
-                return authResult.FirstError.Code == "Auth.Unauthenticated"
-                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
-                    : authResult.Errors;
-            }
+            return authResult.Errors;
         }
 
         var currentUser = _currentUserRepository != null ? await _currentUserRepository.GetCurrentUser() : null;

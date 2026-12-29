@@ -25,8 +25,8 @@ public sealed class ListSettlementsEndpoint(PaymentsModule module)
     {
         Get("/payments/settlements");
         this.AccessControlAny([
-            ("payments:RecordSettlement", ResourceArn.AppUrn),
-            ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn)
+            new PermissionRequirement("payments:RecordSettlement", ResourceArn.AppUrn),
+            new PermissionRequirement("payments:ViewPlatformAnalytics", ResourceArn.AppUrn)
         ]);
         Description(d => d.WithTags("Payments - Settlements"));
         Summary(s =>

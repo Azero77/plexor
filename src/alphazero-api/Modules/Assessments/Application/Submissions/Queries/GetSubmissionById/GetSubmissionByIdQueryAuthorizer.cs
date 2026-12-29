@@ -10,24 +10,24 @@ public sealed class GetSubmissionByIdQueryAuthorizer : IQueryAuthorizer<GetSubmi
 
     public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
 
-    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+    public PermissionRequirement? GetPreReadRequirement(
         GetSubmissionByIdQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (ViewSubmissionsPermission, ResourceArn.ForServiceRoot("assessment", tenantId))
+            ? new PermissionRequirement(ViewSubmissionsPermission, ResourceArn.ForServiceRoot("assessment", tenantId))
             : null;
 
-    public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(
+    public PermissionRequirement? GetPostReadStaffRequirement(
         SubmissionDetailDto response,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (ViewSubmissionsPermission, ResourceArn.ForAssessment(tenantId, response.AssessmentId))
+            ? new PermissionRequirement(ViewSubmissionsPermission, ResourceArn.ForAssessment(tenantId, response.AssessmentId))
             : null;
 
     public bool CanAccessLoadedResource(
         GetSubmissionByIdQuery request,
         SubmissionDetailDto response,
-        AuthorizationContext context) =>
+        AuthorizationContext? context) =>
         context is TenantUserAuthorizationContext
         && context.TenantId is { } tenantId
         && tenantId != Guid.Empty

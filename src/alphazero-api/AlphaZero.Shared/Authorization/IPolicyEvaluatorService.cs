@@ -15,7 +15,7 @@ public interface IPolicyEvaluatorService
 
     async Task<ErrorOr<AuthorizationMatch>> AuthorizeAnyAsync(
         AuthorizationContext baseContext,
-        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements,
+        IReadOnlyList<PermissionRequirement> requirements,
         CancellationToken ct = default)
     {
         if (requirements.Count == 0)

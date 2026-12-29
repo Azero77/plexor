@@ -15,21 +15,21 @@ public sealed class ListProviderAccountsDirectoryEndpoint(PaymentsModule module)
         Get("/payments/provider-accounts/directory");
         this.AccessControlAny((_, tenantId) =>
         {
-            var requirements = new List<(string Permission, ResourceArn Resource)>
+            var requirements = new List<PermissionRequirement>
             {
-                ("payments:ManageProviders", ResourceArn.AppUrn),
-                ("payments:ManageAcademySettings", ResourceArn.AppUrn),
-                ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
-                ("payments:OpenReview", ResourceArn.AppUrn),
-                ("payments:RecordSettlement", ResourceArn.AppUrn),
-                ("payments:AdjustLedger", ResourceArn.AppUrn)
+                new("payments:ManageProviders", ResourceArn.AppUrn),
+                new("payments:ManageAcademySettings", ResourceArn.AppUrn),
+                new("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
+                new("payments:OpenReview", ResourceArn.AppUrn),
+                new("payments:RecordSettlement", ResourceArn.AppUrn),
+                new("payments:AdjustLedger", ResourceArn.AppUrn)
             };
 
             if (tenantId is { } tid && tid != Guid.Empty)
             {
                 var tenantArn = ResourceArn.ForTenant(tid);
-                requirements.Add(("payments:ViewAnalytics", tenantArn));
-                requirements.Add(("payments:OpenReview", tenantArn));
+                requirements.Add(new PermissionRequirement("payments:ViewAnalytics", tenantArn));
+                requirements.Add(new PermissionRequirement("payments:OpenReview", tenantArn));
             }
 
             return requirements;

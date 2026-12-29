@@ -58,13 +58,13 @@ All statements below have `"Effect": true` (allow).
 - **Actions**: `tenants:Manage`, `tenants:View`, `tenants:List`, `payments:ManageAcademySettings`
 
 ### `TenantAdminAccess` (`...0012`, `TenantAssignable`)
-- **Actions**: `tenants:View`, `identity:ManagePrincipals`, `courses:View`, `courses:ViewAnalytics`, `subjects:*`, `enrollments:List`, `enrollments:View`, `enrollments:Manage`, `payments:ManageCatalog`, `payments:ViewAnalytics`, `library:Audit`, `video:List`, `video:View`, `documents:View`, `content:read`
+- **Actions**: `tenants:View`, `identity:ManagePrincipals`, `courses:View`, `courses:ViewAnalytics`, `subjects:*`, `enrollments:List`, `enrollments:View`, `enrollments:Manage`, `enrollments:Complete`, `payments:ManageCatalog`, `payments:ViewAnalytics`, `library:Audit`, `video:List`, `video:View`, `documents:View`, `content:read`
 
 ### `TenantCourseManagerAccess` (`...0013`, `TenantAssignable`)
-- **Actions**: `courses:Create`, `courses:Edit`, `courses:View`, `courses:Submit`, `courses:Approve`, `courses:Reject`, `courses:Publish`, `courses:ViewAnalytics`, `courses.overview:Manage`, `enrollments:Manage`, `subjects:Create`, `subjects:Edit`, `subjects:List`, `subjects:View`, `video:*`, `assessments:Create`, `assessments:Edit`, `assessments:View`, `assessments:Publish`, `assessments:Archive`, `assessments:ViewSubmissions`, `documents:*`, `content:read`
+- **Actions**: `courses:Create`, `courses:Edit`, `courses:View`, `courses:Submit`, `courses:Approve`, `courses:Reject`, `courses:Publish`, `courses:ViewAnalytics`, `courses.overview:Manage`, `enrollments:Manage`, `enrollments:Complete`, `subjects:Create`, `subjects:Edit`, `subjects:List`, `subjects:View`, `video:*`, `assessments:Create`, `assessments:Edit`, `assessments:View`, `assessments:Publish`, `assessments:Archive`, `assessments:ViewSubmissions`, `documents:*`, `content:read`
 
 ### `CourseWorkerAccess` (`...0014`, `TenantAssignable`)
-- **Actions**: `courses:Create`, `courses:Edit`, `courses:View`, `courses:Submit`, `courses.overview:Manage`, `enrollments:Manage`, `subjects:List`, `subjects:View`, `video:Upload`, `video:Edit`, `video:List`, `video:View`, `assessments:Create`, `assessments:Edit`, `assessments:View`, `documents:Upload`, `documents:View`, `content:read`
+- **Actions**: `courses:Create`, `courses:Edit`, `courses:View`, `courses:Submit`, `courses.overview:Manage`, `enrollments:Manage`, `enrollments:Complete`, `subjects:List`, `subjects:View`, `video:Upload`, `video:Edit`, `video:List`, `video:View`, `assessments:Create`, `assessments:Edit`, `assessments:View`, `documents:Upload`, `documents:View`, `content:read`
 
 > **Direct `video:Stream` policy decision:** `video:Stream` without a playback ticket is intentionally restricted to `TenantCourseManagerAccess` (`video:*`) and `SuperAdminAccess` (`*`). `TeacherAccess`, `CourseWorkerAccess`, and `TenantAdminAccess` do not receive blanket `video:Stream`; staff with `courses:Edit` or `courses:Approve` preview course videos via short-lived playback tickets issued by `IssuePlaybackTicket` (`AuthorizeAnyAsync`).
 
@@ -78,7 +78,7 @@ All statements below have `"Effect": true` (allow).
 - **Actions**: `library:SellCodes`
 
 ### `TenantSupportAccess` (`...0018`, `TenantAssignable`)
-- **Actions**: `tenants:View`, `courses:View`, `enrollments:List`, `enrollments:View`, `enrollments:Manage`, `subjects:Create`, `subjects:Edit`, `subjects:List`, `subjects:View`, `identity:ManagePrincipals`
+- **Actions**: `tenants:View`, `courses:View`, `enrollments:List`, `enrollments:View`, `enrollments:Manage`, `enrollments:Complete`, `subjects:Create`, `subjects:Edit`, `subjects:List`, `subjects:View`, `identity:ManagePrincipals`
 
 ### `AppSupportAccess` (`...0019`, `Platform`)
 - **Actions**: `tenants:View`, `tenants:List`, `courses:View`, `subjects:List`, `subjects:View`

@@ -40,20 +40,20 @@ public sealed class GetEnrollmentAuditQueryAuthorizer : IQueryAuthorizer<GetEnro
 {
     public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
 
-    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+    public PermissionRequirement? GetPreReadRequirement(
         GetEnrollmentAuditQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
+            ? new PermissionRequirement(EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
             : null;
 
     public Guid? GetResourceTenantId(EnrollmentAuditResult response) => response.TenantId;
 
-    public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(
+    public PermissionRequirement? GetPostReadStaffRequirement(
         EnrollmentAuditResult response,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? (EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
+            ? new PermissionRequirement(EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
             : null;
 }
 

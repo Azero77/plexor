@@ -175,7 +175,7 @@ public sealed class MinimalApiAccessControlFilterTests
     }
 
     [Fact]
-    public async Task BypassIam_WithSuspendedTenant_StillReturns403TenantSuspended()
+    public async Task BypassIam_IsIgnored_WhenUnauthenticated_Returns401Unauthorized()
     {
         var (httpContext, guard, nextCalled) = await InvokeMinimalApiAsync(
             "/api/documents",
@@ -184,9 +184,8 @@ public sealed class MinimalApiAccessControlFilterTests
             bypassIam: true,
             authenticated: false);
 
-        httpContext.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-        (await ReadBodyAsync(httpContext)).Should().Contain("Tenant.Suspended");
+        httpContext.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
         nextCalled.Should().BeFalse();
-        await guard.Received(1).EnsureActiveAsync(TenantId, Arg.Any<CancellationToken>());
+        await guard.DidNotReceiveWithAnyArgs().EnsureActiveAsync(default, default);
     }
 }

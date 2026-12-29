@@ -17,7 +17,7 @@ ADRs 0016 and 0017 lock MVP scope cuts and IAM/ARN security boundaries. This ADR
 - **`GET /assessments/submissions/{submissionId}` (new):**
   - Auth: owner `TenantUser` (`submission.StudentId == caller.UserId`, per D2.2) OR staff `assessments:ViewSubmissions` on `ForAssessment(tid, submission.AssessmentId)`.
   - Response: `{ id, assessmentId, studentId, versionNumber, status, totalScore?, passed?, passingScore, submittedAt?, items: [{ questionId, selectedChoiceId?, isCorrect?, pointsAwarded?, maxPoints, correctChoiceId? }] }` (`correctChoiceId` included only when `status == "Graded"`).
-  - Errors: `401`/`403`, `404 Submission.NotFound`.
+  - Errors: `401`/`403` (missing submissions are masked as `403 Forbidden` via `NotFoundPolicy.MaskAsForbidden` to prevent existence oracles).
 - **`GET /assessments/submissions/me` (new):**
   - Auth: authenticated `TenantUser` (tenant-scoped; `StudentId` from token only).
   - Query: `assessmentId?`, `status?`, `page = 1`, `perPage = 10` (`1..100`).
@@ -47,7 +47,7 @@ ADRs 0016 and 0017 lock MVP scope cuts and IAM/ARN security boundaries. This ADR
 - **`GET /courses/enrollments/{Id}/audit` (new):**
   - Auth: staff-only `enrollments:View` resolved against parent `ForCourse(tid, enrollment.CourseId)`.
   - Query: `page = 1`, `perPage = 25` (`1..100`).
-  - Response (`200 OK`): `PagedResult<EnrollmentAuditEntryDto>` `{ id, eventKind, actorId?, occurredOn, metadata }` (newest first). Errors: `400`, `401`/`403`, `404 Enrollment.NotFound`.
+  - Response (`200 OK`): `PagedResult<EnrollmentAuditEntryDto>` `{ id, eventKind, actorId?, occurredOn, metadata }` (newest first). Errors: `400`, `401`/`403` (missing enrollments are masked as `403 Forbidden` via `NotFoundPolicy.MaskAsForbidden` to prevent existence oracles).
 - **Enrollment mutation & permission fixes:**
   - Introduce least-privilege **`enrollments:Manage`** for `PATCH /courses/enrollments/{Id}/suspend`, `PATCH /courses/enrollments/{Id}/reactivate`, and `POST /courses/enrollments/{Id}/deactivate`, resolved against parent `ForCourse(tid, enrollment.CourseId)` (granted to `TenantAdminAccess`, `TenantCourseManagerAccess`, `CourseWorkerAccess`, `TenantSupportAccess`).
   - `DeactivateEnrollmentByIdCommandHandler` must record the caller's actor ID (not `null`).

@@ -16,11 +16,20 @@ public sealed class ResourceAuthorizationService(
         if (baseContext.IsError)
             return baseContext.Errors;
 
-        return await policyEvaluator.Authorize(baseContext.Value.ForResource(permission, resource));
+        return await AuthorizeAsync(baseContext.Value, new PermissionRequirement(permission, resource), ct);
+    }
+
+    public async Task<ErrorOr<Success>> AuthorizeAsync(
+        AuthorizationContext context,
+        PermissionRequirement requirement,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await policyEvaluator.Authorize(context.ForResource(requirement.Permission, requirement.Resource));
     }
 
     public async Task<ErrorOr<AuthorizationMatch>> AuthorizeAnyAsync(
-        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements,
+        IReadOnlyList<PermissionRequirement> requirements,
         CancellationToken ct = default)
     {
         var baseContext = GetRequiredContext(ct);
@@ -37,7 +46,7 @@ public sealed class ResourceAuthorizationService(
             return result.Errors;
 
         if (result.Value is null || string.IsNullOrWhiteSpace(result.Value.AuthenticationMethod))
-            return Error.Forbidden("Auth.Unauthenticated", "Ambient authorization context is required.");
+            return Error.Unauthorized("Auth.Unauthenticated", "Ambient authorization context is required.");
 
         return result.Value;
     }

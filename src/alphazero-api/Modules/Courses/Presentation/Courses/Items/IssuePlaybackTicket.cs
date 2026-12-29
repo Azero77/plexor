@@ -78,7 +78,7 @@ public class IssuePlaybackTicketEndpoint : Endpoint<IssuePlaybackTicketRequest, 
 
         var courseArn = ResourceArn.ForCourse(tenantId.Value, req.CourseId);
         var bypassDecision = await _resourceAuthorization.AuthorizeAnyAsync(
-            [("courses:Edit", courseArn), ("courses:Approve", courseArn)],
+            [new PermissionRequirement("courses:Edit", courseArn), new PermissionRequirement("courses:Approve", courseArn)],
             ct);
         var canBypassEnrollment = !bypassDecision.IsError;
 

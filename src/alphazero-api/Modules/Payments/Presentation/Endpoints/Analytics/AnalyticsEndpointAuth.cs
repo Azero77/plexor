@@ -33,13 +33,13 @@ internal static class AnalyticsEndpointAuth
 
         var tenantScope = scopeResult.Value;
 
-        var requirements = new List<(string Permission, ResourceArn Resource)>();
+        var requirements = new List<PermissionRequirement>();
         if (tenantScope is { } scopedTenantId)
-            requirements.Add(("payments:ViewAnalytics", ResourceArn.ForTenant(scopedTenantId)));
+            requirements.Add(new PermissionRequirement("payments:ViewAnalytics", ResourceArn.ForTenant(scopedTenantId)));
 
-        requirements.Add(("payments:ViewPlatformAnalytics", ResourceArn.AppUrn));
+        requirements.Add(new PermissionRequirement("payments:ViewPlatformAnalytics", ResourceArn.AppUrn));
         if (allowIssueRefund)
-            requirements.Add(("payments:IssueRefund", ResourceArn.AppUrn));
+            requirements.Add(new PermissionRequirement("payments:IssueRefund", ResourceArn.AppUrn));
 
         var authService = httpContext.RequestServices.GetRequiredService<ResourceAuthorizationService>();
 

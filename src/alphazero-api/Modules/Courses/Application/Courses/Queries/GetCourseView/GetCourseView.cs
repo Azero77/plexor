@@ -126,17 +126,17 @@ public sealed class GetCourseViewQueryAuthorizer : IQueryAuthorizer<GetCourseVie
     public bool AllowAnonymous => true;
     public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsNotFound;
 
-    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+    public PermissionRequirement? GetPreReadRequirement(
         GetCourseViewQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? ("courses:View", ResourceArn.ForCourse(tenantId, request.CourseId))
+            ? new PermissionRequirement("courses:View", ResourceArn.ForCourse(tenantId, request.CourseId))
             : null;
 
     public bool CanAccessLoadedResource(
         GetCourseViewQuery request,
         CourseViewDto response,
-        AuthorizationContext context) =>
+        AuthorizationContext? context) =>
         string.Equals(response.Status, "Published", StringComparison.Ordinal);
 }
 

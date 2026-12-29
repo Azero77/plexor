@@ -4,10 +4,12 @@ using AlphaZero.Modules.VideoUploading.Infrastructure.Persistance;
 using AlphaZero.Modules.VideoUploading.Application.Services;
 using AlphaZero.Modules.VideoUploading.Presentation.Services;
 using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Authorization;
 using Autofac;
 using MassTransit;
 using AlphaZero.Shared.Infrastructure;
 using MediatR;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -18,7 +20,7 @@ public class VideoUploadingModule : AppModule, IVideoUploadingModule
 {
     public override void RegisterGlobal(IServiceCollection globalServices)
     {
-        globalServices.AddSignalR();
+        globalServices.AddSignalR(options => options.AddFilter<SignalRAccessControlFilter>());
         globalServices.AddScoped<IVideoProgressNotifier, SignalRVideoProgressNotifier>();
 
         if (Configuration is not null)

@@ -6,22 +6,22 @@ namespace AlphaZero.Modules.Assessments.Application.Submissions.Queries.GetSubmi
 
 public sealed class GetSubmissionByIdQueryAuthorizer : IQueryAuthorizer<GetSubmissionByIdQuery, SubmissionDetailDto>
 {
-    private const string ViewSubmissionsPermission = "assessments:ViewSubmissions";
-
     public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
 
     public PermissionRequirement? GetPreReadRequirement(
         GetSubmissionByIdQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? new PermissionRequirement(ViewSubmissionsPermission, ResourceArn.ForServiceRoot("assessment", tenantId))
+            ? new PermissionRequirement(Permissions.Assessments.ViewSubmissions.Name, ResourceArn.ForServiceRoot("assessment", tenantId))
             : null;
+
+    public Guid? GetResourceTenantId(SubmissionDetailDto response) => response.TenantId;
 
     public PermissionRequirement? GetPostReadStaffRequirement(
         SubmissionDetailDto response,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? new PermissionRequirement(ViewSubmissionsPermission, ResourceArn.ForAssessment(tenantId, response.AssessmentId))
+            ? new PermissionRequirement(Permissions.Assessments.ViewSubmissions.Name, ResourceArn.ForAssessment(tenantId, response.AssessmentId))
             : null;
 
     public bool CanAccessLoadedResource(

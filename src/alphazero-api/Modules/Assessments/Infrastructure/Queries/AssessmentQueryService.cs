@@ -253,6 +253,7 @@ public class AssessmentQueryService : IAssessmentQueryService
             passed,
             passingScore,
             submittedAt,
-            items);
+            items,
+            submission.TenantId);
     }
 }

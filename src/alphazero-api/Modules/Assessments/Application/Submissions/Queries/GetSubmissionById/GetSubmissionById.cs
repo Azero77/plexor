@@ -22,7 +22,8 @@ public record SubmissionDetailDto(
     bool? Passed,
     decimal PassingScore,
     DateTime? SubmittedAt,
-    IReadOnlyList<SubmissionDetailItemDto> Items);
+    IReadOnlyList<SubmissionDetailItemDto> Items,
+    Guid TenantId);
 
 public record GetSubmissionByIdQuery(Guid SubmissionId) : IRequest<ErrorOr<SubmissionDetailDto>>;
 

@@ -107,61 +107,26 @@ public sealed class PaymentsDiscoveryUnitTests
             throw new NotImplementedException();
     }
 
-    private static (DefaultHttpContext Context, StubPolicyEvaluator Evaluator) BuildContext(
-        string? environmentName,
-        bool bypassIam,
-        params string[] allowedPermissions)
+    private static AuthorizationContext BuildBaseContext(Guid? tenantId = null) => new()
     {
-        var services = new ServiceCollection();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Testing:BypassIAM"] = bypassIam ? "true" : "false"
-            })
-            .Build());
-
-        if (environmentName is not null)
-            services.AddSingleton<IHostEnvironment>(new StubHostEnvironment(environmentName));
-
-        var evaluator = new StubPolicyEvaluator(new HashSet<string>(allowedPermissions, StringComparer.Ordinal));
-        services.AddSingleton<IPolicyEvaluatorService>(evaluator);
-
-        var httpContext = new DefaultHttpContext
-        {
-            RequestServices = services.BuildServiceProvider()
-        };
-
-        return (httpContext, evaluator);
-    }
-
-    private static ClaimsPrincipal BuildStaffUser() =>
-        new(new ClaimsIdentity(
-        [
-            new Claim("principalId", Guid.CreateVersion7().ToString("D")),
-            new Claim("type", "PlatformAdmin")
-        ], "TestAuth"));
+        Id = Guid.CreateVersion7(),
+        TenantId = tenantId,
+        AuthenticationMethod = nameof(AuthenticationMethod.Principal)
+    };
 
     [Fact]
-    public async Task MultiPermissionAuth_preserves_global_ResourceTenantId_for_AppUrn_when_header_tenant_present()
+    public async Task AuthorizeAnyAsync_preserves_global_ResourceTenantId_for_AppUrn_when_header_tenant_present()
     {
         var headerTenantId = Guid.CreateVersion7();
-        var (httpContext, evaluator) = BuildContext(Environments.Production, bypassIam: false, "payments:OpenReview");
-        var services = new ServiceCollection();
-        services.AddSingleton<IConfiguration>(httpContext.RequestServices.GetRequiredService<IConfiguration>());
-        services.AddSingleton<IHostEnvironment>(httpContext.RequestServices.GetRequiredService<IHostEnvironment>());
-        services.AddSingleton<IPolicyEvaluatorService>(evaluator);
-        services.AddSingleton<ITenantProvider>(new StubTenantProvider(headerTenantId));
-        httpContext.RequestServices = services.BuildServiceProvider();
+        IPolicyEvaluatorService evaluator = new StubPolicyEvaluator(new HashSet<string>(["payments:OpenReview"], StringComparer.Ordinal));
 
-        var result = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
-            httpContext,
-            BuildStaffUser(),
+        var result = await evaluator.AuthorizeAnyAsync(
+            BuildBaseContext(headerTenantId),
             [("payments:OpenReview", ResourceArn.AppUrn)],
             CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        evaluator.Evaluated.Should().ContainSingle();
-        var ctx = evaluator.Evaluated[0];
+        var ctx = ((StubPolicyEvaluator)evaluator).Evaluated.Should().ContainSingle().Subject;
         ctx.ResourceTenantId.Should().Be("global");
         var tenantSegment = PolicyTargetArnHelper.ResolveTenantSegment(ctx);
         ResourceArn.Create(ctx.ResourceType, tenantSegment, ctx.ResourcePath).Value.Value
@@ -169,45 +134,20 @@ public sealed class PaymentsDiscoveryUnitTests
     }
 
     [Fact]
-    public async Task MultiPermissionAuth_allows_second_permission_when_first_is_denied()
+    public async Task AuthorizeAnyAsync_allows_second_permission_when_first_is_denied()
     {
-        var (httpContext, evaluator) = BuildContext(Environments.Production, bypassIam: false, "payments:AdjustLedger");
+        var stub = new StubPolicyEvaluator(new HashSet<string>(["payments:AdjustLedger"], StringComparer.Ordinal));
+        IPolicyEvaluatorService evaluator = stub;
 
-        var result = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
-            httpContext,
-            BuildStaffUser(),
+        var result = await evaluator.AuthorizeAnyAsync(
+            BuildBaseContext(),
             [("payments:OpenReview", ResourceArn.AppUrn), ("payments:AdjustLedger", ResourceArn.AppUrn)],
             CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        result.Value.Should().Be("payments:AdjustLedger");
-        evaluator.Evaluated.Select(e => e.RequiredPermission)
+        result.Value.MatchedPermission.Should().Be("payments:AdjustLedger");
+        stub.Evaluated.Select(e => e.RequiredPermission)
             .Should().Equal("payments:OpenReview", "payments:AdjustLedger");
-    }
-
-    [Fact]
-    public async Task MultiPermissionAuth_fails_closed_in_production_even_when_BypassIAM_true()
-    {
-        var (httpContext, evaluator) = BuildContext(Environments.Production, bypassIam: true);
-
-        var result = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
-            httpContext,
-            BuildStaffUser(),
-            [("payments:OpenReview", ResourceArn.AppUrn)],
-            CancellationToken.None);
-
-        result.IsError.Should().BeTrue();
-        result.FirstError.Code.Should().Be("Access.Denied");
-        evaluator.Evaluated.Should().HaveCount(1);
-    }
-
-    [Theory]
-    [InlineData("Development")]
-    [InlineData("Testing")]
-    public void MultiPermissionAuth_bypass_enabled_only_in_dev_or_testing(string envName)
-    {
-        var (httpContext, _) = BuildContext(envName, bypassIam: true);
-        PaymentsMultiPermissionAuth.IsBypassEnabled(httpContext).Should().BeTrue();
     }
 
     [Fact]

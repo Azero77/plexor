@@ -1,11 +1,9 @@
 using AlphaZero.Modules.Payments.Application.Queries;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
-using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace AlphaZero.Modules.Payments.Presentation.Endpoints.Providers;
 
@@ -15,6 +13,27 @@ public sealed class ListProviderAccountsDirectoryEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Get("/payments/provider-accounts/directory");
+        this.AccessControlAny((_, tenantId) =>
+        {
+            var requirements = new List<(string Permission, ResourceArn Resource)>
+            {
+                ("payments:ManageProviders", ResourceArn.AppUrn),
+                ("payments:ManageAcademySettings", ResourceArn.AppUrn),
+                ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
+                ("payments:OpenReview", ResourceArn.AppUrn),
+                ("payments:RecordSettlement", ResourceArn.AppUrn),
+                ("payments:AdjustLedger", ResourceArn.AppUrn)
+            };
+
+            if (tenantId is { } tid && tid != Guid.Empty)
+            {
+                var tenantArn = ResourceArn.ForTenant(tid);
+                requirements.Add(("payments:ViewAnalytics", tenantArn));
+                requirements.Add(("payments:OpenReview", tenantArn));
+            }
+
+            return requirements;
+        });
         Description(d => d.WithTags("Payments - Providers"));
         Summary(s =>
         {
@@ -25,40 +44,9 @@ public sealed class ListProviderAccountsDirectoryEndpoint(PaymentsModule module)
 
     public override async Task HandleAsync(CancellationToken ct)
     {
-        var requirements = new List<(string Permission, ResourceArn Resource)>
-        {
-            ("payments:ManageProviders", ResourceArn.AppUrn),
-            ("payments:ManageAcademySettings", ResourceArn.AppUrn),
-            ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn),
-            ("payments:OpenReview", ResourceArn.AppUrn),
-            ("payments:RecordSettlement", ResourceArn.AppUrn),
-            ("payments:AdjustLedger", ResourceArn.AppUrn)
-        };
-
-        var tenantProvider = HttpContext.RequestServices.GetService<ITenantProvider>();
-        var tenantId = User.ToTenantUserDTO()?.TenantId is { } userTid && userTid != Guid.Empty
-            ? userTid
-            : User.ToPrincipalDTO()?.TenantId is { } principalTid && principalTid != Guid.Empty
-                ? principalTid
-                : tenantProvider?.GetTenant();
-
-        if (tenantId is { } tid && tid != Guid.Empty)
-        {
-            var tenantArn = ResourceArn.ForTenant(tid);
-            requirements.Add(("payments:ViewAnalytics", tenantArn));
-            requirements.Add(("payments:OpenReview", tenantArn));
-        }
-
-        var auth = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(HttpContext, User, requirements, ct);
-        if (auth.IsError)
-        {
-            await this.SendErrorResponseAsync(auth.Errors, ct);
-            return;
-        }
-
         // Only include secret names when explicitly authorized by payments:ManageProviders.
-        // In Testing:BypassIAM mode auth.Value is empty, so secret names stay omitted.
-        var includeSecretNames = string.Equals(auth.Value, "payments:ManageProviders", StringComparison.Ordinal);
+        // IAMDevPreprocessor never sets MatchedPermission, so secret names stay omitted in bypass mode.
+        var includeSecretNames = string.Equals(HttpContext.GetMatchedPermission(), "payments:ManageProviders", StringComparison.Ordinal);
         var result = await module.Send(new ListProviderDirectory(includeSecretNames), ct);
         if (result.IsError)
         {

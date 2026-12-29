@@ -447,10 +447,23 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
         financeBody.Should().NotContain("credentialSecretName");
         financeBody.Should().NotContain("webhookSecretName");
 
-        // ManageProviders succeeds
+        // ManageProviders succeeds and includes secret names
         _factory.Evaluator.AllowedPermissions = ["payments:ManageProviders"];
-        (await _client.GetAsync("/payments/provider-accounts/directory"))
-            .StatusCode.Should().Be(HttpStatusCode.OK);
+        await _client.PostAsJsonAsync("/payments/provider-accounts", new
+        {
+            id = Guid.NewGuid(),
+            providerName = "sham-cash",
+            environment = "Test",
+            externalAccountId = $"sc-dir-{Guid.NewGuid():N}",
+            status = "Active",
+            credentialSecretName = "shamcash/dir/cred",
+            webhookSecretName = "shamcash/dir/hook"
+        });
+        var managerResp = await _client.GetAsync("/payments/provider-accounts/directory");
+        managerResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var managerBody = await managerResp.Content.ReadAsStringAsync();
+        managerBody.Should().Contain("credentialSecretName");
+        managerBody.Should().Contain("shamcash/dir/cred");
     }
 
     [Fact]

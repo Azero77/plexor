@@ -6,42 +6,11 @@ using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
-using MediatR;
 using FluentValidation;
+using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AlphaZero.Modules.Documents.Application.Queries.GetDocumentDownloadUrl;
-
-public record GetDocumentAccessInfoQuery(Guid DocumentId) : IQuery<DocumentAccessInfoResponse>;
-
-public record DocumentAccessInfoResponse(Guid Id, Guid TenantId, bool IsPublic);
-
-public class GetDocumentAccessInfoQueryValidator : AbstractValidator<GetDocumentAccessInfoQuery>
-{
-    public GetDocumentAccessInfoQueryValidator()
-    {
-        RuleFor(x => x.DocumentId).NotEmpty();
-    }
-}
-
-public class GetDocumentAccessInfoQueryHandler : IRequestHandler<GetDocumentAccessInfoQuery, ErrorOr<DocumentAccessInfoResponse>>
-{
-    private readonly IDocumentQueryService _documentQueryService;
-
-    public GetDocumentAccessInfoQueryHandler(IDocumentQueryService documentQueryService)
-    {
-        _documentQueryService = documentQueryService;
-    }
-
-    public async Task<ErrorOr<DocumentAccessInfoResponse>> Handle(GetDocumentAccessInfoQuery request, CancellationToken cancellationToken)
-    {
-        var document = await _documentQueryService.GetAccessInfoAsync(request.DocumentId, cancellationToken);
-        if (document is null)
-            return Error.NotFound("Document.NotFound", "Document not found.");
-
-        return new DocumentAccessInfoResponse(document.Id, document.TenantId, document.IsPublic);
-    }
-}
 
 public record GetDocumentDownloadUrlQuery(Guid DocumentId, string? VariantName = null) : IQuery<GetDocumentDownloadUrlResponse>;
 
@@ -58,18 +27,30 @@ public class GetDocumentDownloadUrlQueryValidator : AbstractValidator<GetDocumen
 public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDownloadUrlQuery, ErrorOr<GetDocumentDownloadUrlResponse>>
 {
     private readonly ITenantProvider _tenantProvider;
+    private readonly IAuthorizationContextProvider _authorizationContextProvider;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
+    private readonly IDocumentEnrollmentEligibilityService _enrollmentEligibilityService;
     private readonly IDocumentStorageService _privateDocumentStorageService;
     private readonly IDocumentRepository _documentRepository;
     private readonly Aspire.Shared.AWSResources _awsResources;
 
     public GetDocumentDownloadUrlQueryHandler(
         ITenantProvider tenantProvider,
+        IAuthorizationContextProvider authorizationContextProvider,
+        ResourceAuthorizationService resourceAuthorizationService,
+        ITenantLifecycleGuard tenantLifecycleGuard,
+        IDocumentEnrollmentEligibilityService enrollmentEligibilityService,
         [FromKeyedServices(StorageType.OutputPrivate)]
         IDocumentStorageService outputPrivateDocumentStorageService,
         IDocumentRepository documentRepository,
         Aspire.Shared.AWSResources awsResources)
     {
         _tenantProvider = tenantProvider;
+        _authorizationContextProvider = authorizationContextProvider;
+        _resourceAuthorizationService = resourceAuthorizationService;
+        _tenantLifecycleGuard = tenantLifecycleGuard;
+        _enrollmentEligibilityService = enrollmentEligibilityService;
         _privateDocumentStorageService = outputPrivateDocumentStorageService;
         _documentRepository = documentRepository;
         _awsResources = awsResources;
@@ -80,6 +61,44 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
         var document = await _documentRepository.GetByIdIgnoringTenantAsync(request.DocumentId, cancellationToken);
         if (document is null)
             return Error.NotFound("Document.NotFound", "Document not found.");
+
+        if (!document.IsPublic)
+        {
+            var authResult = _authorizationContextProvider.Get(cancellationToken);
+            if (authResult.IsError)
+                return authResult.Errors;
+
+            var caller = authResult.Value;
+            if (caller is null || string.IsNullOrWhiteSpace(caller.AuthenticationMethod))
+                return Error.Unauthorized("Auth.Unauthenticated", "Authentication is required.");
+
+            var tenantId = _tenantProvider.GetTenant();
+            if (tenantId is null || tenantId == Guid.Empty)
+                return Error.Unauthorized("Tenant.NotFound", "Active tenant is required.");
+
+            var lifecycleResult = await _tenantLifecycleGuard.EnsureActiveAsync(tenantId.Value, cancellationToken);
+            if (lifecycleResult.IsError)
+                return lifecycleResult.Errors;
+
+            if (document.TenantId != tenantId.Value)
+                return Error.NotFound("Document.NotFound", "Document not found.");
+
+            var docArn = ResourceArn.ForDocument(tenantId.Value, document.Id);
+            var canViewDocs = await _resourceAuthorizationService.AuthorizeAsync(
+                Permissions.Documents.View.Name,
+                docArn,
+                cancellationToken);
+            if (canViewDocs.IsError)
+            {
+                var hasActiveEnrollment = await _enrollmentEligibilityService.HasActiveEnrollmentAsync(
+                    tenantId.Value,
+                    caller.Id,
+                    document.Id,
+                    cancellationToken);
+                if (!hasActiveEnrollment)
+                    return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
+            }
+        }
 
         var key = document.GetVariantDownloadKey(request.VariantName);
         if (key.IsError)
@@ -93,13 +112,6 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
 
             return new GetDocumentDownloadUrlResponse($"{publicDomain.TrimEnd('/')}/{key.Value.TrimStart('/')}");
         }
-
-        var tenantId = _tenantProvider.GetTenant();
-        if (tenantId is null || tenantId == Guid.Empty)
-            return Error.Unauthorized("Tenant.NotFound", "Active tenant is required.");
-
-        if (document.TenantId != tenantId.Value)
-            return Error.NotFound("Document.NotFound", "Document not found.");
 
         var privateDomain = _awsResources.DocumentPrivateCdnDomain;
         if (string.IsNullOrWhiteSpace(privateDomain))

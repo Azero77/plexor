@@ -1,11 +1,6 @@
-using AlphaZero.Modules.Courses.IntegrationEvents;
 using AlphaZero.Modules.Documents.Application.Queries.GetDocumentDownloadUrl;
-using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
-using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
-using MassTransit;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -30,28 +25,9 @@ public class GetDocumentDownloadUrlSummary : Summary<GetDocumentDownloadUrlEndpo
     }
 }
 
-public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlRequest, GetDocumentDownloadUrlResponse>
+public class GetDocumentDownloadUrlEndpoint(DocumentsModule module)
+    : Endpoint<GetDocumentDownloadUrlRequest, GetDocumentDownloadUrlResponse>
 {
-    private readonly DocumentsModule _module;
-    private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly ResourceAuthorizationService _resourceAuthorizationService;
-    private readonly ITenantProvider _tenantProvider;
-    private readonly IBus _bus;
-
-    public GetDocumentDownloadUrlEndpoint(
-        DocumentsModule module,
-        IAuthorizationContextProvider authorizationContextProvider,
-        ResourceAuthorizationService resourceAuthorizationService,
-        ITenantProvider tenantProvider,
-        IBus bus)
-    {
-        _module = module;
-        _authorizationContextProvider = authorizationContextProvider;
-        _resourceAuthorizationService = resourceAuthorizationService;
-        _tenantProvider = tenantProvider;
-        _bus = bus;
-    }
-
     public override void Configure()
     {
         Get("/documents/{DocumentId}/download-url");
@@ -62,70 +38,7 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
 
     public override async Task HandleAsync(GetDocumentDownloadUrlRequest req, CancellationToken ct)
     {
-        var accessInfoResult = await _module.Send(new GetDocumentAccessInfoQuery(req.DocumentId), ct);
-        if (accessInfoResult.IsError)
-        {
-            await this.SendErrorResponseAsync(accessInfoResult.Errors, ct);
-            return;
-        }
-
-        var accessInfo = accessInfoResult.Value;
-
-        if (!accessInfo.IsPublic)
-        {
-            if (HttpContext.User?.Identity?.IsAuthenticated != true)
-            {
-                await Send.UnauthorizedAsync(ct);
-                return;
-            }
-
-            var authResult = _authorizationContextProvider.Get(ct);
-            if (authResult.IsError || authResult.Value is null)
-            {
-                await Send.ForbiddenAsync(ct);
-                return;
-            }
-
-            var tenantId = _tenantProvider.GetTenant();
-            if (tenantId is null || tenantId == Guid.Empty)
-            {
-                await Send.UnauthorizedAsync(ct);
-                return;
-            }
-
-            if (await RejectIfTenantInactiveAsync(tenantId.Value, ct))
-            {
-                return;
-            }
-
-            if (tenantId.Value != accessInfo.TenantId)
-            {
-                await Send.NotFoundAsync(ct);
-                return;
-            }
-
-            var caller = authResult.Value;
-            var docArn = ResourceArn.ForDocument(tenantId.Value, req.DocumentId);
-
-            var canViewDocs = await _resourceAuthorizationService.AuthorizeAsync("documents:View", docArn, ct);
-            if (canViewDocs.IsError)
-            {
-                var client = _bus.CreateRequestClient<CheckActiveDocumentEnrollmentRequest>(TimeSpan.FromSeconds(10));
-                var enrollmentResponse = await client.GetResponse<CheckActiveDocumentEnrollmentResponse>(
-                    new CheckActiveDocumentEnrollmentRequest(tenantId.Value, caller.Id, req.DocumentId),
-                    ct);
-
-                if (!enrollmentResponse.Message.Succeeded || !enrollmentResponse.Message.HasActiveEnrollment)
-                {
-                    await Send.ForbiddenAsync(ct);
-                    return;
-                }
-            }
-        }
-
-        var query = new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName);
-        var result = await _module.Send(query, ct);
-
+        var result = await module.Send(new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName), ct);
         if (result.IsError)
         {
             await this.SendErrorResponseAsync(result.Errors, ct);
@@ -133,22 +46,5 @@ public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlReq
         }
 
         await Send.OkAsync(result.Value, ct);
-    }
-
-    private async Task<bool> RejectIfTenantInactiveAsync(Guid tenantId, CancellationToken ct)
-    {
-        var lifecycleFailure = await TenantLifecyclePreprocessor.CheckAsync(
-            HttpContext,
-            ct,
-            checkExemptions: false,
-            tenantIdOverride: tenantId);
-        if (lifecycleFailure is null)
-            return false;
-
-        await this.SendErrorResponseAsync(
-            lifecycleFailure.Value.Errors,
-            lifecycleFailure.Value.StatusCode,
-            ct);
-        return true;
     }
 }

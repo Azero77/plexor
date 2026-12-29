@@ -186,4 +186,38 @@ public class PreRequestHandlerDualAuthorizationTests
         await _policyEvaluator.Received(1).Authorize(Arg.Is<AuthorizationContext>(c =>
             c.RequiredPermission == "video:Stream"));
     }
+
+    [Fact]
+    public async Task CreatePlaybackSessionPreRequest_ShouldEvaluateExplicitContext_NotAmbientProvider()
+    {
+        // Arrange
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var explicitContext = new AuthorizationContext
+        {
+            Id = _userId,
+            TenantId = _tenantId,
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
+        };
+        var differentAmbientContext = new AuthorizationContext
+        {
+            Id = Guid.NewGuid(),
+            TenantId = Guid.NewGuid(),
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString()
+        };
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(differentAmbientContext);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>()).Returns(Result.Success);
+
+        var query = new CreatePlaybackSessionQuery(_videoId, Ticket: null, CourseId: _courseId);
+
+        // Act
+        var result = await handler.PreHandle(query, explicitContext, CancellationToken.None);
+
+        // Assert
+        result.IsError.Should().BeFalse();
+        _authContextProvider.DidNotReceiveWithAnyArgs().Get(Arg.Any<CancellationToken>());
+        await _policyEvaluator.Received(1).Authorize(Arg.Is<AuthorizationContext>(c =>
+            c.Id == _userId &&
+            c.TenantId == _tenantId &&
+            c.RequiredPermission == Permissions.Video.Stream.Name));
+    }
 }

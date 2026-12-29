@@ -24,8 +24,7 @@ public class GetEnrollmentAuditSummary : Summary<GetEnrollmentAuditEndpoint>
         Response<PagedResult<EnrollmentAuditEntryDto>>(200, "Audit history retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (id empty, paging bounds)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:View permission on parent course)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Enrollment not found (Enrollment.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:View permission on parent course; also returned when enrollment does not exist or belongs to another tenant)");
     }
 }
 

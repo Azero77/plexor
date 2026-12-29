@@ -291,11 +291,13 @@ public class EnrollmentLifecycleEndpointTests : BaseIntegrationTest
 
         var suspend = await coursesModule.Send(new AlphaZero.Modules.Courses.Application.Enrollments.Commands.Suspend.SuspendEnrollmentCommand(Guid.NewGuid(), "in-process"));
         suspend.IsError.Should().BeTrue();
-        suspend.FirstError.Code.Should().Be("Enrollment.TransitionUnauthorized");
+        suspend.FirstError.Type.Should().Be(ErrorOr.ErrorType.Forbidden);
+        suspend.FirstError.Code.Should().Be("Access.Denied");
 
         var reactivate = await coursesModule.Send(new AlphaZero.Modules.Courses.Application.Enrollments.Commands.Reactivate.ReactivateEnrollmentCommand(Guid.NewGuid()));
         reactivate.IsError.Should().BeTrue();
-        reactivate.FirstError.Code.Should().Be("Enrollment.TransitionUnauthorized");
+        reactivate.FirstError.Type.Should().Be(ErrorOr.ErrorType.Forbidden);
+        reactivate.FirstError.Code.Should().Be("Access.Denied");
     }
 
     // ------------------------------------------------------------------

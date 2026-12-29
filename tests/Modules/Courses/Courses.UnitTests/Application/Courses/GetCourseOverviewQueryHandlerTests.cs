@@ -50,7 +50,8 @@ public class GetCourseOverviewQueryHandlerTests
             "Developers",
             "Learn testing",
             Guid.NewGuid(),
-            "\"etag123\"");
+            "\"etag123\"",
+            Guid.NewGuid());
 
         _courseQueryService.GetCourseOverviewAsync(courseId, Arg.Any<CancellationToken>())
             .Returns(dto);

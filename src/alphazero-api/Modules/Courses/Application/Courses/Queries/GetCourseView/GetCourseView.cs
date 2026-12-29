@@ -82,7 +82,8 @@ public record CourseViewDto(
     double TotalDurationSeconds,
     List<CourseViewPlanDto> Plans,
     List<CourseViewSectionDto> Sections,
-    CourseViewEnrollmentDto? Enrollment);
+    CourseViewEnrollmentDto? Enrollment,
+    Guid TenantId);
 
 /// <summary>
 /// Server-translated course shape for the view (no enrollment concerns): summary fields,
@@ -103,7 +104,8 @@ public record CourseSummaryViewDto(
     int ItemCount,
     double TotalDurationSeconds,
     List<CourseViewPlanDto> Plans,
-    List<CourseViewSectionDto> Sections);
+    List<CourseViewSectionDto> Sections,
+    Guid TenantId);
 
 /// <summary>
 /// Student course-detail view query. <c>CallerStudentId</c> is resolved from the CALLER's
@@ -130,8 +132,10 @@ public sealed class GetCourseViewQueryAuthorizer : IQueryAuthorizer<GetCourseVie
         GetCourseViewQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? new PermissionRequirement("courses:View", ResourceArn.ForCourse(tenantId, request.CourseId))
+            ? new PermissionRequirement(CoursesPermissions.View, ResourceArn.ForCourse(tenantId, request.CourseId))
             : null;
+
+    public Guid? GetResourceTenantId(CourseViewDto response) => response.TenantId;
 
     public bool CanAccessLoadedResource(
         GetCourseViewQuery request,
@@ -178,7 +182,8 @@ public sealed class GetCourseViewQueryHandler : IRequestHandler<GetCourseViewQue
             summary.TotalDurationSeconds,
             summary.Plans,
             overlaidSections,
-            enrollmentOverlay);
+            enrollmentOverlay,
+            summary.TenantId);
     }
 
     private async Task<(CourseViewEnrollmentDto? Enrollment, List<CourseViewSectionDto> Sections)> ResolveOwnEnrollmentOverlayAsync(

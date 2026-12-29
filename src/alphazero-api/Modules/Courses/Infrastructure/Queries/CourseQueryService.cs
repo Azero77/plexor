@@ -236,7 +236,8 @@ public class CourseQueryService : ICourseQueryService
                             _context.Set<CourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => a.ResourceArn.Value).FirstOrDefault(),
                             r.ResourceType.ToString(),
                             r.Order,
-                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d)).ToList())).ToList())).ToList()))
+                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d)).ToList())).ToList())).ToList(),
+                course.TenantId))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -354,7 +355,8 @@ public class CourseQueryService : ICourseQueryService
                         courseOverview.TargetAudienceContent == null ? null : courseOverview.TargetAudienceContent.Value,
                         courseOverview.LearningObjectivesContent == null ? null : courseOverview.LearningObjectivesContent.Value,
                         courseOverview.CoverImageDocumentId,
-                        courseOverview.ETag);
+                        courseOverview.ETag,
+                        course.TenantId);
 
         return await query.FirstOrDefaultAsync(cancellationToken);
     }

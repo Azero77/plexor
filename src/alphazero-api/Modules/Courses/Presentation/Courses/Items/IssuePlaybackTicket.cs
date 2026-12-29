@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Courses.Application.Courses;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.Playback;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
@@ -55,7 +56,7 @@ public class IssuePlaybackTicketEndpoint : Endpoint<IssuePlaybackTicketRequest, 
     public override void Configure()
     {
         Post("/courses/{CourseId:guid}/sections/{SectionId:guid}/items/{ItemId:guid}/playback-ticket");
-        this.AccessControl("courses:View", (req, tenantId) => ResourceArn.ForCourse(tenantId, req.CourseId));
+        this.AccessControl(CoursesPermissions.View, (req, tenantId) => ResourceArn.ForCourse(tenantId, req.CourseId));
         Description(d => d.WithTags("Courses"));
         Summary(new IssuePlaybackTicketSummary());
     }
@@ -78,7 +79,7 @@ public class IssuePlaybackTicketEndpoint : Endpoint<IssuePlaybackTicketRequest, 
 
         var courseArn = ResourceArn.ForCourse(tenantId.Value, req.CourseId);
         var bypassDecision = await _resourceAuthorization.AuthorizeAnyAsync(
-            [new PermissionRequirement("courses:Edit", courseArn), new PermissionRequirement("courses:Approve", courseArn)],
+            [new PermissionRequirement(CoursesPermissions.Edit, courseArn), new PermissionRequirement(CoursesPermissions.Approve, courseArn)],
             ct);
         var canBypassEnrollment = !bypassDecision.IsError;
 

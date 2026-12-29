@@ -23,7 +23,8 @@ internal sealed class CourseOverviewRepository : BaseRepository<AppDbContext, Co
                 courseOverview.TargetAudienceContent == null ? null : courseOverview.TargetAudienceContent.Value,
                 courseOverview.LearningObjectivesContent == null ? null : courseOverview.LearningObjectivesContent.Value,
                 courseOverview.CoverImageDocumentId,
-                courseOverview.ETag);
+                courseOverview.ETag,
+                course.TenantId);
         var result = await query.FirstOrDefaultAsync(cancellationToken);
         return result;
     }

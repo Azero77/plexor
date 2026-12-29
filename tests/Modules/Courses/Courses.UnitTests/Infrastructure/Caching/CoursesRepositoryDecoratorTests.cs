@@ -127,7 +127,7 @@ public class CoursesRepositoryDecoratorTests
         var tenantProvider = Substitute.For<ITenantProvider>();
         tenantProvider.GetTenant().Returns(TenantId);
         var inner = Substitute.For<ICourseOverviewRepository>();
-        var dto = new CourseOverviewDto(Guid.NewGuid(), courseId, "Draft", "{}", null, null, null, "etag");
+        var dto = new CourseOverviewDto(Guid.NewGuid(), courseId, "Draft", "{}", null, null, null, "etag", TenantId);
         inner.GetByCourseIdAsync(courseId, Arg.Any<CancellationToken>()).Returns(dto);
         var sut = new CachingCourseOverviewRepositoryDecorator(inner, Substitute.For<IEvictionProvider>(), fakeCache, tenantProvider);
 

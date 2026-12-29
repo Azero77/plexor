@@ -17,7 +17,8 @@ public record CourseOverviewDto(
     string? TargetAudienceContent,
     string? LearningObjectivesContent,
     Guid? CoverImageDocumentId,
-    string ETag);
+    string ETag,
+    Guid TenantId);
 
 public record GetCourseOverviewQuery(Guid CourseId) : IRequest<ErrorOr<CourseOverviewDto>>;
 
@@ -35,8 +36,10 @@ public sealed class GetCourseOverviewQueryAuthorizer : IQueryAuthorizer<GetCours
         GetCourseOverviewQuery request,
         AuthorizationContext context) =>
         context.TenantId is { } tenantId && tenantId != Guid.Empty
-            ? new PermissionRequirement("courses.overview:Manage", ResourceArn.ForCourse(tenantId, request.CourseId))
+            ? new PermissionRequirement(CoursesPermissions.OverviewManage, ResourceArn.ForCourse(tenantId, request.CourseId))
             : null;
+
+    public Guid? GetResourceTenantId(CourseOverviewDto response) => response.TenantId;
 
     public bool CanAccessLoadedResource(
         GetCourseOverviewQuery request,

@@ -1,8 +1,11 @@
+using AlphaZero.Modules.Courses.Application.Enrollments;
 using AlphaZero.Modules.Courses.Application.Enrollments.Commands.Deactivate;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Domain.Events;
 using AlphaZero.Modules.Courses.Domain.Services;
 using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using FluentAssertions;
 using MediatR;
@@ -20,31 +23,42 @@ public class DeactivateEnrollmentByIdCommandHandlerTests
 
     private readonly IEnrollmentRepository _repository = Substitute.For<IEnrollmentRepository>();
     private readonly IAuthorizationContextProvider _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
+    private readonly IPolicyEvaluatorService _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
+    private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
     private readonly IPublisher _publisher = Substitute.For<IPublisher>();
     private readonly ILogger<DeactivateEnrollmentByIdCommandHandler> _logger = Substitute.For<ILogger<DeactivateEnrollmentByIdCommandHandler>>();
     private readonly DeactivateEnrollmentByIdCommandHandler _handler;
 
     public DeactivateEnrollmentByIdCommandHandlerTests()
     {
+        _tenantProvider.GetTenant().Returns(TenantId);
         var context = new PrincipalUserAuthorizationContext
         {
             Id = ActorId,
             PrincipalId = ActorId,
             TenantId = TenantId,
             AuthenticationMethod = nameof(AuthenticationMethod.Principal),
-            RequiredPermission = "enrollments:Manage",
+            RequiredPermission = EnrollmentPermissions.Manage,
             ResourcePath = $"az:course:{TenantId}:course/{Guid.NewGuid()}"
         };
         _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(context);
         _authContextProvider.CurrentAuthorizationContext.Returns(context);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>()).Returns(Task.FromResult<ErrorOr<Success>>(Result.Success));
 
+        var resourceAuth = new ResourceAuthorizationService(_authContextProvider, _policyEvaluator);
         var transitionService = new EnrollmentStatusTransitionService(_publisher, _repository, Substitute.For<ILogger<EnrollmentStatusTransitionService>>());
-        _handler = new DeactivateEnrollmentByIdCommandHandler(_repository, _authContextProvider, _logger, transitionService);
+        _handler = new DeactivateEnrollmentByIdCommandHandler(
+            _repository,
+            _authContextProvider,
+            resourceAuth,
+            _tenantProvider,
+            _logger,
+            transitionService);
     }
 
-    private static EnrollmentAggregate CreateEnrollment()
+    private static EnrollmentAggregate CreateEnrollment(Guid? tenantId = null)
     {
-        return EnrollmentAggregate.Create(Guid.NewGuid(), TenantId, Guid.NewGuid(), Guid.NewGuid()).Value;
+        return EnrollmentAggregate.Create(Guid.NewGuid(), tenantId ?? TenantId, Guid.NewGuid(), Guid.NewGuid()).Value;
     }
 
     [Fact]
@@ -117,5 +131,58 @@ public class DeactivateEnrollmentByIdCommandHandlerTests
         enrollment.Status.Should().Be(EnrollmentStatus.Inactive);
         enrollment.Progress.IsComplete(1).Should().BeTrue();
         ProgressCalculation.CompletionPercentage(enrollment.Progress.Bitmask, courseMask).Should().BeApproximately(33.33, 0.01);
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WhenEnrollmentDoesNotExist_AndCallerDenied()
+    {
+        _repository.GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((EnrollmentAggregate?)null);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>()).Returns(Task.FromResult<ErrorOr<Success>>(Error.Forbidden()));
+
+        var result = await _handler.Handle(new DeactivateEnrollmentByIdCommand(Guid.NewGuid()), CancellationToken.None);
+
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        _repository.DidNotReceive().Update(Arg.Any<EnrollmentAggregate>());
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WhenCallerDeniedManageOnCourse()
+    {
+        var enrollment = CreateEnrollment();
+        _repository.GetByIdAsync(enrollment.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>()).Returns(Task.FromResult<ErrorOr<Success>>(Error.Forbidden()));
+
+        var result = await _handler.Handle(new DeactivateEnrollmentByIdCommand(enrollment.Id), CancellationToken.None);
+
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        enrollment.Status.Should().Be(EnrollmentStatus.Active);
+        _repository.DidNotReceive().Update(Arg.Any<EnrollmentAggregate>());
+        await _publisher.DidNotReceive().Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WhenEnrollmentBelongsToDifferentTenant()
+    {
+        var enrollment = CreateEnrollment(tenantId: Guid.NewGuid());
+        _repository.GetByIdAsync(enrollment.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
+
+        var result = await _handler.Handle(new DeactivateEnrollmentByIdCommand(enrollment.Id), CancellationToken.None);
+
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        enrollment.Status.Should().Be(EnrollmentStatus.Active);
+        _repository.DidNotReceive().Update(Arg.Any<EnrollmentAggregate>());
+        await _publisher.DidNotReceive().Publish(Arg.Any<INotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnUnauthorized_WhenCallerUnauthenticated()
+    {
+        _authContextProvider.Get(Arg.Any<CancellationToken>())
+            .Returns(Error.Unauthorized("Auth.Unauthenticated", "Authentication required."));
+
+        var result = await _handler.Handle(new DeactivateEnrollmentByIdCommand(Guid.NewGuid()), CancellationToken.None);
+
+        result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
+        await _repository.DidNotReceive().GetByIdAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }

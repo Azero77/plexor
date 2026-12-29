@@ -1,7 +1,5 @@
-using AlphaZero.Modules.Courses.Application.Queries;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Tenats;
-using Autofac;
 using FastEndpoints;
 using Microsoft.AspNetCore.Http;
 
@@ -9,17 +7,6 @@ namespace AlphaZero.Modules.Courses.Presentation.Enrollments;
 
 internal static class EnrollmentEndpointAuth
 {
-    public static async Task<Guid?> ResolveEnrollmentCourseIdAsync(
-        CoursesModule module,
-        Guid enrollmentId,
-        CancellationToken ct)
-    {
-        // Bypass user-facing GetEnrollmentQuery authorizer so Manage-only callers can scope Manage checks to the parent course.
-        using var scope = module.CreateScope();
-        var enrollment = await scope.Resolve<IEnrollmentQueryService>().GetEnrollmentByIdAsync(enrollmentId, ct);
-        return enrollment?.CourseId;
-    }
-
     public static async Task<(AuthorizationContext Caller, Guid TenantId)?> ResolveCallerAndTenantAsync(
         IEndpoint endpoint,
         IAuthorizationContextProvider authProvider,

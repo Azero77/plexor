@@ -1,8 +1,6 @@
-using AlphaZero.Modules.Courses.Application.Enrollments;
 using AlphaZero.Modules.Courses.Application.Enrollments.Commands.Suspend;
-using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Modules.Courses.Presentation.Enrollments;
 using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
@@ -25,32 +23,18 @@ public class SuspendEnrollmentSummary : Summary<SuspendEnrollmentEndpoint>
         ExampleRequest = new SuspendEnrollmentRequest { Id = Guid.NewGuid(), Reason = "Billing dispute" };
         Response(204, "Enrollment suspended successfully (also returned when it was already suspended)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (id empty)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized (Tenant.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:Manage permission on parent course)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Enrollment not found (Enrollment.NotFound)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Invalid transition (Enrollment.InvalidTransition)");
     }
 }
 
-public class SuspendEnrollmentEndpoint : Endpoint<SuspendEnrollmentRequest>
+public class SuspendEnrollmentEndpoint(
+    CoursesModule module,
+    IAuthorizationContextProvider authorizationContextProvider,
+    ITenantProvider tenantProvider) : Endpoint<SuspendEnrollmentRequest>
 {
-    private readonly CoursesModule _module;
-    private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly ResourceAuthorizationService _resourceAuthorizationService;
-    private readonly ITenantProvider _tenantProvider;
-
-    public SuspendEnrollmentEndpoint(
-        CoursesModule module,
-        IAuthorizationContextProvider authorizationContextProvider,
-        ResourceAuthorizationService resourceAuthorizationService,
-        ITenantProvider tenantProvider)
-    {
-        _module = module;
-        _authorizationContextProvider = authorizationContextProvider;
-        _resourceAuthorizationService = resourceAuthorizationService;
-        _tenantProvider = tenantProvider;
-    }
-
     public override void Configure()
     {
         Patch("/courses/enrollments/{Id}/suspend");
@@ -61,33 +45,11 @@ public class SuspendEnrollmentEndpoint : Endpoint<SuspendEnrollmentRequest>
     public override async Task HandleAsync(SuspendEnrollmentRequest req, CancellationToken ct)
     {
         var context = await EnrollmentEndpointAuth.ResolveCallerAndTenantAsync(
-            this, _authorizationContextProvider, _tenantProvider, ct);
+            this, authorizationContextProvider, tenantProvider, ct);
         if (context is null)
             return;
 
-        var (caller, tenantId) = context.Value;
-        var courseId = await EnrollmentEndpointAuth.ResolveEnrollmentCourseIdAsync(_module, req.Id, ct);
-        var targetArn = courseId is { } cid
-            ? ResourceArn.ForCourse(tenantId, cid)
-            : ResourceArn.ForTenant(tenantId);
-
-        var evalResult = await _resourceAuthorizationService.AuthorizeAsync(EnrollmentPermissions.Manage, targetArn, ct);
-        if (evalResult.IsError)
-        {
-            await Send.ForbiddenAsync(ct);
-            return;
-        }
-
-        if (courseId is null)
-        {
-            await this.SendErrorResponseAsync([ErrorOr.Error.NotFound("Enrollment.NotFound", "Enrollment not found.")], ct);
-            return;
-        }
-
-        var result = await _module.Send(
-            new SuspendEnrollmentCommand(req.Id, req.Reason),
-            caller.ForResource(EnrollmentPermissions.Manage, targetArn),
-            ct);
+        var result = await module.Send(new SuspendEnrollmentCommand(req.Id, req.Reason), context.Value.Caller, ct);
 
         if (result.IsError)
         {

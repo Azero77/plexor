@@ -112,7 +112,7 @@ public sealed class CoursesQueryAuthorizerTests
         var courseId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         CourseViewDto View(string status) => new(courseId, "Title", null, status, Guid.NewGuid(), "Math", null,
-            DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, [], [], null);
+            DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, [], [], null, tenantId);
 
         var cp = Substitute.For<IAuthorizationContextProvider>();
         var pe = Substitute.For<IPolicyEvaluatorService>();
@@ -150,7 +150,7 @@ public sealed class CoursesQueryAuthorizerTests
     {
         var courseId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
-        CourseOverviewDto Overview(string status) => new(Guid.NewGuid(), courseId, status, "Desc", null, null, null, "\"e1\"");
+        CourseOverviewDto Overview(string status) => new(Guid.NewGuid(), courseId, status, "Desc", null, null, null, "\"e1\"", tenantId);
 
         var cp = Substitute.For<IAuthorizationContextProvider>();
         var pe = Substitute.For<IPolicyEvaluatorService>();

@@ -28,8 +28,7 @@ public class GetEnrollmentSummary : Summary<GetEnrollmentEndpoint>
         Description = "Returns the student enrollment details including completion percentage and status. Authorized for the owning TenantUser or staff holding enrollments:View on the parent course.";
         Response<EnrollmentResponse>(200, "Enrollment retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing ownership or enrollments:View permission on parent course)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Enrollment not found (Enrollment.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing ownership or enrollments:View permission on parent course; also returned when enrollment does not exist or belongs to another tenant)");
     }
 }
 

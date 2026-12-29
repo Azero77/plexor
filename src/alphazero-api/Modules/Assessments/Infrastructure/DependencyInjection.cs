@@ -43,10 +43,12 @@ public static class DependencyInjection
 
         moduleServices.AddValidatorsFromAssembly(typeof(IAssessmentsApplicationMarker).Assembly);
 
+        moduleServices.AddQueryAuthorizersFromAssembly(typeof(IAssessmentsApplicationMarker).Assembly);
         moduleServices.AddMediatR(opts =>
         {
             opts.RegisterServicesFromAssembly(typeof(IAssessmentsApplicationMarker).Assembly);
             opts.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            opts.AddOpenBehavior(typeof(QueryAuthorizationBehavior<,>));
             opts.AddOpenBehavior(typeof(UnitOfWorkDecoratorCommandHandler<,>));
         });
         

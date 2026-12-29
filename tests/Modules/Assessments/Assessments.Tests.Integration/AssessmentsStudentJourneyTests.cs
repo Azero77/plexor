@@ -367,4 +367,74 @@ public sealed class AssessmentsStudentJourneyTests : IAsyncLifetime
         (await teacher.GetAsync($"/assessments/submissions/{submissionId}")).StatusCode
             .Should().Be(HttpStatusCode.OK);
     }
+
+    [Fact]
+    public async Task GetSubmissionById_EnforcesParentAssessmentStaff_CrossAcademyIsolation_AndMissingIdMasking()
+    {
+        var teacher = CreateClientFor(_teacherId);
+        var student1 = CreateClientFor(_student1Id, authMethod: "TenantUser");
+
+        var createResp = await teacher.PostAsJsonAsync("/assessments", new
+        {
+            title = "Parent ARN Quiz",
+            type = "MCQ",
+            passingScore = 5,
+            initialContent = McqContent()
+        });
+        createResp.StatusCode.Should().Be(HttpStatusCode.Created);
+        var assessmentId = (await createResp.Content.ReadFromJsonAsync<CreatedIdResponse>())!.Id;
+        (await teacher.PatchAsync($"/assessments/{assessmentId}/publish", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var startResp = await student1.PostAsync($"/assessments/{assessmentId}/submissions", null);
+        startResp.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var startDoc = JsonDocument.Parse(await startResp.Content.ReadAsStringAsync());
+        var submissionId = startDoc.RootElement.GetProperty("submissionId").GetGuid();
+
+        // Teacher scoped ONLY to the parent assessment ARN (fails root fast-accept, succeeds on post-read parent ARN)
+        var scopedTeacherId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var crossAcademyTeacherId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var identityDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await EnsurePrincipalWithPolicyAsync(
+                identityDb,
+                scopedTeacherId,
+                $"st-{scopedTeacherId:N}"[..16],
+                "ScopedTeacher",
+                $"az:assessment:{_tenantId:D}:assessment/{assessmentId:D}",
+                TeacherAccessPolicyId);
+
+            var policy = await identityDb.ManagedPolicies.FirstAsync(p => p.Id == TeacherAccessPolicyId);
+            identityDb.Principals.Add(new PrincipalDataModel
+            {
+                Id = crossAcademyTeacherId,
+                Username = $"xt-{crossAcademyTeacherId:N}"[..16],
+                PasswordHash = "hash",
+                Name = "CrossAcademyTeacher",
+                PrincipalType = PrincipalType.User,
+                PrincipalScopePattern = $"az:*:{otherTenantId:D}:*",
+                TenantId = otherTenantId,
+                IsDeleted = false,
+                ManagedPolicies = [policy]
+            });
+            await identityDb.SaveChangesAsync();
+        }
+
+        var scopedTeacher = CreateClientFor(scopedTeacherId);
+        (await scopedTeacher.GetAsync($"/assessments/submissions/{submissionId}")).StatusCode
+            .Should().Be(HttpStatusCode.OK);
+
+        // Cross-academy teacher passes pre-read in their own tenant; tenant filter hides foreign submission as 404
+        var crossAcademyTeacher = _factory.CreateClient();
+        crossAcademyTeacher.DefaultRequestHeaders.Add("X-Test-User-Id", crossAcademyTeacherId.ToString());
+        crossAcademyTeacher.DefaultRequestHeaders.Add("X-Test-Auth-Method", "Principal");
+        crossAcademyTeacher.DefaultRequestHeaders.Add("X-Test-Tenant-Id", otherTenantId.ToString());
+        (await crossAcademyTeacher.GetAsync($"/assessments/submissions/{submissionId}")).StatusCode
+            .Should().Be(HttpStatusCode.NotFound);
+
+        // Missing ID is masked as 403 Forbidden (does not leak existence)
+        (await student1.GetAsync($"/assessments/submissions/{Guid.NewGuid()}")).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden);
+    }
 }

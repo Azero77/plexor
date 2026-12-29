@@ -44,7 +44,7 @@ public class VoidBatchCommandHandlerTests
 
         _policyEvaluatorService.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Result.Success);
-        _authContextProvider.CurrentAuthorizationContext
+        _authContextProvider.Get(Arg.Any<CancellationToken>())
             .Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser", TenantId = TenantId });
 
         _repository.VoidBatch(TenantId, Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -55,8 +55,7 @@ public class VoidBatchCommandHandlerTests
             _tenantProvider,
             _logger,
             _currentUserRepository,
-            _policyEvaluatorService,
-            _authContextProvider);
+            new ResourceAuthorizationService(_authContextProvider, _policyEvaluatorService));
     }
 
     [Fact]
@@ -204,7 +203,7 @@ public class VoidBatchCommandHandlerTests
         var code = AccessCode.Mint("h1", TenantId, null, "strategy", TargetResource, EmptyMetadata, batchId);
         _repository.CountBatchAsync(batchId, Arg.Any<CancellationToken>()).Returns(1);
         _repository.GetBatchForUpdateAsync(TenantId, batchId, Arg.Any<CancellationToken>()).Returns(new List<AccessCode> { code });
-        _authContextProvider.CurrentAuthorizationContext.Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser" });
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser" });
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
                 ctx.RequiredPermission == "library:ManageInventory" &&
                 ctx.TenantId == TenantId &&
@@ -226,12 +225,13 @@ public class VoidBatchCommandHandlerTests
         var code = AccessCode.Mint("h1", TenantId, LibraryId, "strategy", TargetResource, EmptyMetadata, batchId);
         _repository.CountBatchAsync(batchId, Arg.Any<CancellationToken>()).Returns(1);
         _repository.GetBatchForUpdateAsync(TenantId, batchId, Arg.Any<CancellationToken>()).Returns(new List<AccessCode> { code });
-        _authContextProvider.CurrentAuthorizationContext.Returns((AuthorizationContext?)null);
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
 
         var result = await _handler.Handle(new VoidBatchCommand(batchId, "Recall"), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
+        result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluatorService.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
         await _repository.DidNotReceive().VoidBatch(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }

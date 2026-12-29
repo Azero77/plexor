@@ -51,9 +51,28 @@ public sealed class AnalyticsEndpointAuthTests
         var services = new ServiceCollection()
             .AddSingleton(contextProvider)
             .AddSingleton(evaluator)
+            .AddScoped<ResourceAuthorizationService>()
             .BuildServiceProvider();
 
         return new DefaultHttpContext { RequestServices = services };
+    }
+
+    [Fact]
+    public async Task Resolves_ResourceAuthorizationService_directly_from_RequestServices()
+    {
+        var contextProvider = Substitute.For<IAuthorizationContextProvider>();
+        contextProvider.Get(Arg.Any<CancellationToken>()).Returns(CreateBaseContext());
+        var services = new ServiceCollection()
+            .AddSingleton(contextProvider)
+            .AddSingleton<IPolicyEvaluatorService>(new RecordingEvaluator("payments:ViewPlatformAnalytics"))
+            .BuildServiceProvider();
+        var httpContext = new DefaultHttpContext { RequestServices = services };
+
+        var act = () => AnalyticsEndpointAuth.AuthorizeAndResolveTenantScopeAsync(
+            httpContext, BuildStaffUser(), requestedTenantId: null, allowImplicitTenantClaim: false, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*ResourceAuthorizationService*");
     }
 
     [Fact]

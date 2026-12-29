@@ -22,11 +22,13 @@ public class AccessCodeReadQueryTests
     private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
     private readonly IPolicyEvaluatorService _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
     private readonly IAuthorizationContextProvider _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
+    private readonly ResourceAuthorizationService _resourceAuth;
 
     public AccessCodeReadQueryTests()
     {
-        _authContextProvider.CurrentAuthorizationContext
+        _authContextProvider.Get(Arg.Any<CancellationToken>())
             .Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser" });
+        _resourceAuth = new ResourceAuthorizationService(_authContextProvider, _policyEvaluator);
     }
 
     [Fact]
@@ -116,7 +118,7 @@ public class AccessCodeReadQueryTests
         _tenantProvider.GetTenant().Returns(tenantId);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns((BatchStatusDto?)null);
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator, _authContextProvider);
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
@@ -136,7 +138,7 @@ public class AccessCodeReadQueryTests
         _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Error.Forbidden("Access.Denied", "Forbidden"));
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator, _authContextProvider);
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
@@ -163,7 +165,7 @@ public class AccessCodeReadQueryTests
                 && c.ResourcePath == $"library/{libraryId}"))
             .Returns(Result.Success);
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator, _authContextProvider);
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -188,7 +190,7 @@ public class AccessCodeReadQueryTests
                 && c.ResourcePath == expectedTenantArn.ResourcePath))
             .Returns(Error.Forbidden("Access.Denied", "Forbidden"));
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator, _authContextProvider);
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
@@ -212,7 +214,7 @@ public class AccessCodeReadQueryTests
                 && c.ResourcePath == expectedTenantArn.ResourcePath))
             .Returns(Result.Success);
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator, _authContextProvider);
+        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -229,11 +231,17 @@ public class AccessCodeReadQueryTests
         var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
 
-        var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _policyEvaluator);
+        var missingContextProvider = Substitute.For<IAuthorizationContextProvider>();
+        missingContextProvider.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
+        var handler = new GetBatchStatusQueryHandler(
+            _queryService,
+            _tenantProvider,
+            new ResourceAuthorizationService(missingContextProvider, _policyEvaluator));
         var result = await handler.Handle(new GetBatchStatusQuery(batchId), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
+        result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluator.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
     }
 }

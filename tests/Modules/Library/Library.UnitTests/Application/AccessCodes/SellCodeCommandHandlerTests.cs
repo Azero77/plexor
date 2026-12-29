@@ -41,7 +41,7 @@ public class SellCodeCommandHandlerTests
 
         _policyEvaluatorService.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Task.FromResult<ErrorOr<Success>>(Result.Success));
-        _authContextProvider.CurrentAuthorizationContext
+        _authContextProvider.Get(Arg.Any<CancellationToken>())
             .Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser", TenantId = TenantId });
 
         _handler = new SellCodeCommandHandler(
@@ -51,8 +51,7 @@ public class SellCodeCommandHandlerTests
             _currentUserRepository,
             _passwordHasher,
             _logger,
-            _policyEvaluatorService,
-            _authContextProvider);
+            new ResourceAuthorizationService(_authContextProvider, _policyEvaluatorService));
     }
 
     [Fact]
@@ -354,12 +353,13 @@ public class SellCodeCommandHandlerTests
         _accessCodeRepository.GetByHashForUpdateAsync(hash, Arg.Any<CancellationToken>()).Returns(code);
         _tenantProvider.GetTenant().Returns(TenantId);
         _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
-        _authContextProvider.CurrentAuthorizationContext.Returns((AuthorizationContext?)null);
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
 
         var result = await _handler.Handle(new SellCodeCommand(rawCode, LibraryId), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
+        result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluatorService.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
         await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
     }

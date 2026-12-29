@@ -15,6 +15,8 @@ public class PreRequestHandlerDualAuthorizationTests
 {
     private readonly IPlaybackTicketSigner _ticketSigner = Substitute.For<IPlaybackTicketSigner>();
     private readonly IPolicyEvaluatorService _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
+    private readonly IAuthorizationContextProvider _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
+    private readonly ResourceAuthorizationService _resourceAuthorization;
     private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
 
     private readonly Guid _tenantId = Guid.NewGuid();
@@ -26,13 +28,14 @@ public class PreRequestHandlerDualAuthorizationTests
     public PreRequestHandlerDualAuthorizationTests()
     {
         _tenantProvider.GetTenant().Returns(_tenantId);
+        _resourceAuthorization = new ResourceAuthorizationService(_authContextProvider, _policyEvaluator);
     }
 
     [Fact]
     public async Task CreatePlaybackSessionPreRequest_ShouldSucceed_WhenValidTicketProvided()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         var validPayload = new PlaybackTicketPayload(_tenantId, _userId, _courseId, _itemId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
         string? error = null;
 
@@ -58,7 +61,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketIsInvalidOrExpired()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         string? error = "Signature mismatch.";
 
         _ticketSigner.TryVerifyTicket("bad.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())
@@ -83,7 +86,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketVideoIdMismatched()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         var otherVideoId = Guid.NewGuid();
         var payload = new PlaybackTicketPayload(_tenantId, _userId, _courseId, _itemId, otherVideoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
@@ -109,13 +112,14 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFallbackToIam_WhenTicketOmitted()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         var authContext = new AuthorizationContext
         {
             Id = _userId,
             TenantId = _tenantId,
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(authContext);
 
         _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Result.Success);
@@ -135,7 +139,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task GetVideoKeyPreRequest_ShouldSucceed_WhenValidTicketProvided()
     {
         // Arrange
-        var handler = new GetVideoKeyPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new GetVideoKeyPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         var validPayload = new PlaybackTicketPayload(_tenantId, _userId, _courseId, _itemId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
         _ticketSigner.TryVerifyTicket("valid.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())
@@ -160,13 +164,14 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task GetVideoKeyPreRequest_ShouldFallbackToIam_WhenTicketOmitted()
     {
         // Arrange
-        var handler = new GetVideoKeyPreRequestHandler(_ticketSigner, _policyEvaluator, _tenantProvider);
+        var handler = new GetVideoKeyPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
         var authContext = new AuthorizationContext
         {
             Id = _userId,
             TenantId = _tenantId,
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(authContext);
 
         _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Result.Success);

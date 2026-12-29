@@ -10,16 +10,16 @@ namespace AlphaZero.Modules.VideoUploading.Application.Commands.CreatePlaybackSe
 public class CreatePlaybackSessionPreRequestHandler : IPreRequestHandler<CreatePlaybackSessionQuery>
 {
     private readonly IPlaybackTicketSigner _ticketSigner;
-    private readonly IPolicyEvaluatorService _policyEvaluator;
+    private readonly ResourceAuthorizationService _resourceAuthorization;
     private readonly ITenantProvider _tenantProvider;
 
     public CreatePlaybackSessionPreRequestHandler(
         IPlaybackTicketSigner ticketSigner,
-        IPolicyEvaluatorService policyEvaluator,
+        ResourceAuthorizationService resourceAuthorization,
         ITenantProvider tenantProvider)
     {
         _ticketSigner = ticketSigner;
-        _policyEvaluator = policyEvaluator;
+        _resourceAuthorization = resourceAuthorization;
         _tenantProvider = tenantProvider;
     }
 
@@ -33,6 +33,7 @@ public class CreatePlaybackSessionPreRequestHandler : IPreRequestHandler<CreateP
             request.CourseId,
             context,
             _ticketSigner,
-            _policyEvaluator,
-            _tenantProvider);
+            _resourceAuthorization,
+            _tenantProvider,
+            cancellationToken);
 }

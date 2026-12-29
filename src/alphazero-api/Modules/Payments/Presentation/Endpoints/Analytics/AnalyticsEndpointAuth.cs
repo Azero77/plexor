@@ -41,9 +41,7 @@ internal static class AnalyticsEndpointAuth
         if (allowIssueRefund)
             requirements.Add(("payments:IssueRefund", ResourceArn.AppUrn));
 
-        var authService = new ResourceAuthorizationService(
-            httpContext.RequestServices.GetRequiredService<IAuthorizationContextProvider>(),
-            httpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>());
+        var authService = httpContext.RequestServices.GetRequiredService<ResourceAuthorizationService>();
 
         var decision = await authService.AuthorizeAnyAsync(requirements, ct);
         if (!decision.IsError)

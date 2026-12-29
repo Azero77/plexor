@@ -36,23 +36,20 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
     private readonly ITenantProvider _tenantProvider;
     private readonly ILogger<VoidBatchCommandHandler> _logger;
     private readonly ICurrentTenantUserRepository? _currentUserRepository;
-    private readonly IPolicyEvaluatorService? _policyEvaluatorService;
-    private readonly IAuthorizationContextProvider? _authorizationContextProvider;
+    private readonly ResourceAuthorizationService? _resourceAuthorizationService;
 
     public VoidBatchCommandHandler(
         IAccessCodeRepository repository,
         ITenantProvider tenantProvider,
         ILogger<VoidBatchCommandHandler> logger,
         ICurrentTenantUserRepository? currentUserRepository = null,
-        IPolicyEvaluatorService? policyEvaluatorService = null,
-        IAuthorizationContextProvider? authorizationContextProvider = null)
+        ResourceAuthorizationService? resourceAuthorizationService = null)
     {
         _repository = repository;
         _tenantProvider = tenantProvider;
         _logger = logger;
         _currentUserRepository = currentUserRepository;
-        _policyEvaluatorService = policyEvaluatorService;
-        _authorizationContextProvider = authorizationContextProvider;
+        _resourceAuthorizationService = resourceAuthorizationService;
     }
 
     public async Task<ErrorOr<VoidBatchResult>> Handle(VoidBatchCommand request, CancellationToken cancellationToken)
@@ -92,32 +89,17 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
 
         // 3. Evaluate permission against the owning library, or tenant root for unassigned batches.
         var libraryId = codes.FirstOrDefault(c => c.LibraryId.HasValue)?.LibraryId;
-        if (_policyEvaluatorService != null)
+        if (_resourceAuthorizationService is not null)
         {
-            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext;
-            if (baseContext is null && _authorizationContextProvider is not null)
-            {
-                // AppModule.Send creates a fresh module scope, so CurrentAuthorizationContext is null until Get() runs.
-                var ctxResult = _authorizationContextProvider.Get(cancellationToken);
-                if (ctxResult.IsError)
-                {
-                    return ctxResult.Errors;
-                }
-                baseContext = ctxResult.Value;
-            }
-            if (baseContext is null)
-            {
-                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
-            }
             var resourceArn = libraryId.HasValue
                 ? ResourceArn.ForLibrary(tenantId.Value, libraryId.Value)
                 : ResourceArn.ForTenant(tenantId.Value);
-            var authContext = baseContext.ForResource("library:ManageInventory", resourceArn);
-
-            var authResult = await _policyEvaluatorService.Authorize(authContext);
+            var authResult = await _resourceAuthorizationService.AuthorizeAsync("library:ManageInventory", resourceArn, cancellationToken);
             if (authResult.IsError)
             {
-                return authResult.Errors;
+                return authResult.FirstError.Code == "Auth.Unauthenticated"
+                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
+                    : authResult.Errors;
             }
         }
 

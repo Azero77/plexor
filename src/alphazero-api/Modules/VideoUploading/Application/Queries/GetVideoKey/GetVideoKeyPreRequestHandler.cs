@@ -10,16 +10,16 @@ namespace AlphaZero.Modules.VideoUploading.Application.Queries.GetVideoKey;
 public class GetVideoKeyPreRequestHandler : IPreRequestHandler<GetVideoKeyQuery>
 {
     private readonly IPlaybackTicketSigner _ticketSigner;
-    private readonly IPolicyEvaluatorService _policyEvaluator;
+    private readonly ResourceAuthorizationService _resourceAuthorization;
     private readonly ITenantProvider _tenantProvider;
 
     public GetVideoKeyPreRequestHandler(
         IPlaybackTicketSigner ticketSigner,
-        IPolicyEvaluatorService policyEvaluator,
+        ResourceAuthorizationService resourceAuthorization,
         ITenantProvider tenantProvider)
     {
         _ticketSigner = ticketSigner;
-        _policyEvaluator = policyEvaluator;
+        _resourceAuthorization = resourceAuthorization;
         _tenantProvider = tenantProvider;
     }
 
@@ -33,6 +33,7 @@ public class GetVideoKeyPreRequestHandler : IPreRequestHandler<GetVideoKeyQuery>
             courseId: null,
             context,
             _ticketSigner,
-            _policyEvaluator,
-            _tenantProvider);
+            _resourceAuthorization,
+            _tenantProvider,
+            cancellationToken);
 }

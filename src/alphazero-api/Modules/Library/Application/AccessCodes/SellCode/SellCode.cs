@@ -36,8 +36,7 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
     private readonly ITenantProvider _tenantProvider;
     private readonly ICurrentTenantUserRepository _currentUserRepository;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly IPolicyEvaluatorService? _policyEvaluatorService;
-    private readonly IAuthorizationContextProvider? _authorizationContextProvider;
+    private readonly ResourceAuthorizationService? _resourceAuthorizationService;
     private readonly ILogger<SellCodeCommandHandler> _logger;
 
     public SellCodeCommandHandler(
@@ -47,16 +46,14 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         ICurrentTenantUserRepository currentUserRepository,
         IPasswordHasher passwordHasher,
         ILogger<SellCodeCommandHandler> logger,
-        IPolicyEvaluatorService? policyEvaluatorService = null,
-        IAuthorizationContextProvider? authorizationContextProvider = null)
+        ResourceAuthorizationService? resourceAuthorizationService = null)
     {
         _accessCodeRepository = accessCodeRepository;
         _saleRecordRepository = saleRecordRepository;
         _tenantProvider = tenantProvider;
         _currentUserRepository = currentUserRepository;
         _passwordHasher = passwordHasher;
-        _policyEvaluatorService = policyEvaluatorService;
-        _authorizationContextProvider = authorizationContextProvider;
+        _resourceAuthorizationService = resourceAuthorizationService;
         _logger = logger;
     }
 
@@ -100,32 +97,17 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         // 5. Re-evaluate library:SellCodes against the code's owning library (or tenant root
         // for unassigned admin codes where LibraryId is null). Prevents a Worker scoped to
         // Library A from selling a code owned by Library B by passing LibraryId = A.
-        if (_policyEvaluatorService != null)
+        if (_resourceAuthorizationService is not null)
         {
-            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext;
-            if (baseContext is null && _authorizationContextProvider is not null)
-            {
-                // AppModule.Send creates a fresh module scope, so CurrentAuthorizationContext is null until Get() runs.
-                var ctxResult = _authorizationContextProvider.Get(cancellationToken);
-                if (ctxResult.IsError)
-                {
-                    return ctxResult.Errors;
-                }
-                baseContext = ctxResult.Value;
-            }
-            if (baseContext is null)
-            {
-                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
-            }
             var resourceArn = accessCode.LibraryId.HasValue
                 ? ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId.Value)
                 : ResourceArn.ForTenant(accessCode.TenantId);
-            var authContext = baseContext.ForResource("library:SellCodes", resourceArn);
-
-            var authResult = await _policyEvaluatorService.Authorize(authContext);
+            var authResult = await _resourceAuthorizationService.AuthorizeAsync("library:SellCodes", resourceArn, cancellationToken);
             if (authResult.IsError)
             {
-                return authResult.Errors;
+                return authResult.FirstError.Code == "Auth.Unauthenticated"
+                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
+                    : authResult.Errors;
             }
         }
 

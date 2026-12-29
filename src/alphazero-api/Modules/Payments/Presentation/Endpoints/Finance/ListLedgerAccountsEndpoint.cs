@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Payments.Application.Queries;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using AlphaZero.Shared.Queries;
@@ -23,6 +24,11 @@ public sealed class ListLedgerAccountsEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Get("/payments/ledger-accounts");
+        this.AccessControlAny([
+            ("payments:RecordSettlement", ResourceArn.AppUrn),
+            ("payments:AdjustLedger", ResourceArn.AppUrn),
+            ("payments:OpenReview", ResourceArn.AppUrn)
+        ]);
         Description(d => d.WithTags("Payments - Finance Review"));
         Summary(s =>
         {
@@ -33,21 +39,6 @@ public sealed class ListLedgerAccountsEndpoint(PaymentsModule module)
 
     public override async Task HandleAsync(ListLedgerAccountsRequest req, CancellationToken ct)
     {
-        var auth = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
-            HttpContext,
-            User,
-            [
-                ("payments:RecordSettlement", ResourceArn.AppUrn),
-                ("payments:AdjustLedger", ResourceArn.AppUrn),
-                ("payments:OpenReview", ResourceArn.AppUrn)
-            ],
-            ct);
-        if (auth.IsError)
-        {
-            await this.SendErrorResponseAsync(auth.Errors, ct);
-            return;
-        }
-
         var result = await module.Send(
             new ListLedgerAccounts(
                 req.TenantId,

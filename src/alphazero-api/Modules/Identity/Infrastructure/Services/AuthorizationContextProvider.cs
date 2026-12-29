@@ -36,7 +36,9 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
             var endpoint = httpContext?.GetEndpoint();
             var globalRequirement = endpoint?.Metadata.GetMetadata<GlobalAccessControlRequirement>();
             var tenantScopedRequirement = endpoint?.Metadata.GetMetadata<AccessControlWithTenantRequirement>();
-            bool hasAccessControlRequirement = globalRequirement is not null || tenantScopedRequirement is not null;
+            bool hasAccessControlRequirement = globalRequirement is not null
+                || tenantScopedRequirement is not null
+                || endpoint?.Metadata.GetMetadata<AccessControlAnyRequirement>() is not null;
 
             if (user == null || user.Identity?.IsAuthenticated != true)
             {

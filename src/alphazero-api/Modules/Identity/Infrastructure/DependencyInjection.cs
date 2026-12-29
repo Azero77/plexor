@@ -61,6 +61,7 @@ public static class DependencyInjection
         services.AddScoped<IPasswordHasher, Auth.PasswordHasher>();
         services.AddScoped<ICurrentTenantUserRepository, Auth.CurrentTenantUserRepository>();
         services.AddScoped<IAuthorizationContextProvider, AuthorizationContextProvider>();
+        services.AddScoped<ResourceAuthorizationService>();
         services.AddScoped<IDeviceSignatureVerifier, DeviceSignatureVerifier>();
         services.AddScoped<IPublicKeyProvider, PublicKeyProvider>();
         services.AddSingleton<PrincipalLoginService>();

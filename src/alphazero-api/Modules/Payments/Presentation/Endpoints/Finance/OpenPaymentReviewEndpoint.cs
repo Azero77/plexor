@@ -34,28 +34,24 @@ public sealed class OpenPaymentReviewEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Post("/payments/review-cases");
+        this.AccessControlAny((req, _) =>
+        {
+            var openReviewResource = req.TenantId is { } t && t != Guid.Empty
+                ? ResourceArn.ForTenant(t)
+                : ResourceArn.AppUrn;
+            var requirements = new List<(string Permission, ResourceArn Resource)>
+            {
+                ("payments:OpenReview", openReviewResource)
+            };
+            if (string.Equals(req.Type?.Trim(), "ManualCorrection", StringComparison.OrdinalIgnoreCase))
+                requirements.Add(("payments:AdjustLedger", ResourceArn.AppUrn));
+            return requirements;
+        });
         Description(d => d.WithTags("Payments - Finance Review"));
     }
 
     public override async Task HandleAsync(OpenPaymentReviewRequest req, CancellationToken ct)
     {
-        var openReviewResource = req.TenantId is { } t && t != Guid.Empty
-            ? ResourceArn.ForTenant(t)
-            : ResourceArn.AppUrn;
-        var requirements = new List<(string Permission, ResourceArn Resource)>
-        {
-            ("payments:OpenReview", openReviewResource)
-        };
-        if (string.Equals(req.Type?.Trim(), "ManualCorrection", StringComparison.OrdinalIgnoreCase))
-            requirements.Add(("payments:AdjustLedger", ResourceArn.AppUrn));
-
-        var auth = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(HttpContext, User, requirements, ct);
-        if (auth.IsError)
-        {
-            await this.SendErrorResponseAsync(auth.Errors, ct);
-            return;
-        }
-
         var actorId = PaymentsEndpointContext.ResolveActorUserId(User);
         if (actorId is null || actorId == Guid.Empty)
         {

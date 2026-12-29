@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Payments.Application.Queries;
 using AlphaZero.Modules.Payments.Application.Settlements;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using AlphaZero.Shared.Queries;
@@ -23,6 +24,10 @@ public sealed class ListSettlementsEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Get("/payments/settlements");
+        this.AccessControlAny([
+            ("payments:RecordSettlement", ResourceArn.AppUrn),
+            ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn)
+        ]);
         Description(d => d.WithTags("Payments - Settlements"));
         Summary(s =>
         {
@@ -33,20 +38,6 @@ public sealed class ListSettlementsEndpoint(PaymentsModule module)
 
     public override async Task HandleAsync(ListSettlementsRequest req, CancellationToken ct)
     {
-        var auth = await PaymentsMultiPermissionAuth.AuthorizeAnyAsync(
-            HttpContext,
-            User,
-            [
-                ("payments:RecordSettlement", ResourceArn.AppUrn),
-                ("payments:ViewPlatformAnalytics", ResourceArn.AppUrn)
-            ],
-            ct);
-        if (auth.IsError)
-        {
-            await this.SendErrorResponseAsync(auth.Errors, ct);
-            return;
-        }
-
         var result = await module.Send(
             new ListSettlements(
                 req.TenantId,

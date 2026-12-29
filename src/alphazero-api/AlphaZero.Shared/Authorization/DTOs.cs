@@ -17,11 +17,41 @@ namespace AlphaZero.Shared.Authorization;
 
 public delegate ResourceArn GlobalResourceArnResolver(object request);
 public delegate ResourceArn TenantScopedResourceArnResolver(object request, Guid TenantId);
+public delegate IReadOnlyList<(string Permission, ResourceArn Resource)> AccessControlAnyResolver(object request, Guid? tenantId);
 public record GlobalAccessControlRequirement(string Action, GlobalResourceArnResolver resourceArnFactory);
 public record AccessControlWithTenantRequirement(string Action, TenantScopedResourceArnResolver resourceArnFactory);
+public record AccessControlAnyRequirement(AccessControlAnyResolver RequirementsFactory);
 
 public static class EndpointExtensions
 {
+    public const string MatchedPermissionItemKey = "__IAM_MatchedPermission__";
+
+    public static string? GetMatchedPermission(this HttpContext httpContext) =>
+        httpContext.Items.TryGetValue(MatchedPermissionItemKey, out var value) ? value as string : null;
+
+    public static void AccessControlAny<TRequest>(
+        this Endpoint<TRequest> endpoint,
+        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements)
+        where TRequest : notnull =>
+        endpoint.Definition.Metadata(new AccessControlAnyRequirement((_, _) => requirements));
+
+    public static void AccessControlAny<TRequest, TResponse>(
+        this Endpoint<TRequest, TResponse> endpoint,
+        IReadOnlyList<(string Permission, ResourceArn Resource)> requirements)
+        where TRequest : notnull =>
+        endpoint.Definition.Metadata(new AccessControlAnyRequirement((_, _) => requirements));
+
+    public static void AccessControlAny<TRequest>(
+        this Endpoint<TRequest> endpoint,
+        Func<TRequest, Guid?, IReadOnlyList<(string Permission, ResourceArn Resource)>> requirementsFactory)
+        where TRequest : notnull =>
+        endpoint.Definition.Metadata(new AccessControlAnyRequirement((req, tenantId) => requirementsFactory((TRequest)req, tenantId)));
+
+    public static void AccessControlAny<TRequest, TResponse>(
+        this Endpoint<TRequest, TResponse> endpoint,
+        Func<TRequest, Guid?, IReadOnlyList<(string Permission, ResourceArn Resource)>> requirementsFactory)
+        where TRequest : notnull =>
+        endpoint.Definition.Metadata(new AccessControlAnyRequirement((req, tenantId) => requirementsFactory((TRequest)req, tenantId)));
     public static void AccessControl<TRequest>(this Endpoint<TRequest> endpoint, string action, Func<TRequest, ResourceArn> resourceArnFactory)
         where TRequest : notnull
     {
@@ -143,8 +173,10 @@ public class IAMPreprocessor : IGlobalPreProcessor
         }
 
         var endpoint = context.HttpContext.GetEndpoint();
+        var anyRequirement = endpoint?.Metadata.GetMetadata<AccessControlAnyRequirement>();
         var hasAccessControl = endpoint?.Metadata.GetMetadata<GlobalAccessControlRequirement>() is not null
-            || endpoint?.Metadata.GetMetadata<AccessControlWithTenantRequirement>() is not null;
+            || endpoint?.Metadata.GetMetadata<AccessControlWithTenantRequirement>() is not null
+            || anyRequirement is not null;
 
         var authProvider = context.HttpContext.RequestServices.GetRequiredService<IAuthorizationContextProvider>();
         var evaluator = context.HttpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
@@ -165,6 +197,28 @@ public class IAMPreprocessor : IGlobalPreProcessor
         }
 
         var authContext = authResult.Value;
+        if (anyRequirement is not null)
+        {
+            if (authContext is null || string.IsNullOrWhiteSpace(authContext.AuthenticationMethod))
+            {
+                await context.HttpContext.Response.SendForbiddenAsync(ct);
+                return;
+            }
+
+            var requirements = anyRequirement.RequirementsFactory(
+                context.Request ?? (object)context.HttpContext,
+                authContext.TenantId);
+            var matchResult = await evaluator.AuthorizeAnyAsync(authContext, requirements, ct);
+            if (matchResult.IsError)
+            {
+                await context.HttpContext.Response.SendForbiddenAsync(ct);
+                return;
+            }
+
+            context.HttpContext.Items[EndpointExtensions.MatchedPermissionItemKey] = matchResult.Value.MatchedPermission;
+            return;
+        }
+
         if (authContext is null || string.IsNullOrEmpty(authContext.RequiredPermission))
         {
             return;
@@ -194,6 +248,7 @@ public class IAMDevPreprocessor : IGlobalPreProcessor
             context.HttpContext.Items["__FastEndpoints_Request__"] = context.Request;
         }
 
+        context.HttpContext.Items.Remove(EndpointExtensions.MatchedPermissionItemKey);
         return Task.CompletedTask; // dev for skipping authorization
     }
 }

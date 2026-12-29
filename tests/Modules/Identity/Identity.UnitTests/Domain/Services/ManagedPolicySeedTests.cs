@@ -1,3 +1,5 @@
+using System.Text.Json;
+using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding;
 using FluentAssertions;
@@ -162,5 +164,37 @@ public class ManagedPolicySeedTests
             "courses:View",
             "enrollments:*"
         ]);
+    }
+
+    [Fact]
+    public void ManagedPolicyJsonOptions_RoundTripsConditionNodes()
+    {
+        var original = new ManagedPolicy(
+            Guid.NewGuid(),
+            "ConditionalPolicy",
+            new List<ManagedPolicyStatement>
+            {
+                new(
+                    "AllowIfOwner",
+                    ["courses:View"],
+                    true,
+                    new AndNode(
+                    [
+                        new ConditionNode(
+                            "principal.tenantId",
+                            Operator.StringEquals,
+                            JsonSerializer.SerializeToElement("tenant-1"))
+                    ]))
+            });
+
+        var json = JsonSerializer.Serialize(new List<ManagedPolicy> { original }, IdentitySeedReader.ManagedPolicyJsonOptions);
+        var roundTripped = JsonSerializer.Deserialize<List<ManagedPolicy>>(json, IdentitySeedReader.ManagedPolicyJsonOptions);
+
+        roundTripped.Should().ContainSingle();
+        var condition = roundTripped![0].Statements.Single().Condition.Should().BeOfType<AndNode>().Subject;
+        var leaf = condition.Conditions.Should().ContainSingle().Which.Should().BeOfType<ConditionNode>().Subject;
+        leaf.Property.Should().Be("principal.tenantId");
+        leaf.Operator.Should().Be(Operator.StringEquals);
+        leaf.Value.GetString().Should().Be("tenant-1");
     }
 }

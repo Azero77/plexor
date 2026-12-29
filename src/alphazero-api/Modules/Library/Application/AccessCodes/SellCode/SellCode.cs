@@ -102,10 +102,21 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         // Library A from selling a code owned by Library B by passing LibraryId = A.
         if (_policyEvaluatorService != null)
         {
-            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext ?? new AuthorizationContext
+            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext;
+            if (baseContext is null && _authorizationContextProvider is not null)
             {
-                AuthenticationMethod = "TenantUser"
-            };
+                // AppModule.Send creates a fresh module scope, so CurrentAuthorizationContext is null until Get() runs.
+                var ctxResult = _authorizationContextProvider.Get(cancellationToken);
+                if (ctxResult.IsError)
+                {
+                    return ctxResult.Errors;
+                }
+                baseContext = ctxResult.Value;
+            }
+            if (baseContext is null)
+            {
+                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
+            }
             var resourceArn = accessCode.LibraryId.HasValue
                 ? ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId.Value)
                 : ResourceArn.ForTenant(accessCode.TenantId);

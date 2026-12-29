@@ -45,10 +45,21 @@ public sealed class GetBatchStatusQueryHandler(
 
         if (policyEvaluatorService != null)
         {
-            var baseContext = authorizationContextProvider?.CurrentAuthorizationContext ?? new AuthorizationContext
+            var baseContext = authorizationContextProvider?.CurrentAuthorizationContext;
+            if (baseContext is null && authorizationContextProvider is not null)
             {
-                AuthenticationMethod = "TenantUser"
-            };
+                // Endpoint intentionally omits tenant-level AccessControl; resolve ambient context lazily.
+                var ctxResult = authorizationContextProvider.Get(cancellationToken);
+                if (ctxResult.IsError)
+                {
+                    return ctxResult.Errors;
+                }
+                baseContext = ctxResult.Value;
+            }
+            if (baseContext is null)
+            {
+                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
+            }
             var resourceArn = batch.LibraryId.HasValue
                 ? ResourceArn.ForLibrary(tenantId.Value, batch.LibraryId.Value)
                 : ResourceArn.ForTenant(tenantId.Value);

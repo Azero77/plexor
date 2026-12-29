@@ -362,4 +362,74 @@ public class PermissionWiringTests
         // Assert: 403 Forbidden
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task VoidBatch_UnassignedBatch_WorkerScopedToL1_Forbidden_And_AcademyManager_Succeeds()
+    {
+        var tenantId = Guid.NewGuid();
+        var libraryL1 = Guid.NewGuid();
+        var batchId = Guid.NewGuid();
+        var courseArn = AlphaZero.Shared.Domain.ResourceArn.Create($"az:course:{tenantId}:course/unassigned-void-{Guid.NewGuid():N}").Value;
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AlphaZero.Modules.Library.Infrastructure.Persistance.AppDbContext>();
+            db.AccessCodes.Add(new AlphaZero.Modules.Library.Infrastructure.Models.AccessCodeDataModel
+            {
+                Id = Guid.NewGuid(),
+                CodeHash = $"hash-{Guid.NewGuid():N}",
+                TenantId = tenantId,
+                LibraryId = null,
+                StrategyId = "CourseEnrollment",
+                TargetResourceArn = courseArn,
+                Metadata = System.Text.Json.JsonDocument.Parse("{}"),
+                Status = AlphaZero.Modules.Library.Domain.AccessCodeStatus.Distributed,
+                BatchId = batchId,
+                CreatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // Worker scoped to L1 cannot void unassigned batch (zero mutation)
+        var workerReq = CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/void", "Worker", tenantId,
+            new { BatchId = batchId, Reason = "Worker void unassigned" });
+        workerReq.Headers.Add("X-Scoped-Library-Id", libraryL1.ToString());
+        var workerRes = await _client.SendAsync(workerReq);
+        workerRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var statusAfterWorker = await _client.SendAsync(CreateRequest(HttpMethod.Get, $"/library/access-codes/batches/{batchId}", "Manager", tenantId));
+        statusAfterWorker.StatusCode.Should().Be(HttpStatusCode.OK);
+        var afterWorkerJson = await statusAfterWorker.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        afterWorkerJson!.RootElement.GetProperty("voided").GetInt32().Should().Be(0);
+
+        // Academy-scoped Manager can void unassigned batch
+        var managerRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchId}/void", "Manager", tenantId,
+            new { BatchId = batchId, Reason = "Manager recall unassigned" }));
+        managerRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var statusAfterManager = await _client.SendAsync(CreateRequest(HttpMethod.Get, $"/library/access-codes/batches/{batchId}", "Manager", tenantId));
+        statusAfterManager.StatusCode.Should().Be(HttpStatusCode.OK);
+        var afterManagerJson = await statusAfterManager.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        afterManagerJson!.RootElement.GetProperty("voided").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task VoidBatch_WorkerScopedToL1_CannotVoidBatchBoundToL2()
+    {
+        var tenantId = Guid.NewGuid();
+        var (libraryL2, batchL2, _) = await SetupDistributedBatchAsync(tenantId, "Library L2");
+        var libraryL1 = Guid.NewGuid();
+        libraryL1.Should().NotBe(libraryL2);
+
+        var workerReq = CreateRequest(HttpMethod.Post, $"/library/access-codes/batches/{batchL2}/void", "Worker", tenantId,
+            new { BatchId = batchL2, Reason = "Worker cross-library void" });
+        workerReq.Headers.Add("X-Scoped-Library-Id", libraryL1.ToString());
+        var workerRes = await _client.SendAsync(workerReq);
+
+        workerRes.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var statusRes = await _client.SendAsync(CreateRequest(HttpMethod.Get, $"/library/access-codes/batches/{batchL2}", "Manager", tenantId));
+        statusRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var statusJson = await statusRes.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+        statusJson!.RootElement.GetProperty("voided").GetInt32().Should().Be(0);
+    }
 }

@@ -4,6 +4,7 @@ using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Modules.Identity.Infrastructure.Auth;
 using AlphaZero.Modules.Identity.Infrastructure.Models;
 using AlphaZero.Modules.Identity.Infrastructure.Persistance;
+using AlphaZero.Modules.Identity.Infrastructure.Serialization;
 using AlphaZero.Shared.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -58,6 +59,16 @@ public sealed record PlatformOperatorBootstrapOptions(
 
 public static class IdentitySeedReader
 {
+    public static readonly JsonSerializerOptions ManagedPolicyJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters =
+        {
+            new System.Text.Json.Serialization.JsonStringEnumConverter(),
+            new ConditionNodeJsonConverter()
+        }
+    };
+
     public static (List<Principal> principals, List<ManagedPolicy> managedPolicies) GetData()
     {
         var domainAssembly = typeof(Principal).Assembly;
@@ -84,12 +95,7 @@ public static class IdentitySeedReader
         }
 
         var managedPoliciesJson = File.ReadAllText(managedPoliciesPath);
-        var managedPolicyJsonOptions = new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true,
-            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
-        };
-        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, managedPolicyJsonOptions) ?? new();
+        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, ManagedPolicyJsonOptions) ?? new();
 
         var principalTemplateJson = File.ReadAllText(principalTemplatesPath);
         JsonNode? princpalTemplatesNode = JsonNode.Parse(principalTemplateJson);

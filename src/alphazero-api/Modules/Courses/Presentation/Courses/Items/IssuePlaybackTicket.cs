@@ -37,18 +37,18 @@ public class IssuePlaybackTicketEndpoint : Endpoint<IssuePlaybackTicketRequest, 
 {
     private readonly CoursesModule _module;
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly IPolicyEvaluatorService _policyEvaluatorService;
+    private readonly ResourceAuthorizationService _resourceAuthorization;
     private readonly ITenantProvider _tenantProvider;
 
     public IssuePlaybackTicketEndpoint(
         CoursesModule module,
         IAuthorizationContextProvider authorizationContextProvider,
-        IPolicyEvaluatorService policyEvaluatorService,
+        ResourceAuthorizationService resourceAuthorization,
         ITenantProvider tenantProvider)
     {
         _module = module;
         _authorizationContextProvider = authorizationContextProvider;
-        _policyEvaluatorService = policyEvaluatorService;
+        _resourceAuthorization = resourceAuthorization;
         _tenantProvider = tenantProvider;
     }
 
@@ -76,11 +76,11 @@ public class IssuePlaybackTicketEndpoint : Endpoint<IssuePlaybackTicketRequest, 
             return;
         }
 
-        var caller = authResult.Value;
         var courseArn = ResourceArn.ForCourse(tenantId.Value, req.CourseId);
-        var canBypassEnrollment =
-            !(await _policyEvaluatorService.Authorize(caller.ForResource("courses:Edit", courseArn))).IsError
-            || !(await _policyEvaluatorService.Authorize(caller.ForResource("courses:Approve", courseArn))).IsError;
+        var bypassDecision = await _resourceAuthorization.AuthorizeAnyAsync(
+            [("courses:Edit", courseArn), ("courses:Approve", courseArn)],
+            ct);
+        var canBypassEnrollment = !bypassDecision.IsError;
 
         var command = new IssuePlaybackTicketCommand(
             req.CourseId,

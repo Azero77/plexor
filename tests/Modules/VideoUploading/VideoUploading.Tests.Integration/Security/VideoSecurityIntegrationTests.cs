@@ -311,6 +311,22 @@ public sealed class VideoSecurityIntegrationTests : IClassFixture<VideoSecurityA
         body.licenseUrl.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("TenantCourseManagerAccess", HttpStatusCode.OK)]
+    [InlineData("TeacherAccess", HttpStatusCode.Forbidden)]
+    [InlineData("TenantAdminAccess", HttpStatusCode.Forbidden)]
+    [InlineData("CourseWorkerAccess", HttpStatusCode.Forbidden)]
+    public async Task GetStreamingInfo_WithoutTicket_EnforcesSeededVideoStreamContract(string policyName, HttpStatusCode expected)
+    {
+        var tenantId = Guid.NewGuid();
+        var videoId = await SeedVideoAsync(tenantId, encryptionMethod: "None");
+        var actorId = await SeedPrincipalWithManagedPolicyAsync(tenantId, policyName);
+        var client = CreateActorClient(tenantId, actorId);
+
+        var resp = await client.GetAsync($"/api/video/{videoId}");
+        resp.StatusCode.Should().Be(expected, $"policy={policyName}");
+    }
+
     [Fact]
     public async Task SignalR_VideoProgressHub_RejectsAnonymousNegotiate()
     {

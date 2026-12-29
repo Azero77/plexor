@@ -42,15 +42,16 @@ public sealed class ResetMainDeviceCooldownCommandHandler(
         userRepository.Update(user);
 
         var authContextResult = authorizationContextProvider.Get(cancellationToken);
-        var actorId = authContextResult.IsError || authContextResult.Value is null
-            ? (Guid?)null
-            : authContextResult.Value is PrincipalUserAuthorizationContext pCtx && pCtx.PrincipalId != Guid.Empty
-                ? pCtx.PrincipalId
-                : authContextResult.Value.Id;
+        var authContext = authContextResult.IsError
+            ? null
+            : authContextResult.Value;
+
+        var actorId = authContext?.Id;
 
         logger.LogInformation(
-            "Audit: Main device cooldown reset performed. ActorId={ActorId}, TargetTenantUserId={TargetTenantUserId}, TenantId={TenantId}, TimestampUtc={TimestampUtc}.",
+            "Audit: Main device cooldown reset performed. ActorId={ActorId}, AuthorizationContext={@authContext}, TargetTenantUserId={TargetTenantUserId}, TenantId={TenantId}, TimestampUtc={TimestampUtc}.",
             actorId,
+            authContextResult.Value,
             user.Id,
             user.TenantId,
             clock.Now.ToString("O"));

@@ -54,8 +54,8 @@ public class VoidBatchCommandHandlerTests
             _repository,
             _tenantProvider,
             _logger,
-            _currentUserRepository,
-            new ResourceAuthorizationService(_authContextProvider, _policyEvaluatorService));
+            new ResourceAuthorizationService(_authContextProvider, _policyEvaluatorService),
+            _currentUserRepository);
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class VoidBatchCommandHandlerTests
 
         result.IsError.Should().BeFalse();
         await _policyEvaluatorService.Received(1).Authorize(Arg.Is<AuthorizationContext>(ctx =>
-            ctx.RequiredPermission == "library:ManageInventory" &&
+            ctx.RequiredPermission == Permissions.Library.ManageInventory.Name &&
             ctx.TenantId == TenantId &&
             ctx.ResourceType == "library" &&
             ctx.ResourcePath == $"library/{LibraryId}"));
@@ -205,7 +205,7 @@ public class VoidBatchCommandHandlerTests
         _repository.GetBatchForUpdateAsync(TenantId, batchId, Arg.Any<CancellationToken>()).Returns(new List<AccessCode> { code });
         _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser" });
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
-                ctx.RequiredPermission == "library:ManageInventory" &&
+                ctx.RequiredPermission == Permissions.Library.ManageInventory.Name &&
                 ctx.TenantId == TenantId &&
                 ctx.ResourceType == "tenant" &&
                 ctx.ResourcePath == $"tenant/{TenantId}"))
@@ -234,5 +234,17 @@ public class VoidBatchCommandHandlerTests
         result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluatorService.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
         await _repository.DidNotReceive().VoidBatch(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Constructor_Should_RequireResourceAuthorizationService()
+    {
+        var ctor = typeof(VoidBatchCommandHandler).GetConstructors().Single();
+        var param = ctor.GetParameters().Single(p => p.ParameterType == typeof(ResourceAuthorizationService));
+
+        param.IsOptional.Should().BeFalse();
+        param.HasDefaultValue.Should().BeFalse();
+        new System.Reflection.NullabilityInfoContext().Create(param).ReadState
+            .Should().Be(System.Reflection.NullabilityState.NotNull);
     }
 }

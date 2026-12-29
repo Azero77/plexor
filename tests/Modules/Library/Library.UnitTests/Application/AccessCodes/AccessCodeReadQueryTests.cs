@@ -144,7 +144,7 @@ public class AccessCodeReadQueryTests
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Forbidden);
         await _policyEvaluator.Received(1).Authorize(Arg.Is<AuthorizationContext>(c =>
-            c.RequiredPermission == "library:Audit"
+            c.RequiredPermission == Permissions.Library.Audit.Name
             && c.ResourceType == "library"
             && c.ResourcePath == $"library/{libraryId}"));
     }
@@ -160,7 +160,7 @@ public class AccessCodeReadQueryTests
         var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
-                c.RequiredPermission == "library:Audit"
+                c.RequiredPermission == Permissions.Library.Audit.Name
                 && c.ResourceType == "library"
                 && c.ResourcePath == $"library/{libraryId}"))
             .Returns(Result.Success);
@@ -185,7 +185,7 @@ public class AccessCodeReadQueryTests
         var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
-                c.RequiredPermission == "library:Audit"
+                c.RequiredPermission == Permissions.Library.Audit.Name
                 && c.ResourceType == expectedTenantArn.Service
                 && c.ResourcePath == expectedTenantArn.ResourcePath))
             .Returns(Error.Forbidden("Access.Denied", "Forbidden"));
@@ -209,7 +209,7 @@ public class AccessCodeReadQueryTests
         var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
-                c.RequiredPermission == "library:Audit"
+                c.RequiredPermission == Permissions.Library.Audit.Name
                 && c.ResourceType == expectedTenantArn.Service
                 && c.ResourcePath == expectedTenantArn.ResourcePath))
             .Returns(Result.Success);
@@ -243,5 +243,17 @@ public class AccessCodeReadQueryTests
         result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
         result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluator.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
+    }
+
+    [Fact]
+    public void GetBatchStatusQueryHandler_Should_RequireResourceAuthorizationService()
+    {
+        var ctor = typeof(GetBatchStatusQueryHandler).GetConstructors().Single();
+        var param = ctor.GetParameters().Single(p => p.ParameterType == typeof(ResourceAuthorizationService));
+
+        param.IsOptional.Should().BeFalse();
+        param.HasDefaultValue.Should().BeFalse();
+        new System.Reflection.NullabilityInfoContext().Create(param).ReadState
+            .Should().Be(System.Reflection.NullabilityState.NotNull);
     }
 }

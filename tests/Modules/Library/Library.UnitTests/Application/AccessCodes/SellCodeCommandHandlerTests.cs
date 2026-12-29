@@ -217,7 +217,7 @@ public class SellCodeCommandHandlerTests
         _tenantProvider.GetTenant().Returns(TenantId);
 
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
-                ctx.RequiredPermission == "library:SellCodes" &&
+                ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
                 ctx.ResourceType == "library" &&
                 ctx.ResourcePath == $"library/{libraryB}"))
             .Returns(Error.Forbidden("Access.Denied", "Worker lacks permission for Library B"));
@@ -233,7 +233,7 @@ public class SellCodeCommandHandlerTests
         result.FirstError.Type.Should().Be(ErrorType.Forbidden);
         await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
         await _policyEvaluatorService.Received(1).Authorize(Arg.Is<AuthorizationContext>(ctx =>
-            ctx.RequiredPermission == "library:SellCodes" &&
+            ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
             ctx.TenantId == TenantId &&
             ctx.ResourceType == "library" &&
             ctx.ResourcePath == $"library/{libraryB}"));
@@ -255,7 +255,7 @@ public class SellCodeCommandHandlerTests
         _tenantProvider.GetTenant().Returns(TenantId);
 
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
-                ctx.RequiredPermission == "library:SellCodes" &&
+                ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
                 ctx.ResourceType == "tenant" &&
                 ctx.ResourcePath == $"tenant/{TenantId}"))
             .Returns(Error.Forbidden("Access.Denied", "Requires tenant-level SellCodes"));
@@ -362,5 +362,17 @@ public class SellCodeCommandHandlerTests
         result.FirstError.Code.Should().Be("Auth.Unauthenticated");
         await _policyEvaluatorService.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
         await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Constructor_Should_RequireResourceAuthorizationService()
+    {
+        var ctor = typeof(SellCodeCommandHandler).GetConstructors().Single();
+        var param = ctor.GetParameters().Single(p => p.ParameterType == typeof(ResourceAuthorizationService));
+
+        param.IsOptional.Should().BeFalse();
+        param.HasDefaultValue.Should().BeFalse();
+        new System.Reflection.NullabilityInfoContext().Create(param).ReadState
+            .Should().Be(System.Reflection.NullabilityState.NotNull);
     }
 }

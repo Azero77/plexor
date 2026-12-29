@@ -36,7 +36,7 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
     private readonly ITenantProvider _tenantProvider;
     private readonly ICurrentTenantUserRepository _currentUserRepository;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly ResourceAuthorizationService? _resourceAuthorizationService;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
     private readonly ILogger<SellCodeCommandHandler> _logger;
 
     public SellCodeCommandHandler(
@@ -46,7 +46,7 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         ICurrentTenantUserRepository currentUserRepository,
         IPasswordHasher passwordHasher,
         ILogger<SellCodeCommandHandler> logger,
-        ResourceAuthorizationService? resourceAuthorizationService = null)
+        ResourceAuthorizationService resourceAuthorizationService)
     {
         _accessCodeRepository = accessCodeRepository;
         _saleRecordRepository = saleRecordRepository;
@@ -97,18 +97,13 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         // 5. Re-evaluate library:SellCodes against the code's owning library (or tenant root
         // for unassigned admin codes where LibraryId is null). Prevents a Worker scoped to
         // Library A from selling a code owned by Library B by passing LibraryId = A.
-        if (_resourceAuthorizationService is not null)
+        var resourceArn = accessCode.LibraryId.HasValue
+            ? ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId.Value)
+            : ResourceArn.ForTenant(accessCode.TenantId);
+        var authResult = await _resourceAuthorizationService.AuthorizeAsync(Permissions.Library.SellCodes.Name, resourceArn, cancellationToken);
+        if (authResult.IsError)
         {
-            var resourceArn = accessCode.LibraryId.HasValue
-                ? ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId.Value)
-                : ResourceArn.ForTenant(accessCode.TenantId);
-            var authResult = await _resourceAuthorizationService.AuthorizeAsync("library:SellCodes", resourceArn, cancellationToken);
-            if (authResult.IsError)
-            {
-                return authResult.FirstError.Code == "Auth.Unauthenticated"
-                    ? Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.")
-                    : authResult.Errors;
-            }
+            return authResult.Errors;
         }
 
         // 6. Check existing sale record (unique active sale)

@@ -446,4 +446,26 @@ public class EnrollmentAuthAndAuditTests : IClassFixture<RealIamEnrollmentApiFac
         supportResp.StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await IsEnrollmentBitCompleteAsync(tenantA, enrollmentId, 0)).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task UnauthorizedCaller_Should_GetIdentical403_OnRealAndMissingEnrollmentAndAudit()
+    {
+        var tenantId = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var outsider = Guid.NewGuid();
+        var (_, realEnrollmentId) = await SeedCourseAndEnrollmentAsync(tenantId, owner);
+        var missingEnrollmentId = Guid.NewGuid();
+
+        ActAs(tenantId, outsider, nameof(AuthenticationMethod.TenantUser));
+
+        var realEnrollmentResp = await _client.GetAsync($"/courses/enrollments/{realEnrollmentId}");
+        var missingEnrollmentResp = await _client.GetAsync($"/courses/enrollments/{missingEnrollmentId}");
+        realEnrollmentResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        missingEnrollmentResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var realAuditResp = await _client.GetAsync($"/courses/enrollments/{realEnrollmentId}/audit");
+        var missingAuditResp = await _client.GetAsync($"/courses/enrollments/{missingEnrollmentId}/audit");
+        realAuditResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        missingAuditResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
 }

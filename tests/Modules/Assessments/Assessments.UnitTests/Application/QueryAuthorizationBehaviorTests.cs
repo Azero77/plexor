@@ -99,7 +99,7 @@ public sealed class QueryAuthorizationBehaviorTests
         var expected = new TestDto(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "public");
         var cp = Substitute.For<IAuthorizationContextProvider>();
         cp.Get(Arg.Any<CancellationToken>()).Returns((AuthorizationContext?)null);
-        var behavior = CreateBehavior(new StubAuthorizer(allowAnonymous: true), cp);
+        var behavior = CreateBehavior(new StubAuthorizer(allowAnonymous: true, canAccess: (_, _, _) => true), cp);
         var calls = 0;
 
         var result = await behavior.Handle(new TestQuery(expected.Id), _ =>

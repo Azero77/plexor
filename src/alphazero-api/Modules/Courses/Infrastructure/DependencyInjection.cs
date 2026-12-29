@@ -110,6 +110,7 @@ public static class DependencyInjection
 
         moduleServices.AddValidatorsFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
         moduleServices.AddPreRequestHandlersFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
+        moduleServices.AddQueryAuthorizersFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
 
         moduleServices.AddMediatR(opts =>
         {
@@ -117,6 +118,7 @@ public static class DependencyInjection
             // Eviction flushing happens in the EF interceptors (EvictionSaveChangesInterceptor /
             // EvictionTransactionInterceptor) at DB commit points — not in a MediatR behavior.
             opts.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            opts.AddOpenBehavior(typeof(QueryAuthorizationBehavior<,>));
             opts.AddOpenBehavior(typeof(PreRequestBehavior<,>));
             opts.AddOpenBehavior(typeof(TransactionalBehavior<,>));
             opts.AddOpenBehavior(typeof(UnitOfWorkDecoratorCommandHandler<,>));

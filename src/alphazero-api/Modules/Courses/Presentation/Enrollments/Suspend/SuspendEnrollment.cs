@@ -66,10 +66,10 @@ public class SuspendEnrollmentEndpoint : Endpoint<SuspendEnrollmentRequest>
             return;
 
         var (caller, tenantId) = context.Value;
-        var enrollmentResult = await _module.Send(new GetEnrollmentQuery(req.Id), ct);
-        var targetArn = enrollmentResult.IsError
-            ? ResourceArn.ForTenant(tenantId)
-            : ResourceArn.ForCourse(tenantId, enrollmentResult.Value.CourseId);
+        var courseId = await EnrollmentEndpointAuth.ResolveEnrollmentCourseIdAsync(_module, req.Id, ct);
+        var targetArn = courseId is { } cid
+            ? ResourceArn.ForCourse(tenantId, cid)
+            : ResourceArn.ForTenant(tenantId);
 
         var evalResult = await _resourceAuthorizationService.AuthorizeAsync(EnrollmentPermissions.Manage, targetArn, ct);
         if (evalResult.IsError)
@@ -78,9 +78,9 @@ public class SuspendEnrollmentEndpoint : Endpoint<SuspendEnrollmentRequest>
             return;
         }
 
-        if (enrollmentResult.IsError)
+        if (courseId is null)
         {
-            await this.SendErrorResponseAsync(enrollmentResult.Errors, ct);
+            await this.SendErrorResponseAsync([ErrorOr.Error.NotFound("Enrollment.NotFound", "Enrollment not found.")], ct);
             return;
         }
 

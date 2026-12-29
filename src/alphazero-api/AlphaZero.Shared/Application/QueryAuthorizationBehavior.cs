@@ -46,20 +46,19 @@ public sealed class QueryAuthorizationBehavior<TRequest, TResponse>(
 
         var context = authResult.Value;
         var isAuthenticated = context is not null && !string.IsNullOrWhiteSpace(context.AuthenticationMethod);
-        if (!isAuthenticated)
-        {
-            return authorizer.AllowAnonymous
-                ? await next(cancellationToken)
-                : Error.Unauthorized("Auth.Unauthenticated", "Authentication is required.");
-        }
+        if (!isAuthenticated && !authorizer.AllowAnonymous)
+            return Error.Unauthorized("Auth.Unauthenticated", "Authentication is required.");
 
-        var preRequirement = authorizer.GetPreReadRequirement(request, context!);
-        if (preRequirement is not null)
+        if (isAuthenticated)
         {
-            var decision = await policyEvaluator.Authorize(
-                context!.ForResource(preRequirement.Value.Permission, preRequirement.Value.Resource));
-            if (!decision.IsError)
-                return await next(cancellationToken);
+            var preRequirement = authorizer.GetPreReadRequirement(request, context!);
+            if (preRequirement is not null)
+            {
+                var decision = await policyEvaluator.Authorize(
+                    context!.ForResource(preRequirement.Value.Permission, preRequirement.Value.Resource));
+                if (!decision.IsError)
+                    return await next(cancellationToken);
+            }
         }
 
         var result = await next(cancellationToken);
@@ -74,17 +73,20 @@ public sealed class QueryAuthorizationBehavior<TRequest, TResponse>(
             return result.Errors;
         }
 
-        var resourceTenantId = authorizer.GetResourceTenantId(result.Value);
-        if (resourceTenantId.HasValue && context!.TenantId.HasValue && resourceTenantId.Value != context.TenantId.Value)
-            return Deny(authorizer.NotFoundPolicy);
-
-        var postRequirement = authorizer.GetPostReadStaffRequirement(result.Value, context!);
-        if (postRequirement is not null)
+        if (isAuthenticated)
         {
-            var decision = await policyEvaluator.Authorize(
-                context!.ForResource(postRequirement.Value.Permission, postRequirement.Value.Resource));
-            if (!decision.IsError)
-                return result;
+            var resourceTenantId = authorizer.GetResourceTenantId(result.Value);
+            if (resourceTenantId.HasValue && context!.TenantId.HasValue && resourceTenantId.Value != context.TenantId.Value)
+                return Deny(authorizer.NotFoundPolicy);
+
+            var postRequirement = authorizer.GetPostReadStaffRequirement(result.Value, context!);
+            if (postRequirement is not null)
+            {
+                var decision = await policyEvaluator.Authorize(
+                    context!.ForResource(postRequirement.Value.Permission, postRequirement.Value.Resource));
+                if (!decision.IsError)
+                    return result;
+            }
         }
 
         if (authorizer.CanAccessLoadedResource(request, result.Value, context!))

@@ -42,7 +42,7 @@ public sealed class GetEnrollmentAuditQueryHandlerTests
         var result = await handler.Handle(new GetEnrollmentAuditQuery(enrollmentId, 1, 25), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
-        result.Value.Should().BeEquivalentTo(expected);
+        result.Value.Page.Should().BeEquivalentTo(expected);
     }
 
     [Theory]

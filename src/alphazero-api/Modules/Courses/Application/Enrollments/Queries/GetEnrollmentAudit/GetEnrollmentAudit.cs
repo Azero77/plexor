@@ -1,4 +1,7 @@
 using AlphaZero.Modules.Courses.Application.Queries;
+using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Queries;
 using ErrorOr;
 using FluentValidation;
@@ -13,10 +16,15 @@ public record EnrollmentAuditEntryDto(
     DateTime OccurredOn,
     Dictionary<string, string> Metadata);
 
+public record EnrollmentAuditResult(
+    Guid TenantId,
+    Guid CourseId,
+    PagedResult<EnrollmentAuditEntryDto> Page);
+
 public record GetEnrollmentAuditQuery(
     Guid EnrollmentId,
     int Page = 1,
-    int PerPage = 25) : IRequest<ErrorOr<PagedResult<EnrollmentAuditEntryDto>>>;
+    int PerPage = 25) : IRequest<ErrorOr<EnrollmentAuditResult>>;
 
 public class GetEnrollmentAuditQueryValidator : AbstractValidator<GetEnrollmentAuditQuery>
 {
@@ -28,24 +36,47 @@ public class GetEnrollmentAuditQueryValidator : AbstractValidator<GetEnrollmentA
     }
 }
 
+public sealed class GetEnrollmentAuditQueryAuthorizer : IQueryAuthorizer<GetEnrollmentAuditQuery, EnrollmentAuditResult>
+{
+    public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
+
+    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+        GetEnrollmentAuditQuery request,
+        AuthorizationContext context) =>
+        context.TenantId is { } tenantId && tenantId != Guid.Empty
+            ? (EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
+            : null;
+
+    public Guid? GetResourceTenantId(EnrollmentAuditResult response) => response.TenantId;
+
+    public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(
+        EnrollmentAuditResult response,
+        AuthorizationContext context) =>
+        context.TenantId is { } tenantId && tenantId != Guid.Empty
+            ? (EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
+            : null;
+}
+
 public sealed class GetEnrollmentAuditQueryHandler(
     IEnrollmentQueryService enrollmentQueryService)
-    : IRequestHandler<GetEnrollmentAuditQuery, ErrorOr<PagedResult<EnrollmentAuditEntryDto>>>
+    : IRequestHandler<GetEnrollmentAuditQuery, ErrorOr<EnrollmentAuditResult>>
 {
-    public async Task<ErrorOr<PagedResult<EnrollmentAuditEntryDto>>> Handle(
+    public async Task<ErrorOr<EnrollmentAuditResult>> Handle(
         GetEnrollmentAuditQuery request,
         CancellationToken cancellationToken)
     {
-        var exists = await enrollmentQueryService.GetEnrollmentByIdAsync(request.EnrollmentId, cancellationToken);
-        if (exists is null)
+        var enrollment = await enrollmentQueryService.GetEnrollmentByIdAsync(request.EnrollmentId, cancellationToken);
+        if (enrollment is null)
         {
             return Error.NotFound("Enrollment.NotFound", "Enrollment not found.");
         }
 
-        return await enrollmentQueryService.ListEnrollmentAuditEntriesAsync(
+        var page = await enrollmentQueryService.ListEnrollmentAuditEntriesAsync(
             request.EnrollmentId,
             request.Page,
             request.PerPage,
             cancellationToken);
+
+        return new EnrollmentAuditResult(enrollment.TenantId, enrollment.CourseId, page);
     }
 }

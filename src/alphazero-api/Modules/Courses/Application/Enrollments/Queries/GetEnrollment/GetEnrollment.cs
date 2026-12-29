@@ -1,4 +1,7 @@
 using AlphaZero.Modules.Courses.Application.Queries;
+using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
 using ErrorOr;
 using FluentValidation;
 using MediatR;
@@ -28,6 +31,36 @@ public class GetEnrollmentQueryValidator : AbstractValidator<GetEnrollmentQuery>
     {
         RuleFor(x => x.EnrollmentId).NotEmpty();
     }
+}
+
+public sealed class GetEnrollmentQueryAuthorizer : IQueryAuthorizer<GetEnrollmentQuery, EnrollmentDto>
+{
+    public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsForbidden;
+
+    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+        GetEnrollmentQuery request,
+        AuthorizationContext context) =>
+        context.TenantId is { } tenantId && tenantId != Guid.Empty
+            ? (EnrollmentPermissions.View, ResourceArn.ForServiceRoot("course", tenantId))
+            : null;
+
+    public Guid? GetResourceTenantId(EnrollmentDto response) => response.TenantId;
+
+    public (string Permission, ResourceArn Resource)? GetPostReadStaffRequirement(
+        EnrollmentDto response,
+        AuthorizationContext context) =>
+        context.TenantId is { } tenantId && tenantId != Guid.Empty
+            ? (EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId, response.CourseId))
+            : null;
+
+    public bool CanAccessLoadedResource(
+        GetEnrollmentQuery request,
+        EnrollmentDto response,
+        AuthorizationContext context) =>
+        string.Equals(context.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase)
+        && context.TenantId is { } tenantId
+        && tenantId != Guid.Empty
+        && response.StudentId == context.Id;
 }
 
 public sealed class GetEnrollmentQueryHandler : IRequestHandler<GetEnrollmentQuery, ErrorOr<EnrollmentDto>>

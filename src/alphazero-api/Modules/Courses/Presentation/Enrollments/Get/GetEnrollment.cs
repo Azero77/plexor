@@ -1,11 +1,6 @@
-using AlphaZero.Modules.Courses.Application.Enrollments;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
-using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
-using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Courses.Presentation.Enrollments.Get;
@@ -38,25 +33,8 @@ public class GetEnrollmentSummary : Summary<GetEnrollmentEndpoint>
     }
 }
 
-public class GetEnrollmentEndpoint : Endpoint<GetEnrollmentRequest, EnrollmentResponse>
+public class GetEnrollmentEndpoint(CoursesModule module) : Endpoint<GetEnrollmentRequest, EnrollmentResponse>
 {
-    private readonly CoursesModule _module;
-    private readonly IAuthorizationContextProvider _authorizationContextProvider;
-    private readonly IPolicyEvaluatorService _policyEvaluatorService;
-    private readonly ITenantProvider _tenantProvider;
-
-    public GetEnrollmentEndpoint(
-        CoursesModule module,
-        IAuthorizationContextProvider authorizationContextProvider,
-        IPolicyEvaluatorService policyEvaluatorService,
-        ITenantProvider tenantProvider)
-    {
-        _module = module;
-        _authorizationContextProvider = authorizationContextProvider;
-        _policyEvaluatorService = policyEvaluatorService;
-        _tenantProvider = tenantProvider;
-    }
-
     public override void Configure()
     {
         Get("/courses/enrollments/{Id}");
@@ -66,28 +44,7 @@ public class GetEnrollmentEndpoint : Endpoint<GetEnrollmentRequest, EnrollmentRe
 
     public override async Task HandleAsync(GetEnrollmentRequest req, CancellationToken ct)
     {
-        var authResult = _authorizationContextProvider.Get(ct);
-        if (authResult.IsError || authResult.Value is null)
-        {
-            if (authResult.IsError && authResult.FirstError.Code == "Auth.Unauthenticated")
-            {
-                await Send.UnauthorizedAsync(ct);
-                return;
-            }
-
-            await Send.ForbiddenAsync(ct);
-            return;
-        }
-
-        var tenantId = _tenantProvider.GetTenant();
-        if (tenantId is null || tenantId == Guid.Empty)
-        {
-            await Send.ForbiddenAsync(ct);
-            return;
-        }
-
-        var query = new GetEnrollmentQuery(req.Id);
-        var result = await _module.Send(query, ct);
+        var result = await module.Send(new GetEnrollmentQuery(req.Id), ct);
 
         if (result.IsError)
         {
@@ -96,21 +53,6 @@ public class GetEnrollmentEndpoint : Endpoint<GetEnrollmentRequest, EnrollmentRe
         }
 
         var enrollment = result.Value;
-        var caller = authResult.Value;
-        var isOwner = string.Equals(caller.AuthenticationMethod, nameof(AuthenticationMethod.TenantUser), StringComparison.OrdinalIgnoreCase)
-            && enrollment.StudentId == caller.Id;
-
-        if (!isOwner)
-        {
-            var evalResult = await _policyEvaluatorService.Authorize(
-                caller.ForResource(EnrollmentPermissions.View, ResourceArn.ForCourse(tenantId.Value, enrollment.CourseId)));
-            if (evalResult.IsError)
-            {
-                await Send.ForbiddenAsync(ct);
-                return;
-            }
-        }
-
         var response = new EnrollmentResponse(
             enrollment.Id,
             enrollment.StudentId,

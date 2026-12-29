@@ -1,5 +1,8 @@
 using AlphaZero.Modules.Courses.Application.Queries;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
 using ErrorOr;
 using FluentValidation;
 using MediatR;
@@ -116,6 +119,25 @@ public sealed class GetCourseViewQueryValidator : AbstractValidator<GetCourseVie
     {
         RuleFor(x => x.CourseId).NotEmpty();
     }
+}
+
+public sealed class GetCourseViewQueryAuthorizer : IQueryAuthorizer<GetCourseViewQuery, CourseViewDto>
+{
+    public bool AllowAnonymous => true;
+    public NotFoundPolicy NotFoundPolicy => NotFoundPolicy.MaskAsNotFound;
+
+    public (string Permission, ResourceArn Resource)? GetPreReadRequirement(
+        GetCourseViewQuery request,
+        AuthorizationContext context) =>
+        context.TenantId is { } tenantId && tenantId != Guid.Empty
+            ? ("courses:View", ResourceArn.ForCourse(tenantId, request.CourseId))
+            : null;
+
+    public bool CanAccessLoadedResource(
+        GetCourseViewQuery request,
+        CourseViewDto response,
+        AuthorizationContext context) =>
+        string.Equals(response.Status, "Published", StringComparison.Ordinal);
 }
 
 public sealed class GetCourseViewQueryHandler : IRequestHandler<GetCourseViewQuery, ErrorOr<CourseViewDto>>

@@ -90,16 +90,29 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
             return Error.NotFound("Batch.NotFound", $"Access code batch '{request.BatchId}' does not exist.");
         }
 
-        // 3. Evaluate permission if batch is bound to a library
+        // 3. Evaluate permission against the owning library, or tenant root for unassigned batches.
         var libraryId = codes.FirstOrDefault(c => c.LibraryId.HasValue)?.LibraryId;
-        if (libraryId.HasValue && _policyEvaluatorService != null)
+        if (_policyEvaluatorService != null)
         {
-            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext ?? new AuthorizationContext
+            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext;
+            if (baseContext is null && _authorizationContextProvider is not null)
             {
-                AuthenticationMethod = "TenantUser"
-            };
-            var libraryArn = ResourceArn.ForLibrary(tenantId.Value, libraryId.Value);
-            var authContext = baseContext.ForResource("library:ManageInventory", libraryArn);
+                // AppModule.Send creates a fresh module scope, so CurrentAuthorizationContext is null until Get() runs.
+                var ctxResult = _authorizationContextProvider.Get(cancellationToken);
+                if (ctxResult.IsError)
+                {
+                    return ctxResult.Errors;
+                }
+                baseContext = ctxResult.Value;
+            }
+            if (baseContext is null)
+            {
+                return Error.Unauthorized("Auth.Unauthenticated", "Authorization context is required.");
+            }
+            var resourceArn = libraryId.HasValue
+                ? ResourceArn.ForLibrary(tenantId.Value, libraryId.Value)
+                : ResourceArn.ForTenant(tenantId.Value);
+            var authContext = baseContext.ForResource("library:ManageInventory", resourceArn);
 
             var authResult = await _policyEvaluatorService.Authorize(authContext);
             if (authResult.IsError)

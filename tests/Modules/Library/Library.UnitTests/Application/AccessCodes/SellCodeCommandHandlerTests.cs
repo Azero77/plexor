@@ -20,6 +20,7 @@ public class SellCodeCommandHandlerTests
     private readonly ICurrentTenantUserRepository _currentUserRepository;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IPolicyEvaluatorService _policyEvaluatorService;
+    private readonly IAuthorizationContextProvider _authContextProvider;
     private readonly ILogger<SellCodeCommandHandler> _logger;
     private readonly SellCodeCommandHandler _handler;
 
@@ -35,10 +36,13 @@ public class SellCodeCommandHandlerTests
         _currentUserRepository = Substitute.For<ICurrentTenantUserRepository>();
         _passwordHasher = Substitute.For<IPasswordHasher>();
         _policyEvaluatorService = Substitute.For<IPolicyEvaluatorService>();
+        _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
         _logger = Substitute.For<ILogger<SellCodeCommandHandler>>();
 
         _policyEvaluatorService.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Task.FromResult<ErrorOr<Success>>(Result.Success));
+        _authContextProvider.CurrentAuthorizationContext
+            .Returns(new AuthorizationContext { AuthenticationMethod = "TenantUser", TenantId = TenantId });
 
         _handler = new SellCodeCommandHandler(
             _accessCodeRepository,
@@ -47,7 +51,8 @@ public class SellCodeCommandHandlerTests
             _currentUserRepository,
             _passwordHasher,
             _logger,
-            _policyEvaluatorService);
+            _policyEvaluatorService,
+            _authContextProvider);
     }
 
     [Fact]
@@ -332,6 +337,30 @@ public class SellCodeCommandHandlerTests
         // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("AccessCode.AlreadySold");
+        await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_WhenAuthorizationContextMissing_Should_FailClosedWithUnauthorized()
+    {
+        var rawCode = "NO-CTX";
+        var hash = "hashed-no-ctx";
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
+        code.Distribute();
+        code.PopDomainEvents();
+
+        _passwordHasher.HashPassword(rawCode).Returns(hash);
+        _accessCodeRepository.GetByHashForUpdateAsync(hash, Arg.Any<CancellationToken>()).Returns(code);
+        _tenantProvider.GetTenant().Returns(TenantId);
+        _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
+        _authContextProvider.CurrentAuthorizationContext.Returns((AuthorizationContext?)null);
+
+        var result = await _handler.Handle(new SellCodeCommand(rawCode, LibraryId), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Unauthorized);
+        await _policyEvaluatorService.DidNotReceive().Authorize(Arg.Any<AuthorizationContext>());
         await _saleRecordRepository.DidNotReceive().AddAsync(Arg.Any<SaleRecord>(), Arg.Any<CancellationToken>());
     }
 }

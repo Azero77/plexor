@@ -28,10 +28,7 @@ public class GetStreamingInfoPreRequestHandler : IPreRequestHandler<GetStreaminI
         AuthorizationContext? context,
         CancellationToken cancellationToken) =>
         VideoStreamAuthorization.AuthorizeAsync(
-            request.VideoId,
-            request.Ticket,
-            courseId: null,
-            context,
+            new VideoStreamAuthRequest(request.VideoId, request.Ticket, CourseId: null, context),
             _ticketSigner,
             _resourceAuthorization,
             _tenantProvider,

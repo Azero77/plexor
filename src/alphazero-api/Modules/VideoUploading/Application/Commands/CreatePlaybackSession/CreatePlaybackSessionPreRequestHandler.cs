@@ -28,10 +28,7 @@ public class CreatePlaybackSessionPreRequestHandler : IPreRequestHandler<CreateP
         AuthorizationContext? context,
         CancellationToken cancellationToken) =>
         VideoStreamAuthorization.AuthorizeAsync(
-            request.VideoId,
-            request.Ticket,
-            request.CourseId,
-            context,
+            new VideoStreamAuthRequest(request.VideoId, request.Ticket, request.CourseId, context),
             _ticketSigner,
             _resourceAuthorization,
             _tenantProvider,

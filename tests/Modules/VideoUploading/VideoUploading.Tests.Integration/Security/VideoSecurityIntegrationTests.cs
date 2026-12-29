@@ -41,13 +41,28 @@ public sealed class VideoSecurityApiFactory : WebApplicationFactory<Program>, IA
 
     public string ConnectionString => _dbContainer.GetConnectionString();
 
+    private readonly Dictionary<string, string?> _previousEnvironment = new();
+
     public async Task InitializeAsync()
     {
         await _dbContainer.StartAsync();
-        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
-        Environment.SetEnvironmentVariable("DatabaseSettings__ConnectionString", ConnectionString);
-        Environment.SetEnvironmentVariable("ConnectionStrings__alphazerodb", ConnectionString);
-        Environment.SetEnvironmentVariable("Testing:BypassIAM", "false");
+        SetEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
+        SetEnvironment("DatabaseSettings__ConnectionString", ConnectionString);
+        SetEnvironment("ConnectionStrings__alphazerodb", ConnectionString);
+        SetEnvironment("Testing:BypassIAM", "false");
+    }
+
+    private void SetEnvironment(string name, string value)
+    {
+        _previousEnvironment[name] = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, value);
+    }
+
+    private void RestoreEnvironment()
+    {
+        foreach (var (name, value) in _previousEnvironment)
+            Environment.SetEnvironmentVariable(name, value);
+        _previousEnvironment.Clear();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -96,6 +111,7 @@ public sealed class VideoSecurityApiFactory : WebApplicationFactory<Program>, IA
     public new async Task DisposeAsync()
     {
         await _dbContainer.StopAsync();
+        RestoreEnvironment();
         await base.DisposeAsync();
     }
 }

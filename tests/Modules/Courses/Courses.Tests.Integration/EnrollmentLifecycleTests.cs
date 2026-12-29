@@ -199,6 +199,8 @@ public class EnrollmentLifecycleTests : BaseIntegrationTest
         archiveResp.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         // Assert: the student's in-progress work stays on the dashboard
+        Client.DefaultRequestHeaders.Remove("X-Test-User-Id");
+        Client.DefaultRequestHeaders.Add("X-Test-User-Id", studentId.ToString());
         var dashboardResp = await Client.GetAsync($"/courses/dashboard/{studentId}");
         dashboardResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var dashboard = await dashboardResp.Content.ReadFromJsonAsync<DashboardResponse>();

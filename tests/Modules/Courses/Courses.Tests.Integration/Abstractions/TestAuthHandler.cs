@@ -55,6 +55,9 @@ public class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions
             new Claim("sid", Guid.NewGuid().ToString())
         };
 
+        if (string.Equals(authMethod, "Principal", StringComparison.OrdinalIgnoreCase))
+            claims.Add(new Claim(CustomClaimTypes.PrincipalScope, "az:*:*:*"));
+
         var identity = new ClaimsIdentity(claims, "TestScheme");
         var principal = new ClaimsPrincipal(identity);
         var ticket = new AuthenticationTicket(principal, "TestScheme");

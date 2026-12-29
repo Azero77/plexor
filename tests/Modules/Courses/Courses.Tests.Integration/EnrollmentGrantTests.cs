@@ -72,6 +72,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
 
     private async Task<Guid> CreatePrincipalViaApiAsync(string username, string name)
     {
+        Client.DefaultRequestHeaders.Add("X-Test-Auth-Method", "Principal");
         var resp = await Client.PostAsJsonAsync("/identity/principals", new CreatePrincipalRequest
         {
             Username = username,
@@ -79,6 +80,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
             PrincipalType = "Role",
             Name = name
         });
+        Client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
         resp.StatusCode.Should().Be(HttpStatusCode.Created);
         return (await resp.Content.ReadFromJsonAsync<CreatePrincipalResponse>())!.Id;
     }

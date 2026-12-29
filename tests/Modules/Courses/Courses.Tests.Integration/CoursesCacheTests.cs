@@ -547,6 +547,8 @@ public class CoursesCacheTests : BaseIntegrationTest
             new EnrollInCourseRequest { StudentId = studentId, CourseId = courseId });
         enrollResponse.StatusCode.Should().Be(HttpStatusCode.Created);
 
+        Client.DefaultRequestHeaders.Remove("X-Test-User-Id");
+        Client.DefaultRequestHeaders.Add("X-Test-User-Id", studentId.ToString());
         var warm = await Client.GetFromJsonAsync<DashboardResponse>($"/courses/dashboard/{studentId}");
         warm!.Academies.Should().ContainKey(tenantId);
         warm.Academies[tenantId].Should().ContainSingle(e => e.Status == "Active");

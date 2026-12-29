@@ -1,8 +1,13 @@
+using AlphaZero.Modules.Courses.Application.Enrollments;
 using AlphaZero.Modules.Courses.Application.Enrollments.Commands.CompleteItem;
 using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Domain.Events;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
+using ErrorOr;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -17,12 +22,34 @@ public class CompleteItemCommandHandlerTests
 
     private readonly IEnrollmentRepository _enrollmentRepository = Substitute.For<IEnrollmentRepository>();
     private readonly ICourseRepository _courseRepository = Substitute.For<ICourseRepository>();
+    private readonly IAuthorizationContextProvider _authorizationContextProvider = Substitute.For<IAuthorizationContextProvider>();
+    private readonly IPolicyEvaluatorService _policyEvaluatorService = Substitute.For<IPolicyEvaluatorService>();
+    private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
     private readonly ILogger<CompleteItemCommandHandler> _logger = Substitute.For<ILogger<CompleteItemCommandHandler>>();
     private readonly CompleteItemCommandHandler _handler;
 
     public CompleteItemCommandHandlerTests()
     {
-        _handler = new CompleteItemCommandHandler(_enrollmentRepository, _courseRepository, _logger);
+        _tenantProvider.GetTenant().Returns(TenantId);
+        var resourceAuth = new ResourceAuthorizationService(_authorizationContextProvider, _policyEvaluatorService);
+        _handler = new CompleteItemCommandHandler(
+            _enrollmentRepository,
+            _courseRepository,
+            _authorizationContextProvider,
+            resourceAuth,
+            _tenantProvider,
+            _logger);
+    }
+
+    private void ActAs(Guid userId, string authMethod)
+    {
+        var ctx = new AuthorizationContext
+        {
+            Id = userId,
+            AuthenticationMethod = authMethod,
+            TenantId = TenantId
+        };
+        _authorizationContextProvider.Get(Arg.Any<CancellationToken>()).Returns(ctx);
     }
 
     /// <summary>
@@ -52,6 +79,7 @@ public class CompleteItemCommandHandlerTests
         enrollment = Enrollment.Create(Guid.NewGuid(), TenantId, Guid.NewGuid(), course.Id).Value;
         _enrollmentRepository.GetByIdForUpdateAsync(enrollment.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
         _courseRepository.GetById(course.Id, Arg.Any<CancellationToken>()).Returns(course);
+        ActAs(enrollment.StudentId, nameof(AuthenticationMethod.TenantUser));
     }
 
     [Fact]
@@ -107,6 +135,7 @@ public class CompleteItemCommandHandlerTests
     public async Task Handle_Should_ReturnNotFound_WhenEnrollmentIsMissing()
     {
         // Arrange
+        ActAs(Guid.NewGuid(), nameof(AuthenticationMethod.TenantUser));
         _enrollmentRepository.GetByIdForUpdateAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
 
@@ -121,6 +150,7 @@ public class CompleteItemCommandHandlerTests
         // Arrange
         var course = CreateCourseWithActiveBits(3, 0, 1, 2);
         var enrollment = Enrollment.Create(Guid.NewGuid(), TenantId, Guid.NewGuid(), course.Id).Value;
+        ActAs(enrollment.StudentId, nameof(AuthenticationMethod.TenantUser));
         _enrollmentRepository.GetByIdForUpdateAsync(enrollment.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
         _courseRepository.GetById(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((CourseAggregate?)null);
 
@@ -183,5 +213,84 @@ public class CompleteItemCommandHandlerTests
         result.IsError.Should().BeFalse();
         enrollment.DomainEvents.OfType<CourseCompletedDomainEvent>().Should().BeEmpty(
             because: "the CompletedOn guard suppresses duplicate completion events");
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WithoutMutation_ForNonOwningStudent()
+    {
+        var course = CreateCourseWithActiveBits(2, 0, 1);
+        RegisterEnrollmentFor(course, out var enrollment);
+        ActAs(Guid.NewGuid(), nameof(AuthenticationMethod.TenantUser));
+        _policyEvaluatorService.Authorize(Arg.Any<AuthorizationContext>()).Returns(Error.Forbidden("Access.Denied"));
+
+        var result = await _handler.Handle(new CompleteItemCommand(enrollment.Id, 0), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        enrollment.Progress.IsComplete(0).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_Should_Succeed_ForAuthorizedStaffWithEnrollmentsComplete()
+    {
+        var course = CreateCourseWithActiveBits(2, 0, 1);
+        RegisterEnrollmentFor(course, out var enrollment);
+        ActAs(Guid.NewGuid(), nameof(AuthenticationMethod.Principal));
+        var expectedArn = ResourceArn.ForCourse(TenantId, course.Id);
+        _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(c =>
+            c.RequiredPermission == EnrollmentPermissions.Complete
+            && c.ResourcePath == expectedArn.ResourcePath
+            && c.ResourceType == expectedArn.Service
+            && c.ResourceTenantId == expectedArn.TenantIdString))
+            .Returns(Result.Success);
+
+        var result = await _handler.Handle(new CompleteItemCommand(enrollment.Id, 0), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        enrollment.Progress.IsComplete(0).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WithoutMutation_ForUnauthorizedStaff()
+    {
+        var course = CreateCourseWithActiveBits(2, 0, 1);
+        RegisterEnrollmentFor(course, out var enrollment);
+        ActAs(Guid.NewGuid(), nameof(AuthenticationMethod.Principal));
+        _policyEvaluatorService.Authorize(Arg.Any<AuthorizationContext>()).Returns(Error.Forbidden("Access.Denied"));
+
+        var result = await _handler.Handle(new CompleteItemCommand(enrollment.Id, 0), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        enrollment.Progress.IsComplete(0).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_Should_ReturnForbidden_WithoutMutation_ForCrossTenantEnrollment()
+    {
+        var course = CreateCourseWithActiveBits(2, 0, 1);
+        RegisterEnrollmentFor(course, out var enrollment);
+        _tenantProvider.GetTenant().Returns(Guid.NewGuid());
+
+        var result = await _handler.Handle(new CompleteItemCommand(enrollment.Id, 0), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        enrollment.Progress.IsComplete(0).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_Should_FailClosed_WithoutMutation_WhenAuthContextMissing()
+    {
+        var course = CreateCourseWithActiveBits(2, 0, 1);
+        RegisterEnrollmentFor(course, out var enrollment);
+        _authorizationContextProvider.Get(Arg.Any<CancellationToken>())
+            .Returns(Error.Unauthorized("Auth.Unauthenticated", "Unauthenticated."));
+
+        var result = await _handler.Handle(new CompleteItemCommand(enrollment.Id, 0), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        enrollment.Progress.IsComplete(0).Should().BeFalse();
+        await _enrollmentRepository.DidNotReceive().GetByIdForUpdateAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }

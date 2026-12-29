@@ -123,6 +123,7 @@ public class EnrollmentAuthAndAuditTests : IClassFixture<RealIamEnrollmentApiFac
 
     private static readonly Guid TenantSupportAccessPolicyId = Guid.Parse("00000000-0000-0000-0000-000000000018");
     private static readonly Guid CourseWorkerAccessPolicyId = Guid.Parse("00000000-0000-0000-0000-000000000014");
+    private static readonly Guid TeacherAccessPolicyId = Guid.Parse("00000000-0000-0000-0000-000000000004");
 
     private async Task<Guid> SeedStaffPrincipalWithManagedPolicyAsync(
         Guid tenantId,
@@ -139,15 +140,20 @@ public class EnrollmentAuthAndAuditTests : IClassFixture<RealIamEnrollmentApiFac
 
         if (managedPolicy is null)
         {
-            var statement = ManagedPolicyStatement.Create(
-                "AllowManaged",
-                managedPolicyId == TenantSupportAccessPolicyId
-                    ? new List<string> { "enrollments:List", "enrollments:View", "enrollments:Manage" }
-                    : new List<string> { "enrollments:Manage" },
-                true).Value;
+            var actions = managedPolicyId == TenantSupportAccessPolicyId
+                ? new List<string> { "enrollments:List", "enrollments:View", "enrollments:Manage", "enrollments:Complete" }
+                : managedPolicyId == CourseWorkerAccessPolicyId
+                    ? new List<string> { "enrollments:Manage", "enrollments:Complete" }
+                    : new List<string> { "enrollments:List", "enrollments:View" };
+            var policyName = managedPolicyId == TenantSupportAccessPolicyId
+                ? "TenantSupportAccess"
+                : managedPolicyId == CourseWorkerAccessPolicyId
+                    ? "CourseWorkerAccess"
+                    : "TeacherAccess";
+            var statement = ManagedPolicyStatement.Create("AllowManaged", actions, true).Value;
             managedPolicy = new ManagedPolicy(
                 managedPolicyId,
-                managedPolicyId == TenantSupportAccessPolicyId ? "TenantSupportAccess" : "CourseWorkerAccess",
+                policyName,
                 new List<ManagedPolicyStatement> { statement });
             identityDb.ManagedPolicies.Add(managedPolicy);
             await identityDb.SaveChangesAsync();
@@ -389,5 +395,55 @@ public class EnrollmentAuthAndAuditTests : IClassFixture<RealIamEnrollmentApiFac
             new CheckActiveDocumentEnrollmentRequest(Guid.NewGuid(), enrolledStudent, docInCurriculum));
         crossTenantResp.Message.Succeeded.Should().BeTrue();
         crossTenantResp.Message.HasActiveEnrollment.Should().BeFalse();
+    }
+
+    private async Task<bool> IsEnrollmentBitCompleteAsync(Guid tenantId, Guid enrollmentId, int bitIndex)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var tenantProvider = scope.ServiceProvider.GetRequiredService<TestTenantProvider>();
+        tenantProvider.CurrentTenantId = tenantId;
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var enrollment = await db.Enrollments
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .FirstAsync(e => e.Id == enrollmentId);
+        return enrollment.Progress.IsComplete(bitIndex);
+    }
+
+    [Fact]
+    public async Task CompleteItem_Should_EnforceOwnershipAndEnrollmentsCompletePolicy_WithZeroMutationOnReject()
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var otherStudent = Guid.NewGuid();
+        var (_, enrollmentId) = await SeedCourseAndEnrollmentAsync(tenantA, owner);
+
+        // Non-owning student -> 403, zero mutation
+        ActAs(tenantA, otherStudent, nameof(AuthenticationMethod.TenantUser));
+        var otherResp = await _client.PostAsJsonAsync($"/courses/enrollments/{enrollmentId}/complete", new { BitIndex = 0 });
+        otherResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await IsEnrollmentBitCompleteAsync(tenantA, enrollmentId, 0)).Should().BeFalse();
+
+        // Unauthorized staff (TeacherAccess lacks enrollments:Complete) -> 403, zero mutation
+        var teacherId = await SeedStaffPrincipalWithManagedPolicyAsync(tenantA, TeacherAccessPolicyId);
+        ActAs(tenantA, teacherId, nameof(AuthenticationMethod.Principal));
+        var teacherResp = await _client.PostAsJsonAsync($"/courses/enrollments/{enrollmentId}/complete", new { BitIndex = 0 });
+        teacherResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await IsEnrollmentBitCompleteAsync(tenantA, enrollmentId, 0)).Should().BeFalse();
+
+        // Cross-academy staff (TenantSupportAccess in tenant B) -> rejected, zero mutation
+        var crossTenantStaffId = await SeedStaffPrincipalWithManagedPolicyAsync(tenantB, TenantSupportAccessPolicyId);
+        ActAs(tenantB, crossTenantStaffId, nameof(AuthenticationMethod.Principal));
+        var crossResp = await _client.PostAsJsonAsync($"/courses/enrollments/{enrollmentId}/complete", new { BitIndex = 0 });
+        crossResp.StatusCode.Should().BeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+        (await IsEnrollmentBitCompleteAsync(tenantA, enrollmentId, 0)).Should().BeFalse();
+
+        // Authorized staff (TenantSupportAccess in tenant A) -> 204 and mutates DB
+        var supportId = await SeedStaffPrincipalWithManagedPolicyAsync(tenantA, TenantSupportAccessPolicyId);
+        ActAs(tenantA, supportId, nameof(AuthenticationMethod.Principal));
+        var supportResp = await _client.PostAsJsonAsync($"/courses/enrollments/{enrollmentId}/complete", new { BitIndex = 0 });
+        supportResp.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await IsEnrollmentBitCompleteAsync(tenantA, enrollmentId, 0)).Should().BeTrue();
     }
 }

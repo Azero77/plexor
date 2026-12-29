@@ -112,38 +112,41 @@ public class ManagedPolicySeedTests
         // LibraryManagerAccess: library:* (covers library:ManageInventory)
         GetActions(policies["LibraryManagerAccess"]).Should().Contain("library:*");
 
-        // CourseWorkerAccess: has enrollments:Manage + assessments:View, lacks Publish/Archive
+        // CourseWorkerAccess: has enrollments:Manage + enrollments:Complete + assessments:View, lacks Publish/Archive
         var courseWorker = GetActions(policies["CourseWorkerAccess"]);
-        courseWorker.Should().Contain(["enrollments:Manage", "assessments:View"]);
+        courseWorker.Should().Contain(["enrollments:Manage", "enrollments:Complete", "assessments:View"]);
         courseWorker.Should().NotContain(["assessments:Publish", "assessments:Archive"]);
 
-        // TeacherAccess: has assessments:Publish/Archive/View, lacks video:Upload/documents:Upload
+        // TeacherAccess: has assessments:Publish/Archive/View, lacks video:Upload/documents:Upload/enrollments:Complete
         var teacher = GetActions(policies["TeacherAccess"]);
         teacher.Should().Contain(["assessments:Publish", "assessments:Archive", "assessments:View"]);
-        teacher.Should().NotContain(["video:Upload", "documents:Upload"]);
+        teacher.Should().NotContain(["video:Upload", "documents:Upload", "enrollments:Complete"]);
 
-        // TenantCourseManagerAccess: has assessments:Publish/Archive/View + enrollments:Manage
+        // TenantCourseManagerAccess: has assessments:Publish/Archive/View + enrollments:Manage + enrollments:Complete
         GetActions(policies["TenantCourseManagerAccess"]).Should().Contain([
             "assessments:Publish",
             "assessments:Archive",
             "assessments:View",
-            "enrollments:Manage"
+            "enrollments:Manage",
+            "enrollments:Complete"
         ]);
 
-        // TenantAdminAccess: has payments:ViewAnalytics, video:List, video:View, content:read, enrollments:Manage
+        // TenantAdminAccess: has payments:ViewAnalytics, video:List, video:View, content:read, enrollments:Manage, enrollments:Complete
         GetActions(policies["TenantAdminAccess"]).Should().Contain([
             "payments:ViewAnalytics",
             "video:List",
             "video:View",
             "content:read",
-            "enrollments:Manage"
+            "enrollments:Manage",
+            "enrollments:Complete"
         ]);
 
-        // TenantSupportAccess: has subjects:Create, subjects:Edit, enrollments:Manage, identity:ManagePrincipals
+        // TenantSupportAccess: has subjects:Create, subjects:Edit, enrollments:Manage, enrollments:Complete, identity:ManagePrincipals
         GetActions(policies["TenantSupportAccess"]).Should().Contain([
             "subjects:Create",
             "subjects:Edit",
             "enrollments:Manage",
+            "enrollments:Complete",
             "identity:ManagePrincipals"
         ]);
 

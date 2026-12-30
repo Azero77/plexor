@@ -7,6 +7,7 @@ using AlphaZero.API;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Documents.Domain.Models;
+using AlphaZero.Modules.Documents.IntegrationEvents;
 using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Infrastructure.Models;
@@ -16,6 +17,7 @@ using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Security;
 using Aspire.Shared;
 using FluentAssertions;
+using MassTransit;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -528,5 +530,109 @@ public sealed class DocumentsDeliverySecurityTests : IClassFixture<DocumentsDeli
         {
             guard.Overrides.TryRemove(tenantId, out _);
         }
+    }
+
+    [Fact]
+    public async Task DocumentExistsQuery_ReturnsAuthoritativeIsPublicFlag()
+    {
+        var tenantId = Guid.NewGuid();
+        var publicDoc = await SeedDocumentAsync(tenantId, "Public Syllabus", "pdf", isPublic: true);
+        var privateDoc = await SeedDocumentAsync(tenantId, "Private Notes", "pdf", isPublic: false);
+
+        using var scope = _factory.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IBus>();
+        var client = bus.CreateRequestClient<DocumentExistsQuery>(TimeSpan.FromSeconds(10));
+
+        var pubResp = await client.GetResponse<DocumentExistsResponse>(new DocumentExistsQuery(publicDoc.Id, tenantId));
+        pubResp.Message.Exists.Should().BeTrue();
+        pubResp.Message.IsPublic.Should().BeTrue();
+
+        var privResp = await client.GetResponse<DocumentExistsResponse>(new DocumentExistsQuery(privateDoc.Id, tenantId));
+        privResp.Message.Exists.Should().BeTrue();
+        privResp.Message.IsPublic.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetCourseDocumentDeliveryRequest_ReturnsOutputPrivateUrlWithTtlAndVariant_ForPrivateDoc()
+    {
+        var tenantId = Guid.NewGuid();
+        var docId = Guid.NewGuid();
+        var variantKey = $"documents/{tenantId}/{docId}/preview.pdf";
+        using (var seedScope = _factory.Services.CreateScope())
+        {
+            HeaderTenantProvider.FallbackTenantId = tenantId;
+            var db = seedScope.ServiceProvider.GetRequiredService<DocumentsDbContext>();
+            var doc = Document.Create(docId, tenantId, "Guide", "Desc", "pdf",
+                $"documents/{tenantId}/{docId}/source.pdf", 2048, null, isPublic: false, DateTime.UtcNow).Value;
+            doc.ProcessingCompleted($"{{\"Variants\": {{\"preview\": \"{variantKey}\"}}}}", DateTime.UtcNow);
+            db.Documents.Add(doc);
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IBus>();
+        var client = bus.CreateRequestClient<GetCourseDocumentDeliveryRequest>(TimeSpan.FromSeconds(10));
+
+        var before = DateTimeOffset.UtcNow;
+        var resp = await client.GetResponse<GetCourseDocumentDeliveryResponse>(
+            new GetCourseDocumentDeliveryRequest(tenantId, docId, "preview", 600));
+        var msg = resp.Message;
+
+        msg.Found.Should().BeTrue();
+        msg.IsPublic.Should().BeFalse();
+        msg.ErrorCode.Should().BeNull();
+        msg.FileName.Should().Be("Guide-preview.pdf");
+        msg.ContentType.Should().Be("application/pdf");
+        msg.FileSizeBytes.Should().Be(2048);
+        msg.DownloadUrl.Should().Contain("r2.test.local").And.Contain("test-private-bucket").And.Contain(variantKey);
+        msg.ExpiresAt.Should().NotBeNull();
+        msg.ExpiresAt!.Value.Should().BeCloseTo(before.AddSeconds(600), TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task GetCourseDocumentDeliveryRequest_ReturnsPublicCdnUrlWithoutExpiry_ForPublicDoc()
+    {
+        var tenantId = Guid.NewGuid();
+        var doc = await SeedDocumentAsync(tenantId, "Cover", "png", isPublic: true);
+
+        using var scope = _factory.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IBus>();
+        var client = bus.CreateRequestClient<GetCourseDocumentDeliveryRequest>(TimeSpan.FromSeconds(10));
+
+        var resp = await client.GetResponse<GetCourseDocumentDeliveryResponse>(
+            new GetCourseDocumentDeliveryRequest(tenantId, doc.Id, null, 600));
+        var msg = resp.Message;
+
+        msg.Found.Should().BeTrue();
+        msg.IsPublic.Should().BeTrue();
+        msg.ErrorCode.Should().BeNull();
+        msg.FileName.Should().Be("Cover.png");
+        msg.ContentType.Should().Be("image/png");
+        msg.FileSizeBytes.Should().Be(1024);
+        msg.DownloadUrl.Should().Be($"https://public-cdn.test.local/{doc.S3Key}");
+        msg.ExpiresAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetCourseDocumentDeliveryRequest_FailsClosed_OnCrossTenantMissingOrInvalidTtl()
+    {
+        var tenantId = Guid.NewGuid();
+        var doc = await SeedDocumentAsync(tenantId, "Private", "pdf", isPublic: false);
+
+        using var scope = _factory.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IBus>();
+        var client = bus.CreateRequestClient<GetCourseDocumentDeliveryRequest>(TimeSpan.FromSeconds(10));
+
+        var crossTenant = await client.GetResponse<GetCourseDocumentDeliveryResponse>(
+            new GetCourseDocumentDeliveryRequest(Guid.NewGuid(), doc.Id, null, 600));
+        crossTenant.Message.Found.Should().BeFalse();
+        crossTenant.Message.DownloadUrl.Should().BeNull();
+        crossTenant.Message.ErrorCode.Should().Be("Document.NotFound");
+
+        var invalidTtl = await client.GetResponse<GetCourseDocumentDeliveryResponse>(
+            new GetCourseDocumentDeliveryRequest(tenantId, doc.Id, null, 0));
+        invalidTtl.Message.Found.Should().BeTrue();
+        invalidTtl.Message.DownloadUrl.Should().BeNull();
+        invalidTtl.Message.ErrorCode.Should().Be("Document.InvalidTtl");
     }
 }

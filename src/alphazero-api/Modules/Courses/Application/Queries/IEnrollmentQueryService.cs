@@ -19,10 +19,6 @@ public interface IEnrollmentQueryService
     Task<bool> HasActiveEnrollmentAsync(Guid tenantId, Guid studentId, Guid courseId, DateTime nowUtc,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Document download eligibility (T13 / ADR-0017 D2.6): active enrollment in any course referencing the document.</summary>
-    Task<bool> HasActiveEnrollmentForDocumentAsync(Guid tenantId, Guid studentId, Guid documentId, DateTime nowUtc,
-        CancellationToken cancellationToken = default);
-
     /// <summary>Enrollment audit history (GET /courses/enrollments/{Id}/audit): newest first, paged, tenant-scoped.</summary>
     Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
         CancellationToken cancellationToken = default);

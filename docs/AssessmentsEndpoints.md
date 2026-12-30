@@ -19,7 +19,7 @@ Module registration (`AssessmentsModule.cs`):
 | PUT | `/assessments/{AssessmentId}/content` | Permission `assessments:Edit` on `az:assessment:{tid}:assessment/{AssessmentId}` | Add a new content version snapshot |
 | PATCH | `/assessments/{AssessmentId}/publish` | Permission `assessments:Publish` on `az:assessment:{tid}:assessment/{AssessmentId}` | Publish a `Draft` assessment (`Teacher`/`TenantCourseManager` only) |
 | PATCH | `/assessments/{AssessmentId}/archive` | Permission `assessments:Archive` on `az:assessment:{tid}:assessment/{AssessmentId}` | Archive a `Draft` or `Published` assessment (`Teacher`/`TenantCourseManager` only) |
-| POST | `/assessments/{AssessmentId}/submissions` | Permission `assessments:Submit` on `az:submission:{tid}:root` + `TenantUser` | Start or idempotently resume an MCQ submission (answer keys stripped) |
+| POST | `/learn/courses/{CourseId}/resources/{ResourceId}/submissions` | Permission `assessments:Submit` on `az:submission:{tid}:root` + `TenantUser` + Courses placement auth | Start or idempotently resume a placement-scoped MCQ submission (answer keys stripped, `PassingScoreSnapshot` frozen) |
 | GET | `/assessments/submissions` | Permission `assessments:ViewSubmissions` on assessment or tenant ARN | List non-in-progress submissions (staff, paginated, validated filters) |
 | GET | `/assessments/submissions/me` | Authenticated `TenantUser` (tenant-scoped) | List the authenticated student's own submissions (paginated, includes `InProgress`) |
 | GET | `/assessments/submissions/{SubmissionId}` | Owner `TenantUser` OR staff `assessments:ViewSubmissions` on parent assessment | Get submission detail (`correctChoiceId` revealed only when `Graded`) |
@@ -172,21 +172,23 @@ Module registration (`AssessmentsModule.cs`):
 
 ## Submissions
 
-### 8. Start or resume submission
+### 8. Start or resume submission *(replaces retired `POST /assessments/{AssessmentId}/submissions`)*
 
-- **Endpoint:** `POST /assessments/{AssessmentId:guid}/submissions`
+- **Endpoint:** `POST /learn/courses/{CourseId:guid}/resources/{ResourceId:guid}/submissions`
+- **Retired legacy route:** `POST /assessments/{AssessmentId}/submissions` is retired (ADR-0020); students must start attempts via the course placement route above.
 - **Class / file:** `StartSubmissionEndpoint` — `Presentation/Endpoints/Submissions/Start/StartSubmissionEndpoint.cs`
-- **Purpose:** Starts a new `InProgress` MCQ submission pinned to the assessment's `CurrentVersionId`, or idempotently returns the existing `InProgress` submission for `(tenantId, assessmentId, studentId)`. Retakes are allowed once no `InProgress` submission exists.
-- **Auth:** Permission `assessments:Submit` on `ResourceArn.ForServiceRoot("submission", tenantId)` (`az:submission:{tenantId}:root`) AND authenticated `TenantUser`.
+- **Purpose:** Authorizes the course placement via Courses (`AuthorizeCourseResourceRequest`), starts a new `InProgress` MCQ submission pinned to the assessment's `CurrentVersionId` and snapshotted `PassingScore`, or idempotently resumes the existing `InProgress` submission for `(tenantId, studentId, courseId, curriculumResourceId)`. Retakes are allowed once no `InProgress` submission exists.
+- **Auth:** Permission `assessments:Submit` on `ResourceArn.ForServiceRoot("submission", tenantId)` (`az:submission:{tenantId}:root`), authenticated `TenantUser`, plus Courses placement/enrollment verification.
 - **Response:**
-  - `201 Created` (new submission, `Location: /assessments/submissions/{submissionId}`)
-  - `200 OK` (existing `InProgress` submission resumed)
+  - `201 Created` (new submission, `Location: /assessments/submissions/{submissionId}`, `Cache-Control: no-store`)
+  - `200 OK` (existing `InProgress` submission resumed, `Cache-Control: no-store`)
   - Body: `{ submissionId, assessmentId, versionNumber, status: "InProgress", title, description?, content }` with `correctChoiceId`, `rubric`, and `aiHint` stripped from `content`.
 - **Notable errors:**
   - `400` — validation failure.
-  - `401` / `403` — unauthenticated, missing tenant, missing `assessments:Submit`, or non-`TenantUser` caller.
+  - `401` / `403` — unauthenticated, missing tenant, missing `assessments:Submit`, missing enrollment/permission, or non-`TenantUser` caller.
   - `404` — `Assessment.NotFound` (unpublished `Draft`/`Archived` assessments are masked as `404`).
-  - `409` — `Assessment.NoContent` if the assessment has no content version or items.
+  - `409` — `Assessment.NoContent` or `Assessment.NotPublished`.
+  - `503` — course resource authorization unavailable (fail-closed).
 
 ### 9. List submissions (staff)
 
@@ -253,7 +255,7 @@ Module registration (`AssessmentsModule.cs`):
   - `401` / `403` — unauthenticated, missing tenant, missing `assessments:Submit`, non-`TenantUser`, or cross-student (`Submission.Forbidden`).
   - `404` — `Submission.NotFound`; `Assessment.NotFound`.
   - `409` — `Submission.Status` ("Only in-progress submissions can be submitted.").
-- **Notes:** Students start submissions via `POST /assessments/{AssessmentId}/submissions`. `McqQuestionResolver` is the only registered `IQuestionResolver`; missing/unmatched answers score `0`.
+- **Notes:** Students start submissions via `POST /learn/courses/{CourseId}/resources/{ResourceId}/submissions`. `Submit` re-authorizes placement access via Courses before grading (denies mid-attempt suspension/expiry with `403`, leaving submission `InProgress`). `McqQuestionResolver` is the only registered `IQuestionResolver`; missing/unmatched answers score `0`.
 
 ---
 

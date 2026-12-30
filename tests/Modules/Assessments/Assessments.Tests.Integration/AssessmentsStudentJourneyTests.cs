@@ -398,6 +398,26 @@ public sealed class AssessmentsStudentJourneyTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LegacyFlatStartSubmissionRoute_ReturnsNotFound_ForStudents()
+    {
+        var teacher = CreateClientFor(_teacherId);
+        var student = CreateClientFor(_student1Id, authMethod: "TenantUser");
+
+        var createResp = await teacher.PostAsJsonAsync("/assessments", new
+        {
+            title = "Published Quiz",
+            type = "MCQ",
+            passingScore = 5,
+            initialContent = McqContent()
+        });
+        var assessmentId = (await createResp.Content.ReadFromJsonAsync<CreatedIdResponse>())!.Id;
+        await teacher.PatchAsync($"/assessments/{assessmentId}/publish", null);
+
+        var response = await student.PostAsync($"/assessments/{assessmentId}/submissions", null);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task ListSubmissions_AndMe_ValidatePagingAndStatus()
     {
         var teacher = CreateClientFor(_teacherId);

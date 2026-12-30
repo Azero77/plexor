@@ -140,34 +140,6 @@ public class UpsertCourseOverviewCommandValidatorTests : ValidatorTestBase
             .IsValid.Should().BeTrue();
 }
 
-public class IssuePlaybackTicketCommandValidatorTests : ValidatorTestBase
-{
-    [Fact]
-    public async Task Should_Fail_WhenCourseIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid())))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Fail_WhenSectionIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.Empty, Guid.NewGuid(), Guid.NewGuid())))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Fail_WhenItemIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty, Guid.NewGuid())))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Fail_WhenCurriculumResourceIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.Empty)))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Pass_WhenValid()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid())))
-            .IsValid.Should().BeTrue();
-}
-
 public class SyncResourceMetadataCommandValidatorTests : ValidatorTestBase
 {
     [Fact]

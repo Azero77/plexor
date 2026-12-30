@@ -29,8 +29,11 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (49 FastEndpoi
 | GET | `/courses/{CourseId}/readiness` | `courses:View` (course) | Publishing readiness |
 | GET | `/courses/{Id}/overview` | Anonymous / conditional `courses.overview:Manage` | Get course overview |
 | PUT | `/courses/{Id}/overview` | `courses.overview:Manage` (course) | Upsert course overview |
-| POST | `/courses/{CourseId}/access-tickets` | `courses:View` (course) | Issue stateful access ticket |
-| POST | `/courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` | `courses:View` (course) | Issue video playback ticket |
+| POST | `/courses/{CourseId}/access-tickets` | `courses:View` (course) | Issue stateful access ticket (dormant; superseded by `TenantUserPrincipalAssignment.ExpiresAt`, ADR-0021) |
+| GET | `/learn/courses/{CourseId}/resources/{ResourceId}` | Active enrollment + `courses:View` (`lesson`) | Composed learner resource read (video, document, assessment, article) |
+| GET | `/learn/courses/{CourseId}/resources/{ResourceId}/preview` | Anonymous (`Published` + `IsPreview`) | Public preview resource read (assessments rejected) |
+| POST | `/learn/courses/{CourseId}/resources/{ResourceId}/playback-ticket` | Active enrollment + `courses:View` (`lesson`) | Issue 120s placement-scoped video playback ticket |
+| POST | `/learn/courses/{CourseId}/resources/{ResourceId}/preview/playback-ticket` | Anonymous (`Published` + `IsPreview`) | Issue 120s anonymous preview video playback ticket |
 | POST | `/courses/{CourseId}/sections` | `courses:Edit` (course) | Add section |
 | PUT | `/courses/{CourseId}/sections/{SectionId}` | `courses:Edit` (course) | Rename section |
 | DELETE | `/courses/{CourseId}/sections/{SectionId}` | `courses:Edit` (course) | Soft-delete section |
@@ -164,13 +167,12 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (49 FastEndpoi
 - **Response:** `200 OK` `IssueAccessTicketResponse { string Ticket, int ExpiresInSeconds }` (TTL from `AccessTicketSettings.TtlSeconds`, default 7200).
 - **Errors:** `400`; `401` (missing identity); `403`; `404` `Enrollment.NotFound`; `409` `Enrollment.AccessWindowElapsed` (lazily marks expired), `Enrollment.Suspended`, `Enrollment.Expired`, `Enrollment.NotActive`, `Tenant.Required`.
 
-### 12. `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket`
-- **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/Items/IssuePlaybackTicket.cs` (`IssuePlaybackTicketEndpoint`)
-- **Purpose:** Issues a short-lived (120s) HMAC-signed playback ticket for a video curriculum resource. Enforces `courses:View` plus one indexed direct DB lookup on `(TenantId, UserId, CourseId)` confirming `Enrollment.Status == Active` and within access window for students (ADR-0017 D2.3). Staff holding `courses:Edit` or `courses:Approve` may preview without enrollment. Does **not** require `X-Access-Ticket`.
-- **Auth:** `courses:View` on `ResourceArn.ForCourse(tenantId, req.CourseId)`; caller authentication required.
-- **Input:** route `CourseId:guid`, `SectionId:guid`, `ItemId:guid`; request DTO `IssuePlaybackTicketRequest { Guid ResourceId, Guid CourseId, Guid SectionId, Guid ItemId }`.
-- **Response:** `200 OK` `IssuePlaybackTicketResponse { string Ticket, Guid VideoId, int ExpiresInSeconds }`.
-- **Errors:** `400` validation (`CourseId`/`SectionId`/`ItemId`/`ResourceId` non-empty) or `CurriculumItem.NoVideo`; `401`; `403` (missing `courses:View` or un-enrolled `Enrollment.Required`); `404` `CurriculumResource.NotFound` (including mismatched route `SectionId`/`ItemId`); `409` `Tenant.Required` / `Enrollment.Suspended` / `Enrollment.Expired` / `Enrollment.NotActive` / `Enrollment.AccessWindowElapsed`.
+### 12. Placement-addressed `/learn` & Public Preview endpoints *(replaces retired `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket`)*
+- **Retired legacy route:** `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` was retired in favor of the placement-addressed `/learn` routes below (ADR-0020).
+- **`GET /learn/courses/{CourseId}/resources/{ResourceId}`** (`GetLearnResourceEndpoint`, `Presentation/Learn/GetLearnResourceEndpoint.cs`): derives placement from `resourceId`, verifies active enrollment and `courses:View` on `ResourceArn.ForLesson`, and returns a type-discriminated `LearnResourceResponse` (sets `Cache-Control: no-store` when required). Errors: `401`, `403`, `404`, `409`, `503`.
+- **`GET /learn/courses/{CourseId}/resources/{ResourceId}/preview`** (`GetLearnResourcePreviewEndpoint`, `AllowAnonymous()`): serves published preview resources (`Course.Status == Published && resource.IsPreview == true`), rejects assessments, zero IAM/enrollment checks. Errors: `403`, `404`, `409`, `503`.
+- **`POST /learn/courses/{CourseId}/resources/{ResourceId}/playback-ticket`** (`IssueLearnPlaybackTicketEndpoint`): derives placement from `resourceId`, verifies active enrollment and `courses:View` on `ResourceArn.ForLesson`, mints a 120s stateless HMAC playback ticket (`Cache-Control: no-store`). Response: `IssuePlaybackTicketResponse { string Ticket, Guid VideoId, int ExpiresInSeconds }`. Errors: `400`, `401`, `403`, `404`, `409`.
+- **`POST /learn/courses/{CourseId}/resources/{ResourceId}/preview/playback-ticket`** (`IssuePreviewPlaybackTicketEndpoint`, `AllowAnonymous()`): mints a 120s preview playback ticket strictly for published preview video resources (`Cache-Control: no-store`). Errors: `400`, `403`, `404`, `409`.
 
 ---
 

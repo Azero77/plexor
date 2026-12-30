@@ -110,12 +110,15 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         var userId = Guid.NewGuid();
         var (courseId, sectionId, itemId, resourceId, videoId) = await CreatePublishedCourseWithVideoItem(tenantId);
         await SeedPublishedVideo(tenantId, videoId, "Lesson");
+        DbContext.Enrollments.Add(AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments.Enrollment
+            .Create(Guid.NewGuid(), tenantId, userId, courseId, DateTime.UtcNow.AddDays(30)).Value);
+        await DbContext.SaveChangesAsync();
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.ToString());
 
-        // Act 1: issue the playback ticket (Courses module)
-        var ticketResp = await Client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
+        // Act 1: issue the playback ticket (Courses module /learn route)
+        var ticketResp = await Client.PostAsync(
+            $"/learn/courses/{courseId}/resources/{resourceId}/playback-ticket",
+            content: null);
 
         // Assert 1
         // Assert
@@ -143,22 +146,18 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task IssueTicket_Should_Return404_WhenCurriculumItemDoesNotExist()
+    public async Task LegacyFlatPlaybackTicketRoute_Should_Return404()
     {
-        // Arrange
         var tenantId = Guid.NewGuid();
-        var (courseId, _, _, _, _) = await CreatePublishedCourseWithVideoItem(tenantId);
+        var (courseId, sectionId, itemId, resourceId, _) = await CreatePublishedCourseWithVideoItem(tenantId);
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
 
-        // Act
         var response = await Client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{Guid.NewGuid()}/items/{Guid.NewGuid()}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = Guid.NewGuid() });
+            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
+            new { CourseId = courseId, ResourceId = resourceId });
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound, $"body: {await response.Content.ReadAsStringAsync()}");
-        var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("CurriculumResource.NotFound");
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("CurriculumResource.NotFound");
     }
 
     [Fact]

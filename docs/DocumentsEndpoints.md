@@ -7,7 +7,7 @@ Authorization:
 - `api/documents...` routes are Minimal API endpoints with `AccessControl(permission, resourceArnResolver)` enforced by `MinimalApiAccessControlFilter` (bypassed only in Development/Testing when `Testing:BypassIAM=true`). All handlers rely on an active tenant from `ITenantProvider`; missing tenant returns `401` (`Tenant.NotFound`).
 - `GET /documents/{DocumentId}/download-url` is a FastEndpoints endpoint configured with `AllowAnonymous()` that authorizes inside the handler:
   - `IsPublic == true`: anonymous access allowed (tenant optional, resolved from the document).
-  - `IsPublic == false`: requires an authenticated caller with active tenant matching `document.TenantId`, holding either staff permission (`documents:View` or `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`) **or** an active enrollment in a course referencing that document (checked via `CheckActiveDocumentEnrollmentRequest` over MassTransit).
+  - `IsPublic == false`: requires an authenticated caller with active tenant matching `document.TenantId`, holding staff permission (`documents:View` on `ResourceArn.ForDocument(tenantId, DocumentId)`). Documents is decoupled from course enrollments; enrolled learners access private course documents exclusively via Courses `GET /learn/courses/{CourseId}/resources/{ResourceId}` (ADR-0020).
 
 Error conventions: Minimal API endpoints return the unified error body `{ status, title, errors: [{ code, description, type, metadata }] }` via `ToMinimalResult()`; FastEndpoints returns the same unified body via `SendErrorResponseAsync`, with `ProblemDetails` for framework binding/validation errors. Validation failures → `400`; unauthenticated / missing tenant → `401`; forbidden/missing permission → `403`; missing document → `404`.
 
@@ -19,7 +19,7 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 | GET | `/api/documents` | `documents:View` / tenant (staff-only) | List documents (optional file-type filter) |
 | GET | `/api/documents/{id:guid}` | `documents:View` / document | Get document details/metadata |
 | DELETE | `/api/documents/{id:guid}` | `documents:Delete` / document | Soft-delete a document |
-| GET | `/documents/{DocumentId}/download-url` | Public (`IsPublic=true`) or staff (`documents:View`/`content:read`) or active course enrollment (`IsPublic=false`) | Get CDN or pre-signed download URL |
+| GET | `/documents/{DocumentId}/download-url` | Public (`IsPublic=true`) or staff (`documents:View` on document) | Get CDN or pre-signed download URL (decoupled from enrollments; learners use `/learn`) |
 
 ## Scope Boundaries (ADR-0016)
 - **Batch upload deferred (D0.4):** There is no `/api/documents/upload/batch` endpoint in MVP. Clients upload multiple files by calling single-file `POST /api/documents/upload` per file.
@@ -109,7 +109,7 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 - **Purpose:** Resolves a CDN or pre-signed download URL for a document. Public documents (`IsPublic == true`) return `{DocumentPublicCdnDomain}/{key}` directly; private documents (`IsPublic == false`) return a pre-signed download URL (1-hour expiry).
 - **Auth:**
   - `IsPublic == true`: **anonymous allowed** (tenant optional; resolved from the document).
-  - `IsPublic == false`: requires authenticated caller with matching tenant AND either **staff permission** (`documents:View` or `content:read` on `ResourceArn.ForDocument(tenantId, DocumentId)`) **or** an **active enrollment** in a course referencing the document (checked via `CheckActiveDocumentEnrollmentRequest` in `Courses`; un-enrolled / other-course students receive `403`).
+  - `IsPublic == false`: requires authenticated caller with matching tenant AND **staff permission** (`documents:View` on `ResourceArn.ForDocument(tenantId, DocumentId)`). Decoupled from course enrollments (ADR-0020); enrolled learners receive private course document URLs via `GET /learn/courses/{CourseId}/resources/{ResourceId}` (which calls internal `GetCourseDocumentDeliveryRequest` serving `OutputPrivate` / public CDN delivery with `600s` TTL).
 - **Variant fallback & filename:**
   - `VariantName` is optional. When omitted, empty, or `original`, resolves `Metadata["Variants"]["original"]` when present and otherwise falls back to the document's source `S3Key`.
   - Download filename extension and `Content-Type` header override are derived from `doc.FileType` (e.g., `pdf` → `.pdf` / `application/pdf`; never hardcoded to `.webp`).

@@ -239,11 +239,11 @@ public class PlaybackTicketAndTenantAnalyticsTests : IClassFixture<RealIamEnroll
     }
 
     [Fact]
-    public async Task PlaybackTicket_ActiveEnrolledStudent_ShouldSucceed_WithoutAccessTicket()
+    public async Task LegacyFlatPlaybackTicketRoute_ShouldReturn404_UnderRealIam()
     {
         var tenantId = Guid.NewGuid();
         var studentId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, videoId) = await SeedCourseWithVideoAsync(tenantId);
+        var (courseId, sectionId, itemId, resourceId, _) = await SeedCourseWithVideoAsync(tenantId);
         await SeedEnrollmentAsync(tenantId, studentId, courseId, EnrollmentStatus.Active, DateTime.UtcNow.AddDays(30));
         await SeedStudentCourseViewPolicyAsync(tenantId, studentId, courseId);
 
@@ -251,113 +251,9 @@ public class PlaybackTicketAndTenantAnalyticsTests : IClassFixture<RealIamEnroll
 
         var response = await _client.PostAsJsonAsync(
             $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
+            new { CourseId = courseId, ResourceId = resourceId });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body: {await response.Content.ReadAsStringAsync()}");
-        var body = await response.Content.ReadFromJsonAsync<IssuePlaybackTicketResponse>();
-        body!.VideoId.Should().Be(videoId);
-        body.Ticket.Should().NotBeNullOrWhiteSpace();
-    }
-
-    [Theory]
-    [InlineData(EnrollmentStatus.Suspended)]
-    [InlineData(EnrollmentStatus.Expired)]
-    [InlineData(EnrollmentStatus.Inactive)]
-    public async Task PlaybackTicket_NonActiveStudent_ShouldBeRejected409_EvenWithUnexpiredAccessTicket(EnrollmentStatus status)
-    {
-        var tenantId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, _) = await SeedCourseWithVideoAsync(tenantId);
-        await SeedEnrollmentAsync(tenantId, studentId, courseId, status);
-        await SeedStudentCourseViewPolicyAsync(tenantId, studentId, courseId);
-        var ticket = MintUnexpiredAccessTicket(tenantId, studentId);
-
-        ActAs(tenantId, studentId, nameof(AuthenticationMethod.TenantUser), ticket);
-
-        var response = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, $"status {status}, body: {await response.Content.ReadAsStringAsync()}");
-    }
-
-    [Fact]
-    public async Task PlaybackTicket_ElapsedAccessWindow_ShouldBeRejected409_EvenWithUnexpiredAccessTicket()
-    {
-        var tenantId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, _) = await SeedCourseWithVideoAsync(tenantId);
-        await SeedEnrollmentAsync(tenantId, studentId, courseId, EnrollmentStatus.Active, DateTime.UtcNow.AddMinutes(-1));
-        await SeedStudentCourseViewPolicyAsync(tenantId, studentId, courseId);
-        var ticket = MintUnexpiredAccessTicket(tenantId, studentId);
-
-        ActAs(tenantId, studentId, nameof(AuthenticationMethod.TenantUser), ticket);
-
-        var response = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, $"body: {await response.Content.ReadAsStringAsync()}");
-    }
-
-    [Fact]
-    public async Task PlaybackTicket_UnEnrolledStudent_ShouldBeRejected403_EvenWithUnexpiredAccessTicket()
-    {
-        var tenantId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, _) = await SeedCourseWithVideoAsync(tenantId);
-        await SeedStudentCourseViewPolicyAsync(tenantId, studentId, courseId);
-        var ticket = MintUnexpiredAccessTicket(tenantId, studentId);
-
-        ActAs(tenantId, studentId, nameof(AuthenticationMethod.TenantUser), ticket);
-
-        var response = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"body: {await response.Content.ReadAsStringAsync()}");
-    }
-
-    [Theory]
-    [InlineData("courses:Edit")]
-    [InlineData("courses:Approve")]
-    public async Task PlaybackTicket_StaffWithEditOrApprove_ShouldSucceedWithoutEnrollment(string extraPermission)
-    {
-        var tenantId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, videoId) = await SeedCourseWithVideoAsync(tenantId);
-        var staffId = await SeedStaffWithActionsAsync(tenantId, "courses:View", extraPermission);
-
-        ActAs(tenantId, staffId, nameof(AuthenticationMethod.Principal));
-
-        var response = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, $"body: {await response.Content.ReadAsStringAsync()}");
-        var body = await response.Content.ReadFromJsonAsync<IssuePlaybackTicketResponse>();
-        body!.VideoId.Should().Be(videoId);
-    }
-
-    [Fact]
-    public async Task PlaybackTicket_MismatchedSectionOrItemId_ShouldReturn404()
-    {
-        var tenantId = Guid.NewGuid();
-        var studentId = Guid.NewGuid();
-        var (courseId, sectionId, itemId, resourceId, _) = await SeedCourseWithVideoAsync(tenantId);
-        await SeedEnrollmentAsync(tenantId, studentId, courseId, EnrollmentStatus.Active);
-        await SeedStudentCourseViewPolicyAsync(tenantId, studentId, courseId);
-
-        ActAs(tenantId, studentId, nameof(AuthenticationMethod.TenantUser));
-
-        var wrongSection = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{Guid.NewGuid()}/items/{itemId}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-        wrongSection.StatusCode.Should().Be(HttpStatusCode.NotFound);
-
-        var wrongItem = await _client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{Guid.NewGuid()}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
-        wrongItem.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]

@@ -32,27 +32,15 @@ This document describes the as-built architecture for course enrollment lifecycl
   - If the enrollment is `Suspended` or `Expired`: returns `409 Conflict`
   - If the enrollment is `Active`: mints an HMAC-SHA256 capability ticket with dedicated secret (`AccessTicket:Secret`) and short TTL (**5–15 minutes** recommended for stateless cross-module checks; ADR-0017 D2.3), containing `(tid, uid, eid, exp, iat, windowStart, windowEnd)`.
 
-### Video Playback Ticket Direct DB Enforcement (ADR-0017 D2.3)
-- `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` does **not** accept or require a stateless `X-Access-Ticket` (because a course-wide stateless ticket would let a canceled/refunded user script-mint fresh single-video CDN cookies until ticket expiry).
-- Instead, it enforces `courses:View` **plus** one indexed direct DB lookup on `(TenantId, UserId, CourseId)` confirming `Enrollment.Status == Active` and within access window (`AccessExpiresOn == null || AccessExpiresOn > UtcNow`) for students. Staff holding `courses:Edit` or `courses:Approve` may preview without enrollment.
-- Route `SectionId` and `ItemId` are validated against the requested `ResourceId` (`404` on mismatch).
-- Un-enrolled students receive `403 Enrollment.Required`; suspended, expired, inactive, or access-window-elapsed students receive `409 Conflict` immediately even if holding an unexpired `X-Access-Ticket`.
+### Video Playback Ticket Direct DB Enforcement (ADR-0020 / ADR-0017 D2.3)
+- The legacy flat route `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` is **retired** in favor of `POST /learn/courses/{CourseId}/resources/{ResourceId}/playback-ticket` (and anonymous `POST /learn/courses/{CourseId}/resources/{ResourceId}/preview/playback-ticket` for published preview videos).
+- The `/learn` playback-ticket route does **not** accept or require a stateless `X-Access-Ticket`.
+- Instead, it derives placement from `resourceId`, verifies active enrollment (`Enrollment.Status == Active` and within access window) and `courses:View` on `ResourceArn.ForLesson`, and mints a 120s HMAC-signed playback ticket (`Cache-Control: no-store`).
 
-### Stateless Edge Evaluation (`AccessTicketValid` Operator)
-- Reserved for future short-TTL (5–15 min) stateless cross-module checks via the `X-Access-Ticket` HTTP header.
-- Evaluator runs in Identity without database queries:
-  - Validates HMAC signature and ticket expiration (`exp`).
-  - Verifies actor binding (`uid == context.Id`, `tid == context.TenantId`).
-  - Evaluates whether current time falls within `[windowStart, windowEnd]`.
-- If the ticket window is elapsed, raises `PrincipalExpiredIntegrationEvent` (Identity's first cross-module event), consumed idempotently by Courses to transition the enrollment to `Expired`.
-
----
-
-## 4. Triple Expiry Architecture
-
-1. **Path A (Condition-driven):** The `AccessTicketValid` operator detects an expired window during request authorization and publishes `PrincipalExpiredIntegrationEvent`. Courses consumes the event idempotently and transitions the enrollment via `MarkExpired()`.
-2. **Path B (Stateful mint gate):** When a student requests a new ticket at `POST /courses/{courseId}/access-tickets`, Courses checks `AccessExpiresOn <= UtcNow`. If elapsed, it transitions the enrollment to `Expired` and rejects the mint request with `409 Conflict`.
-3. **Path C (Set-based sweep backstop):** A scheduled background worker (`EnrollmentExpiryWorker`) runs a single atomic PostgreSQL UPDATE with an SQL-encoded guard (`Status = 'Active' AND "AccessExpiresOn" <= @now RETURNING ...`) that updates enrollments, inserts audit rows via CTE, and bulk-publishes `EnrollmentExpiredIntegrationEvent`s without aggregate loads or N+1 queries.
+### Dormant `AccessTicketValid` Operator & Single Authoritative Assignment Clock (ADR-0021)
+- `AccessTicketValid` / `X-Access-Ticket` code is **left dormant** (reserved for potential future offline mobile playback); no seeded policy uses it, and `PrincipalExpiredIntegrationEvent` / background enrollment expiry sweeps are retired.
+- Time-bound access is enforced unconditionally by `TenantUserPrincipalAssignment.ExpiresAt` in Identity on every Tenant User evaluation (including after cache rehydration).
+- `Enrollment.AccessExpiresOn` remains a read-only display/analytics column (analytics refresh checks `AccessExpiresOn <= UtcNow`). Renewal is handled by delete-and-recreate of the assignment.
 
 ---
 

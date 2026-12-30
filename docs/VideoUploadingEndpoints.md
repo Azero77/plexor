@@ -70,9 +70,10 @@ Common notes:
 
 - **Endpoint class/file:** `CreatePlaybackSessionEndpoint` in `src/alphazero-api/Modules/VideoUploading/Presentation/Features/CreatePlaybackSession.cs` (FastEndpoints)
 - **Purpose:** Validates access to a published video and issues session data: a BFF master-manifest URL, a signed edge-capability cookie for Cloudflare CDN segment delivery, and dynamic watermark identity context.
-- **Auth/authorization:** No `AccessControl` metadata on the endpoint. Pre-request handler (`CreatePlaybackSessionPreRequestHandler`):
-  - If `ticket` supplied: verifies it and requires its `VideoId` to match (403 `Ticket.InvalidOrExpired` / `Ticket.VideoMismatch`); otherwise
-  - Requires authenticated context and evaluates `video:Stream` on `ResourceArn.ForCourseVideo(tenantId, videoId, courseId)` when `CourseId` is supplied, else `ResourceArn.ForVideo(tenantId, videoId)`.
+- **Auth/authorization:** No `AccessControl` metadata on the endpoint. Pre-request handler (`CreatePlaybackSessionPreRequestHandler` → `VideoStreamAuthorization`):
+  - If `ticket` supplied: verifies HMAC signature, expiration, and strict binding (`TenantId`, `UserId`, `VideoId`, and device `Fingerprint` when present); returns `403 Ticket.InvalidOrExpired` / `Ticket.VideoMismatch` on mismatch.
+  - Otherwise requires authenticated context and evaluates `video:Stream` strictly on `ResourceArn.ForVideo(tenantId, videoId)` (no caller-supplied `ForCourseVideo` grant without a ticket, ADR-0020).
+  - Edge capability cookie (`cf_video_token`) TTL is **15 minutes**.
   - The command handler itself also requires a non-null authenticated user context, returning 401 `Identity.Unauthorized` otherwise (so a ticket alone does not produce a session without authenticated identity).
 - **Request:** route `VideoId: Guid`; body `CreatePlaybackSessionRequest`:
   - `VideoId: Guid` (from route; must be non-empty)

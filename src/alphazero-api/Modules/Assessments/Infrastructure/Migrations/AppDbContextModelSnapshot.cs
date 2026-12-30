@@ -114,12 +114,28 @@ namespace AlphaZero.Modules.Assessments.Infrastructure.Migrations
                     b.Property<Guid>("AssessmentVersionId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("CourseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CurriculumItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CurriculumResourceId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("GradedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("PassingScoreSnapshot")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
 
                     b.Property<AssessmentSubmissionResponses>("Responses")
                         .IsRequired()
                         .HasColumnType("jsonb");
+
+                    b.Property<Guid>("SectionId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -141,7 +157,7 @@ namespace AlphaZero.Modules.Assessments.Infrastructure.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.HasIndex("StudentId", "AssessmentId");
+                    b.HasIndex("TenantId", "StudentId", "CourseId", "CurriculumResourceId");
 
                     b.ToTable("Submissions", "Assessments");
                 });

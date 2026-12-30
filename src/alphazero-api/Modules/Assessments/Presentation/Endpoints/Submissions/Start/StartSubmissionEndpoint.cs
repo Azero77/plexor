@@ -10,7 +10,8 @@ namespace AlphaZero.Modules.Assessments.Presentation.Endpoints.Submissions.Start
 
 public record StartSubmissionRequest
 {
-    public Guid AssessmentId { get; init; }
+    public Guid CourseId { get; init; }
+    public Guid ResourceId { get; init; }
 }
 
 public record StartSubmissionResponse(
@@ -26,15 +27,16 @@ public class StartSubmissionSummary : Summary<StartSubmissionEndpoint>
 {
     public StartSubmissionSummary()
     {
-        Summary = "Starts or resumes an MCQ assessment submission";
-        Description = "Creates an InProgress submission pinned to the assessment's current version with answer keys stripped (201), or returns an existing InProgress submission idempotently (200).";
+        Summary = "Starts or resumes an assessment submission for a course placement";
+        Description = "Authorizes the course placement via Courses, creates an InProgress submission pinned to the assessment's current version and PassingScore snapshot (201), or resumes an existing InProgress submission for the same placement (200).";
         Response<StartSubmissionResponse>(200, "Existing InProgress submission resumed");
         Response<StartSubmissionResponse>(201, "New InProgress submission created");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing assessments:Submit or not a TenantUser)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollment/permission or not a TenantUser)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Not found (Assessment.NotFound; unpublished assessments are masked as 404)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict (Assessment.NoContent)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict (Assessment.NoContent or Assessment.NotPublished)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(503, "Course resource authorization unavailable");
     }
 }
 
@@ -42,7 +44,7 @@ public class StartSubmissionEndpoint(AssessmentsModule module) : Endpoint<StartS
 {
     public override void Configure()
     {
-        Post("/assessments/{AssessmentId:guid}/submissions");
+        Post("/learn/courses/{CourseId:guid}/resources/{ResourceId:guid}/submissions");
         this.AccessControl("assessments:Submit", (_, tenantId) => ResourceArn.ForServiceRoot("submission", tenantId));
         Description(d => d.WithTags("Submissions").ClearDefaultAccepts());
         Summary(new StartSubmissionSummary());
@@ -57,12 +59,20 @@ public class StartSubmissionEndpoint(AssessmentsModule module) : Endpoint<StartS
             return;
         }
 
-        var result = await module.Send(new StartSubmissionCommand(req.AssessmentId, tenantUser.UserId), ct);
+        var authMethod = User.FindFirst(CustomClaimTypes.AuthMethod)?.Value ?? "TenantUser";
+        var result = await module.Send(
+            new StartSubmissionCommand(req.CourseId, req.ResourceId, tenantUser.UserId, authMethod),
+            ct);
         if (result.IsError)
         {
-            await this.SendErrorResponseAsync(result.Errors, ct);
+            int? statusOverride = result.FirstError.NumericType == StatusCodes.Status503ServiceUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : null;
+            await this.SendErrorResponseAsync(result.Errors, statusOverride, ct);
             return;
         }
+
+        HttpContext.Response.Headers.CacheControl = "no-store";
 
         var dto = result.Value;
         var response = new StartSubmissionResponse(

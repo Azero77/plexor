@@ -26,15 +26,53 @@ public class AssessmentSubmissionHandlersTests
 {
     private readonly IAssessmentRepository _assessmentRepository = Substitute.For<IAssessmentRepository>();
     private readonly ISubmissionRepository _submissionRepository = Substitute.For<ISubmissionRepository>();
+    private readonly ICourseResourceAuthorizationClient _courseResourceAuth = Substitute.For<ICourseResourceAuthorizationClient>();
     private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
     private readonly IPublishEndpoint _publishEndpoint = Substitute.For<IPublishEndpoint>();
     private readonly Guid _tenantId = Guid.NewGuid();
     private readonly Guid _studentId = Guid.NewGuid();
+    private readonly Guid _courseId = Guid.NewGuid();
+    private readonly Guid _sectionId = Guid.NewGuid();
+    private readonly Guid _itemId = Guid.NewGuid();
+    private readonly Guid _resourceId = Guid.NewGuid();
 
     public AssessmentSubmissionHandlersTests()
     {
         _tenantProvider.GetTenant().Returns(_tenantId);
     }
+
+    private void AllowCourseResource(Guid assessmentId, Guid? courseId = null, Guid? resourceId = null)
+    {
+        _courseResourceAuth.AuthorizeAsync(
+                _tenantId,
+                _studentId,
+                Arg.Any<string>(),
+                courseId ?? _courseId,
+                resourceId ?? _resourceId,
+                "assessment",
+                Arg.Any<CancellationToken>())
+            .Returns(new AuthorizeCourseResourceResult(
+                Allowed: true,
+                ErrorCode: null,
+                CourseAssetId: Guid.NewGuid(),
+                ExternalResourceId: assessmentId,
+                CanonicalResourceArn: $"az:assessment:{_tenantId:D}:assessment/{assessmentId:D}",
+                SectionId: _sectionId,
+                CurriculumItemId: _itemId));
+    }
+
+    private AssessmentSubmission CreateSubmission(Assessment assessment, decimal? passingScoreSnapshot = null, Guid? studentId = null, Guid? courseId = null, Guid? resourceId = null) =>
+        AssessmentSubmission.Create(
+            Guid.NewGuid(),
+            _tenantId,
+            assessment.Id,
+            assessment.CurrentVersionId!.Value,
+            studentId ?? _studentId,
+            courseId ?? _courseId,
+            _sectionId,
+            _itemId,
+            resourceId ?? _resourceId,
+            passingScoreSnapshot ?? assessment.PassingScore);
 
     private Assessment CreatePublishedMcqAssessment(decimal passingScore = 10m)
     {
@@ -72,16 +110,17 @@ public class AssessmentSubmissionHandlersTests
     }
 
     [Fact]
-    public async Task StartSubmission_CreatesInProgress_AndStripsAnswerKeysWithoutMutatingEntity()
+    public async Task StartSubmission_CreatesInProgress_WithPlacementAndPassingScoreSnapshot_AndStripsAnswerKeys()
     {
-        var assessment = CreatePublishedMcqAssessment();
-        _submissionRepository.GetInProgressAsync(_tenantId, assessment.Id, _studentId, Arg.Any<CancellationToken>())
+        var assessment = CreatePublishedMcqAssessment(passingScore: 7m);
+        AllowCourseResource(assessment.Id);
+        _submissionRepository.GetInProgressAsync(_tenantId, _studentId, _courseId, _resourceId, Arg.Any<CancellationToken>())
             .Returns((AssessmentSubmission?)null);
         _assessmentRepository.GetByIdWithCurrentVersionAsync(assessment.Id, Arg.Any<CancellationToken>())
             .Returns(assessment);
 
-        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _tenantProvider);
-        var result = await handler.Handle(new StartSubmissionCommand(assessment.Id, _studentId), CancellationToken.None);
+        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _courseResourceAuth, _tenantProvider);
+        var result = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
         result.Value.Created.Should().BeTrue();
@@ -108,27 +147,28 @@ public class AssessmentSubmissionHandlersTests
             s.AssessmentId == assessment.Id &&
             s.AssessmentVersionId == assessment.CurrentVersionId &&
             s.StudentId == _studentId &&
+            s.CourseId == _courseId &&
+            s.SectionId == _sectionId &&
+            s.CurriculumItemId == _itemId &&
+            s.CurriculumResourceId == _resourceId &&
+            s.PassingScoreSnapshot == 7m &&
             s.Status == SubmissionStatus.InProgress));
     }
 
     [Fact]
-    public async Task StartSubmission_ReturnsExistingInProgressIdempotently()
+    public async Task StartSubmission_ReturnsExistingInProgressIdempotently_ByPlacement()
     {
         var assessment = CreatePublishedMcqAssessment();
-        var existing = AssessmentSubmission.Create(
-            Guid.NewGuid(),
-            _tenantId,
-            assessment.Id,
-            assessment.CurrentVersionId!.Value,
-            _studentId);
+        AllowCourseResource(assessment.Id);
+        var existing = CreateSubmission(assessment);
 
-        _submissionRepository.GetInProgressAsync(_tenantId, assessment.Id, _studentId, Arg.Any<CancellationToken>())
+        _submissionRepository.GetInProgressAsync(_tenantId, _studentId, _courseId, _resourceId, Arg.Any<CancellationToken>())
             .Returns(existing);
         _assessmentRepository.GetByIdWithVersionAsync(assessment.Id, existing.AssessmentVersionId, Arg.Any<CancellationToken>())
             .Returns(assessment);
 
-        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _tenantProvider);
-        var result = await handler.Handle(new StartSubmissionCommand(assessment.Id, _studentId), CancellationToken.None);
+        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _courseResourceAuth, _tenantProvider);
+        var result = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
         result.Value.Created.Should().BeFalse();
@@ -138,28 +178,64 @@ public class AssessmentSubmissionHandlersTests
     }
 
     [Fact]
-    public async Task StartSubmission_MasksDraftAndArchivedAsNotFound()
+    public async Task StartSubmission_FailsClosedWith503_WhenCourseAuthorizationUnavailable()
+    {
+        _courseResourceAuth.AuthorizeAsync(
+                _tenantId,
+                _studentId,
+                "TenantUser",
+                _courseId,
+                _resourceId,
+                "assessment",
+                Arg.Any<CancellationToken>())
+            .Returns(Error.Custom(503, "CourseResource.AuthorizationUnavailable", "Unavailable"));
+
+        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _courseResourceAuth, _tenantProvider);
+        var result = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.NumericType.Should().Be(503);
+        result.FirstError.Code.Should().Be("CourseResource.AuthorizationUnavailable");
+        _submissionRepository.DidNotReceive().Add(Arg.Any<AssessmentSubmission>());
+    }
+
+    [Fact]
+    public async Task StartSubmission_MasksDraftAndArchivedAsNotFound_AndRejectsArchivedOnResume()
     {
         var draft = Assessment.Create(Guid.NewGuid(), _tenantId, "Draft", null, AssessmentType.MCQ, 5m).Value;
         var archived = CreatePublishedMcqAssessment();
+        var existingArchived = CreateSubmission(archived);
         archived.Archive();
 
-        _submissionRepository.GetInProgressAsync(_tenantId, Arg.Any<Guid>(), _studentId, Arg.Any<CancellationToken>())
+        _submissionRepository.GetInProgressAsync(_tenantId, _studentId, _courseId, _resourceId, Arg.Any<CancellationToken>())
             .Returns((AssessmentSubmission?)null);
         _assessmentRepository.GetByIdWithCurrentVersionAsync(draft.Id, Arg.Any<CancellationToken>()).Returns(draft);
         _assessmentRepository.GetByIdWithCurrentVersionAsync(archived.Id, Arg.Any<CancellationToken>()).Returns(archived);
 
-        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _tenantProvider);
+        var handler = new StartSubmissionCommandHandler(_assessmentRepository, _submissionRepository, _courseResourceAuth, _tenantProvider);
 
-        var draftResult = await handler.Handle(new StartSubmissionCommand(draft.Id, _studentId), CancellationToken.None);
+        AllowCourseResource(draft.Id);
+        var draftResult = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
         draftResult.IsError.Should().BeTrue();
         draftResult.FirstError.Type.Should().Be(ErrorType.NotFound);
         draftResult.FirstError.Code.Should().Be("Assessment.NotFound");
 
-        var archivedResult = await handler.Handle(new StartSubmissionCommand(archived.Id, _studentId), CancellationToken.None);
+        AllowCourseResource(archived.Id);
+        var archivedResult = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
         archivedResult.IsError.Should().BeTrue();
         archivedResult.FirstError.Type.Should().Be(ErrorType.NotFound);
         archivedResult.FirstError.Code.Should().Be("Assessment.NotFound");
+
+        // Resume when archived mid-attempt -> Conflict
+        _submissionRepository.GetInProgressAsync(_tenantId, _studentId, _courseId, _resourceId, Arg.Any<CancellationToken>())
+            .Returns(existingArchived);
+        _assessmentRepository.GetByIdWithVersionAsync(archived.Id, existingArchived.AssessmentVersionId, Arg.Any<CancellationToken>())
+            .Returns(archived);
+
+        var resumeArchived = await handler.Handle(new StartSubmissionCommand(_courseId, _resourceId, _studentId, "TenantUser"), CancellationToken.None);
+        resumeArchived.IsError.Should().BeTrue();
+        resumeArchived.FirstError.Type.Should().Be(ErrorType.Conflict);
+        resumeArchived.FirstError.Code.Should().Be("Assessment.NotPublished");
     }
 
     [Fact]
@@ -167,7 +243,7 @@ public class AssessmentSubmissionHandlersTests
     {
         var otherStudentId = Guid.NewGuid();
         var assessment = CreatePublishedMcqAssessment();
-        var submission = AssessmentSubmission.Create(Guid.NewGuid(), _tenantId, assessment.Id, assessment.CurrentVersionId!.Value, otherStudentId);
+        var submission = CreateSubmission(assessment, studentId: otherStudentId);
 
         _submissionRepository.GetByIdAsync(submission.Id, Arg.Any<CancellationToken>()).Returns(submission);
 
@@ -175,6 +251,7 @@ public class AssessmentSubmissionHandlersTests
             _submissionRepository,
             _assessmentRepository,
             new AssessmentGradingService([new McqQuestionResolver()]),
+            _courseResourceAuth,
             NullLogger<SubmitAssessmentCommandHandler>.Instance);
 
         var result = await handler.Handle(
@@ -187,11 +264,47 @@ public class AssessmentSubmissionHandlersTests
     }
 
     [Fact]
-    public async Task SubmitAssessment_ValidOwner_GradesAndReturnsPassed()
+    public async Task SubmitAssessment_ReauthorizesStoredPlacement_DeniesLeavingInProgress()
     {
         var assessment = CreatePublishedMcqAssessment(passingScore: 10m);
-        var submission = AssessmentSubmission.Create(Guid.NewGuid(), _tenantId, assessment.Id, assessment.CurrentVersionId!.Value, _studentId);
+        var submission = CreateSubmission(assessment);
 
+        _submissionRepository.GetByIdAsync(submission.Id, Arg.Any<CancellationToken>()).Returns(submission);
+        _courseResourceAuth.AuthorizeAsync(
+                _tenantId,
+                _studentId,
+                "TenantUser",
+                submission.CourseId,
+                submission.CurriculumResourceId,
+                "assessment",
+                Arg.Any<CancellationToken>())
+            .Returns(new AuthorizeCourseResourceResult(false, "Enrollment.Required", null, null, null, null, null));
+
+        var handler = new SubmitAssessmentCommandHandler(
+            _submissionRepository,
+            _assessmentRepository,
+            new AssessmentGradingService([new McqQuestionResolver()]),
+            _courseResourceAuth,
+            NullLogger<SubmitAssessmentCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new SubmitAssessmentCommand(submission.Id, _studentId, new AssessmentSubmissionResponses { Answers = new() { ["q1"] = "b" } }),
+            CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        submission.Status.Should().Be(SubmissionStatus.InProgress);
+        _submissionRepository.DidNotReceive().Update(Arg.Any<AssessmentSubmission>());
+    }
+
+    [Fact]
+    public async Task SubmitAssessment_RejectsArchivedMidAttempt_LeavingInProgress()
+    {
+        var assessment = CreatePublishedMcqAssessment(passingScore: 10m);
+        var submission = CreateSubmission(assessment);
+        assessment.Archive();
+
+        AllowCourseResource(assessment.Id);
         _submissionRepository.GetByIdAsync(submission.Id, Arg.Any<CancellationToken>()).Returns(submission);
         _assessmentRepository.GetByIdWithVersionAsync(assessment.Id, submission.AssessmentVersionId, Arg.Any<CancellationToken>()).Returns(assessment);
 
@@ -199,6 +312,36 @@ public class AssessmentSubmissionHandlersTests
             _submissionRepository,
             _assessmentRepository,
             new AssessmentGradingService([new McqQuestionResolver()]),
+            _courseResourceAuth,
+            NullLogger<SubmitAssessmentCommandHandler>.Instance);
+
+        var result = await handler.Handle(
+            new SubmitAssessmentCommand(submission.Id, _studentId, new AssessmentSubmissionResponses { Answers = new() { ["q1"] = "b" } }),
+            CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Conflict);
+        result.FirstError.Code.Should().Be("Assessment.NotPublished");
+        submission.Status.Should().Be(SubmissionStatus.InProgress);
+    }
+
+    [Fact]
+    public async Task SubmitAssessment_ValidOwner_GradesAgainstSnapshotEvenWhenPassingScoreChanges()
+    {
+        var assessment = CreatePublishedMcqAssessment(passingScore: 5m);
+        var submission = CreateSubmission(assessment, passingScoreSnapshot: 5m);
+        // Simulate teacher raising passing score after student started
+        assessment.UpdateInformation(assessment.Title, assessment.Description, 15m);
+
+        AllowCourseResource(assessment.Id);
+        _submissionRepository.GetByIdAsync(submission.Id, Arg.Any<CancellationToken>()).Returns(submission);
+        _assessmentRepository.GetByIdWithVersionAsync(assessment.Id, submission.AssessmentVersionId, Arg.Any<CancellationToken>()).Returns(assessment);
+
+        var handler = new SubmitAssessmentCommandHandler(
+            _submissionRepository,
+            _assessmentRepository,
+            new AssessmentGradingService([new McqQuestionResolver()]),
+            _courseResourceAuth,
             NullLogger<SubmitAssessmentCommandHandler>.Instance);
 
         var result = await handler.Handle(
@@ -224,9 +367,10 @@ public class AssessmentSubmissionHandlersTests
     }
 
     [Fact]
-    public async Task AssessmentGradingCompletedDomainEventHandler_PublishesEventWithEventIdAndTenantId()
+    public async Task AssessmentGradingCompletedDomainEventHandler_UsesPassingScoreSnapshot()
     {
-        var assessment = CreatePublishedMcqAssessment(passingScore: 8m);
+        // Current assessment passingScore is 20, but snapshot at start was 8 -> score 10 MUST pass
+        var assessment = CreatePublishedMcqAssessment(passingScore: 20m);
         _assessmentRepository.GetByIdAsync(assessment.Id, Arg.Any<CancellationToken>()).Returns(assessment);
 
         var handler = new AssessmentGradingCompletedDomainEventHandler(
@@ -235,7 +379,7 @@ public class AssessmentSubmissionHandlersTests
             NullLogger<AssessmentGradingCompletedDomainEventHandler>.Instance);
 
         var submissionId = Guid.NewGuid();
-        var domainEvent = new AssessmentGradingCompletedDomainEvent(submissionId, assessment.Id, _studentId, 10m);
+        var domainEvent = new AssessmentGradingCompletedDomainEvent(submissionId, assessment.Id, _studentId, 10m, passingScoreSnapshot: 8m);
         await handler.Handle(domainEvent, CancellationToken.None);
 
         await _publishEndpoint.Received(1).Publish(

@@ -58,12 +58,16 @@ public class SubmitAssessmentEndpoint : Endpoint<SubmitAssessmentRequest, Submit
             return;
         }
 
-        var command = new SubmitAssessmentCommand(req.SubmissionId, tenantUser.UserId, req.Responses!);
+        var authMethod = User.FindFirst(CustomClaimTypes.AuthMethod)?.Value ?? "TenantUser";
+        var command = new SubmitAssessmentCommand(req.SubmissionId, tenantUser.UserId, req.Responses!, authMethod);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)
         {
-            await this.SendErrorResponseAsync(result.Errors, ct);
+            int? statusOverride = result.FirstError.NumericType == StatusCodes.Status503ServiceUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : null;
+            await this.SendErrorResponseAsync(result.Errors, statusOverride, ct);
             return;
         }
 

@@ -25,6 +25,8 @@
     <ProjectReference Include="../../../../src/alphazero-api/Modules/Assessments/Application/Application.csproj" />
     <ProjectReference Include="../../../../src/alphazero-api/Modules/Assessments/Infrastructure/Infrastructure.csproj" />
     <ProjectReference Include="../../../../src/alphazero-api/Modules/Assessments/Presentation/Presentation.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Courses/Domain/Domain.csproj" />
+    <ProjectReference Include="../../../../src/alphazero-api/Modules/Courses/Infrastructure/Infrastructure.csproj" />
     <ProjectReference Include="../../../../src/alphazero-api/Modules/Identity/Domain/Domain.csproj" />
     <ProjectReference Include="../../../../src/alphazero-api/Modules/Identity/Infrastructure/Infrastructure.csproj" />
   </ItemGroup>

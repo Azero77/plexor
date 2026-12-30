@@ -13,7 +13,8 @@ public class AssignRoleFromSagaConsumer(IIdentityModule identityModule, ILogger<
         var command = new AssignPrincipalToUserCommand(
             context.Message.UserId,
             context.Message.PrincipalId,
-            context.Message.Course.ToString());
+            context.Message.Course.ToString(),
+            context.Message.ExpiresAt);
 
         var result = await identityModule.Send(command, context.CancellationToken);
 

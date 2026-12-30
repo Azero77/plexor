@@ -41,7 +41,8 @@ public class EnrollmentCreatedIntegrationEventConsumer : IConsumer<EnrollmentCre
         var command = new AssignPrincipalToUserCommand(
             msg.StudentId,
             principalId,
-            courseArn);
+            courseArn,
+            msg.ExpiresAt);
 
         var result = await _identityModule.Send(command, context.CancellationToken);
 

@@ -54,6 +54,7 @@ public class CourseAnalyticsRefreshService(
             JOIN "Courses"."Enrollements" e ON e."CourseId" = c."Id"
             CROSS JOIN LATERAL generate_series(0, GREATEST(length(c."ActiveItemsBitmask") - 1, 0)) AS gs(i)
             WHERE e."Status" != 'Expired'
+              AND (e."AccessExpiresOn" IS NULL OR e."AccessExpiresOn" > NOW())
               AND length(c."ActiveItemsBitmask") > 0
         ),
         student_progress AS (
@@ -82,7 +83,7 @@ public class CourseAnalyticsRefreshService(
                 COUNT(e."Id") AS total_enrollments,
                 COALESCE(SUM(sp.completion_percentage), 0.0) AS sum_of_completion_percentages
             FROM "Courses"."Courses" c
-            LEFT JOIN "Courses"."Enrollements" e ON e."CourseId" = c."Id" AND e."Status" != 'Expired'
+            LEFT JOIN "Courses"."Enrollements" e ON e."CourseId" = c."Id" AND e."Status" != 'Expired' AND (e."AccessExpiresOn" IS NULL OR e."AccessExpiresOn" > NOW())
             LEFT JOIN student_percentages sp ON sp."EnrollmentId" = e."Id"
             GROUP BY c."Id"
         ),

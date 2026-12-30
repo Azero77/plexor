@@ -14,10 +14,11 @@ public record AssignRoleFromSagaCommand(
     Guid CorrelationId,
     Guid UserId,
     ResourceArn Course,
-    Guid PrincipalId);
+    Guid PrincipalId,
+    DateTimeOffset? ExpiresAt = null);
 
 // Events published by consumers to notify the Saga
-public record EnrolledFromSagaEvent(Guid CorrelationId, Guid PrincipalId);
+public record EnrolledFromSagaEvent(Guid CorrelationId, Guid PrincipalId, DateTimeOffset? ExpiresAt = null);
 public record RoleAssignedFromSagaEvent(Guid CorrelationId);
 
 // Failure events

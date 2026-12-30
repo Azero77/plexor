@@ -294,6 +294,51 @@ public class PolicyEvaluatorServiceTests
 
         result.IsError.Should().BeFalse();
     }
+
+    [Fact]
+    public async Task Authorize_TenantUser_Should_Deny_WhenAssignmentIsExpired_EvenWhenPolicyOmitsExpiryCondition()
+    {
+        // Arrange
+        var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var clock = Substitute.For<IClock>();
+        clock.Now.Returns(now);
+
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var evaluationEngine = new PolicyEvaluationEngine(conditionEvaluator);
+        var strategy = new TenantUserAuthorizationStrategy(_assignmentRepository, evaluationEngine, clock);
+        var evaluator = new PolicyEvaluatorService([strategy]);
+
+        var user = TenantUser.Create(TenantId, "sub-exp", "ExpiredAli").Value;
+        var principal = Principal.Create(Guid.NewGuid(), "student-role", "hash", "Student", PrincipalType.Role, null, TenantId).Value;
+        principal.AddPolicy(new ManagedPolicy(Guid.NewGuid(), "View",
+        [
+            ManagedPolicyStatement.Create("S1", ["courses:View"], true).Value
+        ]));
+
+        var expiredAt = new DateTimeOffset(now.AddMinutes(-1), TimeSpan.Zero);
+        var assignment = TenantUserPrincipalAssignment.Create(
+            TenantId, user, principal, $"az:course:{TenantId}:course/101", now.AddDays(-1), expiredAt).Value;
+
+        _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
+            .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
+
+        // Act
+        var result = await evaluator.Authorize(new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),
+            Id = user.Id,
+            TenantId = TenantId,
+            RequiredPermission = "courses:View",
+            ResourcePath = "course/101",
+            ResourceType = "course"
+        });
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Access.Expired");
+    }
 }
 
 public class FakeHybridCache : HybridCache

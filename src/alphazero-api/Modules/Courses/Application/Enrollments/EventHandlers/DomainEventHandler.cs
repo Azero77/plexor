@@ -57,7 +57,8 @@ public class DomainEventHandler :
             notification.StudentId,
             notification.CourseId,
             notification.TenantId,
-            notification.CoursePlanPrincipalId
+            notification.CoursePlanPrincipalId,
+            notification.ExpiresAt
         ), cancellationToken);
     }
 

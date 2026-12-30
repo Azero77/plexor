@@ -35,6 +35,7 @@ public class TenantUserPrincipalAssignmentConfiguration : IEntityTypeConfigurati
             .IsRequired();
 
         builder.Property(a => a.TenantId).IsRequired();
+        builder.Property(a => a.ExpiresAt);
         
         builder.HasIndex("TenantUserId", "PrincipalId", "Resource").IsUnique();
     }

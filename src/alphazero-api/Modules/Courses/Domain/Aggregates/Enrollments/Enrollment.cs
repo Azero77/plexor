@@ -62,7 +62,10 @@ public class Enrollment : TenantOwnedAggregate
         if (courseId == Guid.Empty) return Error.Validation("Enrollment.CourseId", "CourseId is required.");
 
         var result = new Enrollment(id, tenantId, studentId, courseId, accessExpiresOn, coursePlanId);
-        result.AddDomainEvent(new EnrollmentCreatedDomainEvent(id, studentId, courseId, tenantId, coursePlanPrincipalId));
+        DateTimeOffset? expiresAt = accessExpiresOn is { } dt
+            ? new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc))
+            : null;
+        result.AddDomainEvent(new EnrollmentCreatedDomainEvent(id, studentId, courseId, tenantId, coursePlanPrincipalId, expiresAt));
         return result;
     }
 

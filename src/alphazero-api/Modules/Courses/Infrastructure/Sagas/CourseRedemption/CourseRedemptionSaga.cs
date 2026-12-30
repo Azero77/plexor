@@ -53,7 +53,8 @@ public class CourseRedemptionSaga : MassTransitStateMachine<CourseRedemptionStat
                     context.Saga.CorrelationId,
                     context.Saga.UserId,
                     ResourceArn.Create(context.Saga.CourseArn).Value,
-                    context.Message.PrincipalId))
+                    context.Message.PrincipalId,
+                    context.Message.ExpiresAt))
         );
 
         During(Authorizing,

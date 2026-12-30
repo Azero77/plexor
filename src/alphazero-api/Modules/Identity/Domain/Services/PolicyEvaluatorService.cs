@@ -84,13 +84,16 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
 {
     private readonly ITenantUserPrincipalAssignmentRepository _assignmentRepository;
     private readonly IPolicyEvaluationEngine _evaluationEngine;
+    private readonly IClock _clock;
 
     public TenantUserAuthorizationStrategy(
         ITenantUserPrincipalAssignmentRepository assignmentRepository,
-        IPolicyEvaluationEngine evaluationEngine)
+        IPolicyEvaluationEngine evaluationEngine,
+        IClock? clock = null)
     {
         _assignmentRepository = assignmentRepository;
         _evaluationEngine = evaluationEngine;
+        _clock = clock ?? new Clock();
     }
 
     public AuthenticationMethod Method => AuthenticationMethod.TenantUser;
@@ -110,6 +113,10 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
         if (assignment is null)
             return Error.Forbidden("Access.Denied", "No matching assignments found.");
 
+        var nowUtc = new DateTimeOffset(DateTime.SpecifyKind(_clock.Now, DateTimeKind.Utc));
+        if (assignment.ExpiresAt is { } expiresAt && nowUtc >= expiresAt)
+            return Error.Forbidden("Access.Expired", "The principal assignment has expired.");
+
         var statements = new List<PolicyStatement>();
         var assignmentTenantSegment = assignment.TenantId == Guid.Empty
             ? ResourceArn.GlobalTenant
@@ -127,7 +134,7 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
             statements.AddRange(statementsResult.Value);
         }
 
-        return await _evaluationEngine.Evaluate(statements, context, targetArn);
+        return await _evaluationEngine.Evaluate(statements, context with { AssignmentExpiresAt = assignment.ExpiresAt }, targetArn);
     }
 }
 

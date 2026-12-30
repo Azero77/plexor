@@ -24,7 +24,7 @@ public sealed class IssuePreviewPlaybackTicketCommandValidator : AbstractValidat
 }
 
 public sealed class IssuePreviewPlaybackTicketCommandHandler(
-    ICourseResourceQueryService courseResourceQueryService,
+    ICourseRepository courseRepository,
     IPlaybackTicketSigner ticketSigner,
     ITenantProvider tenantProvider,
     IDeviceProvider deviceProvider)
@@ -38,7 +38,7 @@ public sealed class IssuePreviewPlaybackTicketCommandHandler(
         if (!tenantId.HasValue || tenantId.Value == Guid.Empty)
             return Error.Forbidden("Tenant.Required", "Tenant context is required.");
 
-        var info = await courseResourceQueryService.GetResourceAuthorizationInfoAsync(
+        var info = await courseRepository.GetResourceAuthorizationInfoAsync(
             tenantId.Value, request.CourseId, request.ResourceId, cancellationToken);
         if (info is null)
             return Error.NotFound("CurriculumResource.NotFound", "Curriculum resource not found in course.");

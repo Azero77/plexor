@@ -11,6 +11,11 @@ public interface ICourseRepository : IRepository<Course>
 
     Task<bool> IsAssetInUseAsync(Guid courseAssetId, CancellationToken cancellationToken = default);
     Task<bool> IsPrincipalInUseAsync(Guid principalId, CancellationToken cancellationToken = default);
+    Task<CourseResourceAuthorizationInfoDto?> GetResourceAuthorizationInfoAsync(
+        Guid tenantId,
+        Guid courseId,
+        Guid curriculumResourceId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

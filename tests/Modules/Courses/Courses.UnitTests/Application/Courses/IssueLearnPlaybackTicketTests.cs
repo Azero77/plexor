@@ -16,7 +16,7 @@ namespace AlphaZero.Modules.Courses.UnitTests.Application.Courses;
 
 public class IssueLearnPlaybackTicketTests
 {
-    private readonly ICourseResourceQueryService _resourceQuery = Substitute.For<ICourseResourceQueryService>();
+    private readonly ICourseRepository _courseRepository = Substitute.For<ICourseRepository>();
     private readonly IEnrollmentRepository _enrollments = Substitute.For<IEnrollmentRepository>();
     private readonly IPolicyEvaluatorService _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
     private readonly IPlaybackTicketSigner _ticketSigner = Substitute.For<IPlaybackTicketSigner>();
@@ -61,7 +61,7 @@ public class IssueLearnPlaybackTicketTests
             ? ResourceArn.ForDocument(_tenantId, _videoId)
             : ResourceArn.ForVideo(_tenantId, _videoId);
 
-        _resourceQuery.GetResourceAuthorizationInfoAsync(_tenantId, _courseId, _resourceId, Arg.Any<CancellationToken>())
+        _courseRepository.GetResourceAuthorizationInfoAsync(_tenantId, _courseId, _resourceId, Arg.Any<CancellationToken>())
             .Returns(new CourseResourceAuthorizationInfoDto(
                 _resourceId, _itemId, _sectionId, _courseId, status,
                 _courseAssetId, _courseId, _tenantId, state, arn, type, isPreview));
@@ -72,7 +72,7 @@ public class IssueLearnPlaybackTicketTests
     {
         SetupResource();
         var handler = new IssueLearnPlaybackTicketCommandHandler(
-            _resourceQuery, _enrollments, _policyEvaluator, _ticketSigner, _tenantProvider, _authProvider, _deviceProvider);
+            _courseRepository, _enrollments, _policyEvaluator, _ticketSigner, _tenantProvider, _authProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssueLearnPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 
@@ -97,7 +97,7 @@ public class IssueLearnPlaybackTicketTests
         _enrollments.GetByStudentAndCourseAsync(_userId, _courseId, Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
         var handler = new IssueLearnPlaybackTicketCommandHandler(
-            _resourceQuery, _enrollments, _policyEvaluator, _ticketSigner, _tenantProvider, _authProvider, _deviceProvider);
+            _courseRepository, _enrollments, _policyEvaluator, _ticketSigner, _tenantProvider, _authProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssueLearnPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 
@@ -110,7 +110,7 @@ public class IssueLearnPlaybackTicketTests
     {
         SetupResource(status: CourseStatus.Published, type: ResourceType.Video, isPreview: true);
         var handler = new IssuePreviewPlaybackTicketCommandHandler(
-            _resourceQuery, _ticketSigner, _tenantProvider, _deviceProvider);
+            _courseRepository, _ticketSigner, _tenantProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssuePreviewPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 
@@ -126,7 +126,7 @@ public class IssueLearnPlaybackTicketTests
     {
         SetupResource(status: CourseStatus.Draft, type: ResourceType.Video, isPreview: true);
         var handler = new IssuePreviewPlaybackTicketCommandHandler(
-            _resourceQuery, _ticketSigner, _tenantProvider, _deviceProvider);
+            _courseRepository, _ticketSigner, _tenantProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssuePreviewPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 
@@ -139,7 +139,7 @@ public class IssueLearnPlaybackTicketTests
     {
         SetupResource(status: CourseStatus.Published, type: ResourceType.Video, isPreview: false);
         var handler = new IssuePreviewPlaybackTicketCommandHandler(
-            _resourceQuery, _ticketSigner, _tenantProvider, _deviceProvider);
+            _courseRepository, _ticketSigner, _tenantProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssuePreviewPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 
@@ -152,7 +152,7 @@ public class IssueLearnPlaybackTicketTests
     {
         SetupResource(status: CourseStatus.Published, type: ResourceType.Document, isPreview: true);
         var handler = new IssuePreviewPlaybackTicketCommandHandler(
-            _resourceQuery, _ticketSigner, _tenantProvider, _deviceProvider);
+            _courseRepository, _ticketSigner, _tenantProvider, _deviceProvider);
 
         var result = await handler.Handle(new IssuePreviewPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
 

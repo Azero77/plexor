@@ -28,6 +28,52 @@ public class CourseRepository : BaseRepository<AppDbContext, Course>, ICourseRep
         return await _context.CoursePlans
             .AnyAsync(p => p.PrincipalId == principalId, cancellationToken);
     }
+
+    public Task<CourseResourceAuthorizationInfoDto?> GetResourceAuthorizationInfoAsync(
+        Guid tenantId,
+        Guid courseId,
+        Guid curriculumResourceId,
+        CancellationToken cancellationToken = default) =>
+        QueryResourceAuthorizationInfoAsync(_context, tenantId, courseId, curriculumResourceId, cancellationToken);
+
+    internal static async Task<CourseResourceAuthorizationInfoDto?> QueryResourceAuthorizationInfoAsync(
+        AppDbContext context,
+        Guid tenantId,
+        Guid courseId,
+        Guid curriculumResourceId,
+        CancellationToken cancellationToken = default)
+    {
+        // Named tenant filter is bypassed so module-bus consumers work without ambient ITenantProvider;
+        // TenantId is explicitly scoped on Course and returned for CourseAsset validation.
+        var matchingResourceIds = context.Set<CurriculumResource>()
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .Where(r => r.Id == curriculumResourceId && r.CourseAssetId != null)
+            .Select(r => r.Id);
+
+        var query = from course in context.Courses.IgnoreQueryFilters([DbContstants.TenantFilter])
+                    where course.TenantId == tenantId && course.Id == courseId
+                    from section in course.Sections
+                    from item in section.Items
+                    from resource in item.Resources
+                    where matchingResourceIds.Contains(resource.Id)
+                    join asset in context.CourseAssets.IgnoreQueryFilters([DbContstants.TenantFilter])
+                        on resource.CourseAssetId equals asset.Id
+                    select new CourseResourceAuthorizationInfoDto(
+                        resource.Id,
+                        item.Id,
+                        section.Id,
+                        course.Id,
+                        course.Status,
+                        asset.Id,
+                        asset.CourseId,
+                        asset.TenantId,
+                        asset.State,
+                        asset.ResourceArn,
+                        resource.ResourceType,
+                        resource.IsPreview);
+
+        return await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+    }
 }
 
 public class CourseResourceQueryService : ICourseResourceQueryService
@@ -51,43 +97,12 @@ public class CourseResourceQueryService : ICourseResourceQueryService
         return await query.FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<CourseResourceAuthorizationInfoDto?> GetResourceAuthorizationInfoAsync(
+    public Task<CourseResourceAuthorizationInfoDto?> GetResourceAuthorizationInfoAsync(
         Guid tenantId,
         Guid courseId,
         Guid curriculumResourceId,
-        CancellationToken cancellationToken = default)
-    {
-        // Named tenant filter is bypassed so module-bus consumers work without ambient ITenantProvider;
-        // TenantId is explicitly scoped on Course and returned for CourseAsset validation.
-        var matchingResourceIds = _context.Set<CurriculumResource>()
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
-            .Where(r => r.Id == curriculumResourceId && r.CourseAssetId != null)
-            .Select(r => r.Id);
-
-        var query = from course in _context.Courses.IgnoreQueryFilters([DbContstants.TenantFilter])
-                    where course.TenantId == tenantId && course.Id == courseId
-                    from section in course.Sections
-                    from item in section.Items
-                    from resource in item.Resources
-                    where matchingResourceIds.Contains(resource.Id)
-                    join asset in _context.CourseAssets.IgnoreQueryFilters([DbContstants.TenantFilter])
-                        on resource.CourseAssetId equals asset.Id
-                    select new CourseResourceAuthorizationInfoDto(
-                        resource.Id,
-                        item.Id,
-                        section.Id,
-                        course.Id,
-                        course.Status,
-                        asset.Id,
-                        asset.CourseId,
-                        asset.TenantId,
-                        asset.State,
-                        asset.ResourceArn,
-                        resource.ResourceType,
-                        resource.IsPreview);
-
-        return await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        CourseRepository.QueryResourceAuthorizationInfoAsync(_context, tenantId, courseId, curriculumResourceId, cancellationToken);
 
     private IQueryable<CourseResourceDetailsDto> BuildResourceDetailsQuery(
         Guid courseId,

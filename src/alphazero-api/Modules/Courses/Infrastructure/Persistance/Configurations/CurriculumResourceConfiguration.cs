@@ -31,6 +31,10 @@ public class CurriculumResourceConfiguration : IEntityTypeConfiguration<Curricul
         builder.Property(r => r.CourseAssetId)
             .IsRequired(false);
 
+        builder.Property(r => r.IsPreview)
+            .IsRequired()
+            .HasDefaultValue(false);
+
         builder.HasOne<CourseAsset>()
             .WithMany()
             .HasForeignKey(r => r.CourseAssetId)
@@ -56,7 +60,7 @@ public class DocumentCurriculumResourceConfiguration : IEntityTypeConfiguration<
         builder.Ignore(d => d.DocUri);
         builder.Property(d => d.Title).HasMaxLength(256);
         builder.Property(d => d.DocumentType).HasMaxLength(50);
-        builder.Property(d => d.IsPublic);
+        builder.Property(d => d.IsPublic).HasDefaultValue(false);
         builder.Property(d => d.VariantName).HasMaxLength(100);
     }
 }
@@ -74,6 +78,5 @@ public class QuizCurriculumResourceConfiguration : IEntityTypeConfiguration<Asse
 {
     public void Configure(EntityTypeBuilder<AssessmentCurriculumResource> builder)
     {
-        builder.Property(q => q.PassingScore);
     }
 }

@@ -1,8 +1,10 @@
 using System.Text.Json;
+using AlphaZero.Modules.Courses.Application.Courses.Commands.Assets;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.Items;
 using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Shared.Domain;
+using ErrorOr;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -13,14 +15,32 @@ namespace AlphaZero.Modules.Courses.UnitTests.Application.Courses;
 public class CourseSectionItemHandlersTests
 {
     private readonly ICourseRepository _courseRepository;
+    private readonly ICourseAssetAttachValidator _attachValidator;
     private readonly ILogger<CourseSectionItemHandlers> _logger;
     private readonly CourseSectionItemHandlers _handler;
 
     public CourseSectionItemHandlersTests()
     {
         _courseRepository = Substitute.For<ICourseRepository>();
+        _attachValidator = Substitute.For<ICourseAssetAttachValidator>();
         _logger = Substitute.For<ILogger<CourseSectionItemHandlers>>();
-        _handler = new CourseSectionItemHandlers(_courseRepository, _logger);
+        _handler = new CourseSectionItemHandlers(_courseRepository, _attachValidator, _logger);
+
+        _attachValidator.ValidateAsync(
+                Arg.Any<Guid>(),
+                Arg.Any<Guid>(),
+                Arg.Any<bool>(),
+                Arg.Any<ResourceType?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(ci =>
+            {
+                var tenantId = Guid.NewGuid();
+                var assetId = ci.ArgAt<Guid>(1);
+                var courseId = ci.ArgAt<Guid>(0);
+                var asset = VideoCourseAsset.Create(assetId, tenantId, ResourceArn.ForVideo(tenantId, assetId), "Video", courseId).Value;
+                asset.MarkAvailable();
+                return new ValidatedCourseAssetAttachment(asset);
+            });
     }
 
     private void SetupQuery(Guid courseId, Course? course)
@@ -165,5 +185,42 @@ public class CourseSectionItemHandlersTests
         item.IsDeleted.Should().BeTrue();
 
         _courseRepository.Received(1).Update(course);
+    }
+
+    [Fact]
+    public async Task Create_Should_RejectAssessmentMarkedAsPreview()
+    {
+        var tenantId = Guid.NewGuid();
+        var course = Course.Create(Guid.NewGuid(), tenantId, "Title", "Desc", Guid.NewGuid()).Value;
+        course.AddSection("Section 1");
+        var sectionId = course.Sections.First().Id;
+        SetupQuery(course.Id, course);
+
+        var content = JsonDocument.Parse($@"[
+            {{ ""type"": ""assessment"", ""courseAssetId"": ""{Guid.NewGuid()}"", ""isPreview"": true }}
+        ]").RootElement;
+
+        var result = await _handler.Handle(
+            new CreateCourseSectionItemCommand(course.Id, sectionId, "Quiz", "Assessment", content),
+            CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("CurriculumResource.AssessmentCannotBePreview");
+    }
+
+    [Fact]
+    public void Parse_Should_IgnoreClientDocUri_AndDefaultIsPublicAndIsPreviewToFalse()
+    {
+        var assetId = Guid.NewGuid();
+        var content = JsonDocument.Parse($@"[
+            {{ ""type"": ""document"", ""courseAssetId"": ""{assetId}"", ""title"": ""Notes"", ""docUri"": ""doc://public/{assetId}?variantName=hacked"" }}
+        ]").RootElement;
+
+        var (resources, _) = CurriculumResourceParser.Parse("Document", content);
+
+        var doc = resources.Should().ContainSingle().Which.Should().BeOfType<DocumentCurriculumResource>().Subject;
+        doc.IsPublic.Should().BeFalse();
+        doc.IsPreview.Should().BeFalse();
+        doc.VariantName.Should().BeNull();
     }
 }

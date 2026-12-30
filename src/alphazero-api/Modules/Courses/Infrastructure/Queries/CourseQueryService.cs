@@ -236,7 +236,8 @@ public class CourseQueryService : ICourseQueryService
                             _context.Set<CourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => a.ResourceArn.Value).FirstOrDefault(),
                             r.ResourceType.ToString(),
                             r.Order,
-                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d)).ToList())).ToList())).ToList(),
+                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d,
+                            r.IsPreview)).ToList())).ToList())).ToList(),
                 course.TenantId))
             .FirstOrDefaultAsync(cancellationToken);
     }

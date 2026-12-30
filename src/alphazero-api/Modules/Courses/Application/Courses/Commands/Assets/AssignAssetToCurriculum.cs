@@ -14,7 +14,8 @@ public record AssignAssetToCurriculumCommand(
     Guid SectionId,
     Guid AssetId,
     string Title,
-    JsonElement? Metadata = null
+    JsonElement? Metadata = null,
+    bool IsPreview = false
 ) : ICommand<Guid>;
 
 public class AssignAssetToCurriculumCommandValidator : AbstractValidator<AssignAssetToCurriculumCommand>
@@ -32,28 +33,29 @@ public sealed class AssignAssetToCurriculumCommandHandler
     : IRequestHandler<AssignAssetToCurriculumCommand, ErrorOr<Guid>>
 {
     private readonly ICourseRepository _courseRepository;
-    private readonly IRepository<CourseAsset> _assetRepository;
+    private readonly ICourseAssetAttachValidator _attachValidator;
 
     public AssignAssetToCurriculumCommandHandler(
         ICourseRepository courseRepository,
-        IRepository<CourseAsset> assetRepository)
+        ICourseAssetAttachValidator attachValidator)
     {
         _courseRepository = courseRepository;
-        _assetRepository = assetRepository;
+        _attachValidator = attachValidator;
     }
 
     public async Task<ErrorOr<Guid>> Handle(
         AssignAssetToCurriculumCommand request, CancellationToken ct)
     {
-        var asset = await _assetRepository.GetById(request.AssetId, ct);
-        if (asset is null)
-            return Error.NotFound("CourseAsset.NotFound", "Course asset not found.");
+        var validation = await _attachValidator.ValidateAsync(
+            request.CourseId,
+            request.AssetId,
+            request.IsPreview,
+            expectedResourceType: null,
+            cancellationToken: ct);
+        if (validation.IsError)
+            return validation.Errors;
 
-        if (asset.CourseId != request.CourseId)
-            return Error.Forbidden("CourseAsset.WrongCourse", "Asset does not belong to this course.");
-
-        if (asset.State != CourseAssetState.Available)
-            return Error.Conflict("CourseAsset.NotReady", $"Cannot assign asset in state '{asset.State}'. Must be Available.");
+        var asset = validation.Value.Asset;
 
         var course = await _courseRepository.Query(request.CourseId)
             .WithSection(request.SectionId)
@@ -68,10 +70,16 @@ public sealed class AssignAssetToCurriculumCommandHandler
 
         CurriculumResource resource = asset.CourseAssetType switch
         {
-            CourseAssetType.Video => new VideoCurriculumResource(Guid.NewGuid(), 0, asset.Id),
-            CourseAssetType.Document => new DocumentCurriculumResource(Guid.NewGuid(), 0, request.Title, asset.Id),
-            CourseAssetType.Assessment => new AssessmentCurriculumResource(Guid.NewGuid(), 0, 70, asset.Id),
-            _ => new ArticleCurriculumResource(Guid.NewGuid(), 0, request.Metadata ?? default, asset.Id)
+            CourseAssetType.Video => new VideoCurriculumResource(Guid.NewGuid(), 0, asset.Id, isPreview: request.IsPreview),
+            CourseAssetType.Document => new DocumentCurriculumResource(
+                Guid.NewGuid(),
+                0,
+                request.Title,
+                asset.Id,
+                isPublic: validation.Value.DocumentIsPublic ?? false,
+                isPreview: request.IsPreview),
+            CourseAssetType.Assessment => new AssessmentCurriculumResource(Guid.NewGuid(), 0, asset.Id),
+            _ => new ArticleCurriculumResource(Guid.NewGuid(), 0, request.Metadata ?? default, asset.Id, isPreview: request.IsPreview)
         };
 
         ResourceType mainType = asset.CourseAssetType switch

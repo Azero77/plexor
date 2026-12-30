@@ -22,7 +22,8 @@ public record CourseViewResourceDto(
     string? ResourceArn,
     string Type,
     int Order,
-    double DurationSeconds);
+    double DurationSeconds,
+    bool IsPreview = false);
 
 public record CourseViewItemDto(
     Guid Id,
@@ -191,14 +192,14 @@ public sealed class GetCourseViewQueryHandler : IRequestHandler<GetCourseViewQue
     {
         if (callerStudentId == Guid.Empty)
         {
-            return (null, summary.Sections); // anonymous prospect: public shape, no overlay
+            return (null, ScrubInternalAssetIdentifiers(summary.Sections)); // anonymous prospect: scrubbed public shape
         }
 
         var enrollment = await _enrollmentQueryService.GetEnrollmentForCourseAsync(
             callerStudentId, summary.Id, cancellationToken);
         if (enrollment is null)
         {
-            return (null, summary.Sections); // admins/unenrolled callers: same shape, no overlay (#32)
+            return (null, ScrubInternalAssetIdentifiers(summary.Sections)); // admins/unenrolled callers: scrubbed public shape (#162)
         }
 
         var completedBitIndexes = enrollment.CompletedBitIndexes.ToHashSet();
@@ -225,4 +226,17 @@ public sealed class GetCourseViewQueryHandler : IRequestHandler<GetCourseViewQue
             enrollment.CompletionPercentage,
             completedItemIds), overlaidSections);
     }
+
+    private static List<CourseViewSectionDto> ScrubInternalAssetIdentifiers(List<CourseViewSectionDto> sections) =>
+        sections.Select(s => s with
+        {
+            Items = s.Items.Select(i => i with
+            {
+                Resources = i.Resources.Select(r => r with
+                {
+                    CourseAssetId = null,
+                    ResourceArn = null
+                }).ToList()
+            }).ToList()
+        }).ToList();
 }

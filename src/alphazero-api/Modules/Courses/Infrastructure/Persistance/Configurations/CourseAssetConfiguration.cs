@@ -34,7 +34,7 @@ public class CourseAssetConfiguration : IEntityTypeConfiguration<CourseAsset>
         builder.Property(a => a.UploadedUtcAt).IsRequired();
 
         builder.HasIndex(a => new { a.CourseId, a.State });
-        builder.HasIndex(a => a.ResourceArn).IsUnique();
+        builder.HasIndex(a => new { a.TenantId, a.CourseId, a.ResourceArn }).IsUnique();
 
         // Computed identity accessors are not persisted.
         builder.Ignore(a => a.ExternalResourceId);

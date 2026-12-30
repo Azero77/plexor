@@ -15,6 +15,7 @@ public record AssignAssetRequest
     public Guid SectionId { get; init; }
     public string Title { get; init; } = default!;
     public JsonElement? Metadata { get; init; }
+    public bool IsPreview { get; init; } = false;
 }
 
 public record AssignAssetResponse(Guid ItemId);
@@ -58,7 +59,8 @@ public class AssignAssetEndpoint : Endpoint<AssignAssetRequest, AssignAssetRespo
             req.SectionId,
             req.AssetId,
             req.Title,
-            req.Metadata);
+            req.Metadata,
+            req.IsPreview);
 
         var result = await _module.Send(command, ct);
 

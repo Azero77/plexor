@@ -104,6 +104,55 @@ public class CourseResourceQueryService : ICourseResourceQueryService
         CancellationToken cancellationToken = default) =>
         CourseRepository.QueryResourceAuthorizationInfoAsync(_context, tenantId, courseId, curriculumResourceId, cancellationToken);
 
+    public async Task<LearnResourceInfoDto?> GetLearnResourceInfoAsync(
+        Guid tenantId,
+        Guid courseId,
+        Guid curriculumResourceId,
+        CancellationToken cancellationToken = default)
+    {
+        var query = from course in _context.Courses.IgnoreQueryFilters([DbContstants.TenantFilter])
+                    where course.TenantId == tenantId && course.Id == courseId
+                    from section in course.Sections
+                    from item in section.Items
+                    from resource in item.Resources
+                    where resource.Id == curriculumResourceId
+                    join asset in _context.CourseAssets.IgnoreQueryFilters([DbContstants.TenantFilter])
+                        on resource.CourseAssetId equals (Guid?)asset.Id into assets
+                    from asset in assets.DefaultIfEmpty()
+                    select new { course.Id, course.Status, SectionId = section.Id, ItemId = item.Id, resource, asset };
+
+        var row = await query.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        if (row is null)
+            return null;
+
+        var videoAsset = row.asset as VideoCourseAsset;
+        var assessmentAsset = row.asset as AssessmentCourseAsset;
+        var videoResource = row.resource as VideoCurriculumResource;
+
+        double? durationSeconds = videoAsset is not null && videoAsset.Duration > TimeSpan.Zero
+            ? videoAsset.Duration.TotalSeconds
+            : videoResource?.DurationSeconds;
+
+        return new LearnResourceInfoDto(
+            CurriculumResourceId: row.resource.Id,
+            CurriculumItemId: row.ItemId,
+            SectionId: row.SectionId,
+            CourseId: row.Id,
+            CourseStatus: row.Status,
+            ResourceType: row.resource.ResourceType,
+            IsPreview: row.resource.IsPreview,
+            CourseAssetId: row.asset?.Id,
+            CourseAssetCourseId: row.asset?.CourseId,
+            CourseAssetTenantId: row.asset?.TenantId,
+            CourseAssetState: row.asset?.State,
+            ResourceArn: row.asset?.ResourceArn,
+            ArticleContent: (row.resource as ArticleCurriculumResource)?.TextContent,
+            DocumentVariantName: (row.resource as DocumentCurriculumResource)?.VariantName,
+            VideoDurationSeconds: durationSeconds,
+            VideoThumbnailUrl: videoAsset?.ThumbnailUrl,
+            AssessmentType: assessmentAsset?.Type);
+    }
+
     private IQueryable<CourseResourceDetailsDto> BuildResourceDetailsQuery(
         Guid courseId,
         System.Linq.Expressions.Expression<Func<CurriculumResource, bool>> resourceFilter)

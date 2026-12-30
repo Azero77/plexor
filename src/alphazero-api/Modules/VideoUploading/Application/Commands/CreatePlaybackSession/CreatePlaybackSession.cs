@@ -70,7 +70,6 @@ public class CreatePlaybackSessionQueryHandler : IRequestHandler<CreatePlaybackS
     private readonly ICloudflareCookieSigner _cookieSigner;
     private readonly IAuthorizationContextProvider _currentUserRepository;
     private readonly ITenantProvider _tenantProvider;
-    private readonly IPlaybackTicketSigner? _ticketSigner;
     private readonly ILogger<CreatePlaybackSessionQueryHandler> _logger;
 
     public CreatePlaybackSessionQueryHandler(
@@ -79,23 +78,11 @@ public class CreatePlaybackSessionQueryHandler : IRequestHandler<CreatePlaybackS
         IAuthorizationContextProvider currentUserRepository,
         ITenantProvider tenantProvider,
         ILogger<CreatePlaybackSessionQueryHandler> logger)
-        : this(videoRepository, cookieSigner, currentUserRepository, tenantProvider, null, logger)
-    {
-    }
-
-    public CreatePlaybackSessionQueryHandler(
-        IVideoRepository videoRepository,
-        ICloudflareCookieSigner cookieSigner,
-        IAuthorizationContextProvider currentUserRepository,
-        ITenantProvider tenantProvider,
-        IPlaybackTicketSigner? ticketSigner,
-        ILogger<CreatePlaybackSessionQueryHandler> logger)
     {
         _videoRepository = videoRepository;
         _cookieSigner = cookieSigner;
         _currentUserRepository = currentUserRepository;
         _tenantProvider = tenantProvider;
-        _ticketSigner = ticketSigner;
         _logger = logger;
     }
 

@@ -5,8 +5,6 @@ namespace AlphaZero.Shared.Security;
 public record PlaybackTicketPayload(
     [property: JsonPropertyName("tid")] Guid TenantId,
     [property: JsonPropertyName("uid")] Guid UserId,
-    [property: JsonPropertyName("cid")] Guid CourseId,
-    [property: JsonPropertyName("iid")] Guid ItemId,
     [property: JsonPropertyName("vid")] Guid VideoId,
     [property: JsonPropertyName("exp")] long Exp,
     [property: JsonPropertyName("fp")] string? Fingerprint = null)
@@ -23,8 +21,6 @@ public interface IPlaybackTicketSigner
     string GenerateTicket(
         Guid tenantId,
         Guid userId,
-        Guid courseId,
-        Guid itemId,
         Guid videoId,
         TimeSpan? ttl = null,
         string? fingerprint = null);

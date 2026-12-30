@@ -28,7 +28,7 @@ public class GetVideoKeyPreRequestHandler : IPreRequestHandler<GetVideoKeyQuery>
         AuthorizationContext? context,
         CancellationToken cancellationToken) =>
         VideoStreamAuthorization.AuthorizeAsync(
-            new VideoStreamAuthRequest(request.VideoId, request.Ticket, CourseId: null, context),
+            new VideoStreamAuthRequest(request.VideoId, request.Ticket, context),
             _ticketSigner,
             _resourceAuthorization,
             _tenantProvider,

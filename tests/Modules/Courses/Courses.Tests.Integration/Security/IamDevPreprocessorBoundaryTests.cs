@@ -146,7 +146,8 @@ public class IamDevPreprocessorBoundaryTests : IClassFixture<IamDevPreprocessorA
             assessmentsDb.Assessments.Add(assessment);
 
             var submission = AssessmentSubmission.Create(
-                Guid.NewGuid(), tenantId, assessment.Id, assessment.CurrentVersionId!.Value, ownerStudentId);
+                Guid.NewGuid(), tenantId, assessment.Id, assessment.CurrentVersionId!.Value, ownerStudentId,
+                course.Id, section.Id, item.Id, item.Resources.First().Id, assessment.PassingScore);
             assessmentsDb.Submissions.Add(submission);
             await assessmentsDb.SaveChangesAsync();
             submissionId = submission.Id;

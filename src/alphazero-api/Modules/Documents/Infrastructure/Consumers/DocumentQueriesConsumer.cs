@@ -1,34 +1,33 @@
+using AlphaZero.Modules.Documents.Application.Models;
+using AlphaZero.Modules.Documents.Application.Queries.GetDocumentDownloadUrl;
 using AlphaZero.Modules.Documents.Application.Services;
-using AlphaZero.Modules.Documents.Domain.Repositories;
+using AlphaZero.Modules.Documents.Infrastructure.Persistance;
 using AlphaZero.Modules.Documents.IntegrationEvents;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Database;
+using Aspire.Shared;
 using MassTransit;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AlphaZero.Modules.Documents.Infrastructure.Consumers;
 
-public class DocumentQueriesConsumer : 
+public class DocumentQueriesConsumer(
+    AppDbContext dbContext,
+    [FromKeyedServices(StorageType.OutputPrivate)] IDocumentStorageService outputPrivateStorageService,
+    AWSResources awsResources,
+    IClock clock) :
     IConsumer<DocumentExistsQuery>,
-    IConsumer<GetDocumentDownloadUrlQuery>
+    IConsumer<GetCourseDocumentDeliveryRequest>
 {
-    private readonly IDocumentRepository _documentRepository;
-    private readonly IDocumentStorageService _privateStorageService;
-    private readonly IDocumentStorageService _publicStorageService;
-
-    public DocumentQueriesConsumer(
-        IDocumentRepository documentRepository,
-        [Microsoft.Extensions.DependencyInjection.FromKeyedServices(AlphaZero.Modules.Documents.Application.Models.StorageType.InputPrivate)] IDocumentStorageService privateStorageService,
-        [Microsoft.Extensions.DependencyInjection.FromKeyedServices(AlphaZero.Modules.Documents.Application.Models.StorageType.InputPublic)] IDocumentStorageService publicStorageService)
-    {
-        _documentRepository = documentRepository;
-        _privateStorageService = privateStorageService;
-        _publicStorageService = publicStorageService;
-    }
-
     public async Task Consume(ConsumeContext<DocumentExistsQuery> context)
     {
-        var document = await _documentRepository.GetFirst(
-            d => d.Id == context.Message.DocumentId && d.TenantId == context.Message.TenantId);
+        var document = await dbContext.Documents
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == context.Message.DocumentId, context.CancellationToken);
 
-        if (document is null)
+        if (document is null || document.TenantId != context.Message.TenantId)
         {
             await context.RespondAsync(new DocumentNotFoundResponse(context.Message.DocumentId));
             return;
@@ -38,30 +37,107 @@ public class DocumentQueriesConsumer :
             true,
             document.Title,
             document.FileType,
-            document.FileSizeBytes));
+            document.FileSizeBytes,
+            document.IsPublic));
     }
 
-    public async Task Consume(ConsumeContext<GetDocumentDownloadUrlQuery> context)
+    public async Task Consume(ConsumeContext<GetCourseDocumentDeliveryRequest> context)
     {
-        var document = await _documentRepository.GetFirst(
-            d => d.Id == context.Message.DocumentId && d.TenantId == context.Message.TenantId);
+        var msg = context.Message;
+        var document = await dbContext.Documents
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == msg.DocumentId, context.CancellationToken);
 
-        if (document is null)
+        if (document is null || document.TenantId != msg.TenantId)
         {
-            await context.RespondAsync(new DocumentNotFoundResponse(context.Message.DocumentId));
+            await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+                Found: false,
+                IsPublic: false,
+                FileName: null,
+                ContentType: null,
+                FileSizeBytes: null,
+                DownloadUrl: null,
+                ExpiresAt: null,
+                ErrorCode: "Document.NotFound"));
             return;
         }
 
-        var storageService = document.IsPublic ? _publicStorageService : _privateStorageService;
+        var fileName = GetDocumentDownloadUrlQueryHandler.BuildDownloadFileName(
+            document.Title, document.FileType, msg.VariantName);
+        var contentType = GetDocumentDownloadUrlQueryHandler.ResolveContentType(document.FileType);
 
-        var downloadUrl = await storageService.GenerateDownloadPresignedUrlAsync(
-            document.S3Key,
-            $"{document.Title}.{document.FileType}",
-            TimeSpan.FromHours(1));
+        var key = document.GetVariantDownloadKey(msg.VariantName);
+        if (key.IsError)
+        {
+            await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+                Found: true,
+                IsPublic: document.IsPublic,
+                FileName: fileName,
+                ContentType: contentType,
+                FileSizeBytes: document.FileSizeBytes,
+                DownloadUrl: null,
+                ExpiresAt: null,
+                ErrorCode: key.FirstError.Code));
+            return;
+        }
 
-        await context.RespondAsync(new DocumentDownloadUrlResponse(
-            downloadUrl,
-            $"{document.Title}.{document.FileType}",
-            TimeSpan.FromHours(1)));
+        if (document.IsPublic)
+        {
+            var publicDomain = awsResources.DocumentPublicCdnDomain;
+            if (string.IsNullOrWhiteSpace(publicDomain))
+            {
+                await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+                    Found: true,
+                    IsPublic: true,
+                    FileName: fileName,
+                    ContentType: contentType,
+                    FileSizeBytes: document.FileSizeBytes,
+                    DownloadUrl: null,
+                    ExpiresAt: null,
+                    ErrorCode: "Document.Domain.NotFound"));
+                return;
+            }
+
+            await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+                Found: true,
+                IsPublic: true,
+                FileName: fileName,
+                ContentType: contentType,
+                FileSizeBytes: document.FileSizeBytes,
+                DownloadUrl: $"{publicDomain.TrimEnd('/')}/{key.Value.TrimStart('/')}",
+                ExpiresAt: null,
+                ErrorCode: null));
+            return;
+        }
+
+        if (msg.UrlTtlSeconds <= 0)
+        {
+            await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+                Found: true,
+                IsPublic: false,
+                FileName: fileName,
+                ContentType: contentType,
+                FileSizeBytes: document.FileSizeBytes,
+                DownloadUrl: null,
+                ExpiresAt: null,
+                ErrorCode: "Document.InvalidTtl"));
+            return;
+        }
+
+        var ttl = TimeSpan.FromSeconds(msg.UrlTtlSeconds);
+        var downloadUrl = await outputPrivateStorageService.GenerateDownloadPresignedUrlAsync(
+            key.Value, fileName, ttl, contentType);
+        var expiresAt = new DateTimeOffset(DateTime.SpecifyKind(clock.Now, DateTimeKind.Utc)).Add(ttl);
+
+        await context.RespondAsync(new GetCourseDocumentDeliveryResponse(
+            Found: true,
+            IsPublic: false,
+            FileName: fileName,
+            ContentType: contentType,
+            FileSizeBytes: document.FileSizeBytes,
+            DownloadUrl: downloadUrl,
+            ExpiresAt: expiresAt,
+            ErrorCode: null));
     }
 }

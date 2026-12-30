@@ -102,10 +102,6 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
             return new GetDocumentDownloadUrlResponse($"{publicDomain.TrimEnd('/')}/{key.Value.TrimStart('/')}");
         }
 
-        var privateDomain = _awsResources.DocumentPrivateCdnDomain;
-        if (string.IsNullOrWhiteSpace(privateDomain))
-            return Error.NotFound("Document.Domain.NotFound", "Domain is Not Supported For Now");
-
         var fileName = BuildDownloadFileName(document.Title, document.FileType, request.VariantName);
         var contentType = ResolveContentType(document.FileType);
         var downloadUrl = await _privateDocumentStorageService.GenerateDownloadPresignedUrlAsync(

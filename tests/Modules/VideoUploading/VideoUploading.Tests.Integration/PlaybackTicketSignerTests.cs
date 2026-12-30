@@ -30,13 +30,11 @@ public class PlaybackTicketSignerTests
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var itemId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
         var fingerprint = "fp-desktop-client-12345";
 
         // Act
-        var ticket = _signer.GenerateTicket(tenantId, userId, courseId, itemId, videoId, TimeSpan.FromSeconds(120), fingerprint);
+        var ticket = _signer.GenerateTicket(tenantId, userId, videoId, TimeSpan.FromSeconds(120), fingerprint);
 
         // Assert
         ticket.Should().NotBeNullOrWhiteSpace();
@@ -49,8 +47,6 @@ public class PlaybackTicketSignerTests
         payload.Should().NotBeNull();
         payload!.TenantId.Should().Be(tenantId);
         payload.UserId.Should().Be(userId);
-        payload.CourseId.Should().Be(courseId);
-        payload.ItemId.Should().Be(itemId);
         payload.VideoId.Should().Be(videoId);
         payload.Fingerprint.Should().Be(fingerprint);
         payload.Exp.Should().BeGreaterThan(DateTimeOffset.UtcNow.AddSeconds(110).ToUnixTimeSeconds());
@@ -65,8 +61,6 @@ public class PlaybackTicketSignerTests
         verifiedPayload.Should().NotBeNull();
         verifiedPayload!.TenantId.Should().Be(tenantId);
         verifiedPayload.UserId.Should().Be(userId);
-        verifiedPayload.CourseId.Should().Be(courseId);
-        verifiedPayload.ItemId.Should().Be(itemId);
         verifiedPayload.VideoId.Should().Be(videoId);
         verifiedPayload.Fingerprint.Should().Be(fingerprint);
     }
@@ -77,10 +71,8 @@ public class PlaybackTicketSignerTests
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var itemId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var ticket = _signer.GenerateTicket(tenantId, userId, courseId, itemId, videoId);
+        var ticket = _signer.GenerateTicket(tenantId, userId, videoId);
         var parts = ticket.Split('.');
 
         // Tamper with payload
@@ -102,10 +94,8 @@ public class PlaybackTicketSignerTests
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var itemId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var ticket = _signer.GenerateTicket(tenantId, userId, courseId, itemId, videoId);
+        var ticket = _signer.GenerateTicket(tenantId, userId, videoId);
         var parts = ticket.Split('.');
 
         // Invert first character of signature
@@ -128,13 +118,29 @@ public class PlaybackTicketSignerTests
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var itemId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var expiredTicket = _signer.GenerateTicket(tenantId, userId, courseId, itemId, videoId, ttl: TimeSpan.FromSeconds(-5));
+        var expiredTicket = _signer.GenerateTicket(tenantId, userId, videoId, ttl: TimeSpan.FromSeconds(-5));
 
         // Act
         var isValid = _signer.TryVerifyTicket(expiredTicket, out var payload, out var error);
+
+        // Assert
+        isValid.Should().BeFalse();
+        error.Should().Be("Ticket has expired.");
+        payload.Should().BeNull();
+    }
+
+    [Fact]
+    public void TryVerifyTicket_ShouldFail_WhenExpEqualsNow()
+    {
+        // Arrange: ttl=0 produces Exp == current unix second, which IsExpired treats as expired (now >= Exp)
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var videoId = Guid.NewGuid();
+        var ticketAtBoundary = _signer.GenerateTicket(tenantId, userId, videoId, ttl: TimeSpan.Zero);
+
+        // Act
+        var isValid = _signer.TryVerifyTicket(ticketAtBoundary, out var payload, out var error);
 
         // Assert
         isValid.Should().BeFalse();
@@ -153,10 +159,8 @@ public class PlaybackTicketSignerTests
 
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
-        var itemId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var ticket = _signer.GenerateTicket(tenantId, userId, courseId, itemId, videoId);
+        var ticket = _signer.GenerateTicket(tenantId, userId, videoId);
 
         // Act
         var isValid = otherSigner.TryVerifyTicket(ticket, out var payload, out var error);

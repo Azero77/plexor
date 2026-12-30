@@ -120,7 +120,7 @@ public class VideoSecurityUnitTests
         var evaluator = Substitute.For<IPolicyEvaluatorService>();
         var tenantProvider = Substitute.For<ITenantProvider>();
         var payload = new PlaybackTicketPayload(
-            _tenantId, _userId, _courseId, _itemId, _videoId,
+            _tenantId, _userId, _videoId,
             DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
         ticketSigner.TryVerifyTicket("valid.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())
@@ -131,10 +131,16 @@ public class VideoSecurityUnitTests
                 return true;
             });
 
+        var authContext = new AuthorizationContext
+        {
+            Id = _userId,
+            TenantId = _tenantId,
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
+        };
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
         var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
 
-        var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, "valid.ticket"), null, CancellationToken.None);
+        var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, "valid.ticket"), authContext, CancellationToken.None);
 
         result.IsError.Should().BeFalse();
         await evaluator.DidNotReceiveWithAnyArgs().Authorize(Arg.Any<AuthorizationContext>());
@@ -172,7 +178,7 @@ public class VideoSecurityUnitTests
         var evaluator = Substitute.For<IPolicyEvaluatorService>();
         var tenantProvider = Substitute.For<ITenantProvider>();
         var payload = new PlaybackTicketPayload(
-            _tenantId, _userId, _courseId, _itemId, Guid.NewGuid(),
+            _tenantId, _userId, Guid.NewGuid(),
             DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
         ticketSigner.TryVerifyTicket("other.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())

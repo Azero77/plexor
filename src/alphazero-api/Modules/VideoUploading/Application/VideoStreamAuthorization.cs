@@ -9,7 +9,6 @@ namespace AlphaZero.Modules.VideoUploading.Application;
 internal sealed record VideoStreamAuthRequest(
     Guid VideoId,
     string? Ticket,
-    Guid? CourseId,
     AuthorizationContext? Context);
 
 internal static class VideoStreamAuthorization
@@ -23,11 +22,26 @@ internal static class VideoStreamAuthorization
     {
         if (!string.IsNullOrWhiteSpace(request.Ticket))
         {
-            if (!ticketSigner.TryVerifyTicket(request.Ticket, out var payload, out var error))
+            if (!ticketSigner.TryVerifyTicket(request.Ticket, out var payload, out var error) || payload is null)
                 return Error.Forbidden("Ticket.InvalidOrExpired", error ?? "Playback ticket is invalid or expired.");
 
-            if (payload is null || payload.VideoId != request.VideoId)
+            if (payload.VideoId != request.VideoId)
                 return Error.Forbidden("Ticket.VideoMismatch", "Ticket video ID does not match the requested video.");
+
+            var expectedTenantId = request.Context?.TenantId ?? tenantProvider.GetTenant();
+            if (!expectedTenantId.HasValue || expectedTenantId.Value == Guid.Empty || payload.TenantId != expectedTenantId.Value)
+                return Error.Forbidden("Ticket.TenantMismatch", "Ticket tenant ID does not match the request tenant.");
+
+            if (request.Context is null || payload.UserId != request.Context.Id)
+                return Error.Forbidden("Ticket.UserMismatch", "Ticket user ID does not match the authenticated user.");
+
+            if (!string.IsNullOrWhiteSpace(payload.Fingerprint))
+            {
+                var requestDeviceId = request.Context.DeviceId;
+                if (string.IsNullOrWhiteSpace(requestDeviceId) ||
+                    !string.Equals(payload.Fingerprint, requestDeviceId.Trim(), StringComparison.Ordinal))
+                    return Error.Forbidden("Ticket.FingerprintMismatch", "Ticket device fingerprint does not match the request device.");
+            }
 
             return Result.Success;
         }
@@ -39,13 +53,9 @@ internal static class VideoStreamAuthorization
         if (tenantId is null || tenantId == Guid.Empty)
             return Error.Unauthorized("Identity.Unauthorized", "Tenant context missing.");
 
-        var arn = request.CourseId.HasValue
-            ? ResourceArn.ForCourseVideo(tenantId.Value, request.VideoId, request.CourseId.Value)
-            : ResourceArn.ForVideo(tenantId.Value, request.VideoId);
-
         var authResult = await resourceAuthorization.AuthorizeAsync(
             request.Context,
-            new PermissionRequirement(Permissions.Video.Stream.Name, arn),
+            new PermissionRequirement(Permissions.Video.Stream.Name, ResourceArn.ForVideo(tenantId.Value, request.VideoId)),
             cancellationToken);
         return authResult.IsError ? authResult.Errors : Result.Success;
     }

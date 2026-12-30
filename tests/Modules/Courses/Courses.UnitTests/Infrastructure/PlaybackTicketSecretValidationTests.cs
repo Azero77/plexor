@@ -43,7 +43,7 @@ public class PlaybackTicketSecretValidationTests
             .AddSharedInfrastructure(config, env)
             .BuildServiceProvider();
         var signer = provider.GetRequiredService<IPlaybackTicketSigner>();
-        var ticket = signer.GenerateTicket(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var ticket = signer.GenerateTicket(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         signer.TryVerifyTicket(ticket, out _, out var error).Should().BeTrue($"dev secret is still acceptable in Development (error: {error})");
     }
 

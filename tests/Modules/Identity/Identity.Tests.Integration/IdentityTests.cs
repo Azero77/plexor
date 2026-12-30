@@ -147,17 +147,18 @@ public class IdentityTests : BaseIntegrationTest
         };
 
         var module = Resolve<AlphaZero.Modules.Identity.Application.IIdentityModule>();
+        using var _ = Resolve<AlphaZero.Shared.Infrastructure.Tenats.IAmbientTenantContext>().Push(tenantId);
 
         // 1. Active (future ExpiresAt) -> Allow
         var active = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
             user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddMinutes(30)));
-        active.IsError.Should().BeFalse();
+        active.IsError.Should().BeFalse(active.IsError ? $"{active.FirstError.Code}: {active.FirstError.Description}" : "");
         (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
 
         // 2. Expired (re-grant with past ExpiresAt via delete-and-recreate) -> Deny
         var expired = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
             user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddMinutes(-5)));
-        expired.IsError.Should().BeFalse();
+        expired.IsError.Should().BeFalse(expired.IsError ? $"{expired.FirstError.Code}: {expired.FirstError.Description}" : "");
         expired.Value.Should().NotBe(active.Value);
         var expiredEval = await evaluator.Authorize(BuildCtx());
         expiredEval.IsError.Should().BeTrue();
@@ -166,14 +167,14 @@ public class IdentityTests : BaseIntegrationTest
         // 3. Renewed (re-grant with future ExpiresAt) -> Allow again
         var renewed = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
             user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddDays(30)));
-        renewed.IsError.Should().BeFalse();
+        renewed.IsError.Should().BeFalse(renewed.IsError ? $"{renewed.FirstError.Code}: {renewed.FirstError.Description}" : "");
         renewed.Value.Should().NotBe(expired.Value);
         (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
 
         // 4. Unlimited (re-grant with null ExpiresAt) -> Allow
         var unlimited = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
             user.Id, principal.Id, courseArn, null));
-        unlimited.IsError.Should().BeFalse();
+        unlimited.IsError.Should().BeFalse(unlimited.IsError ? $"{unlimited.FirstError.Code}: {unlimited.FirstError.Description}" : "");
         (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
     }
 }

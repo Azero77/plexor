@@ -29,13 +29,16 @@ public static class DependencyInjection
     {
         DatabaseSettings dbSettings = DatabaseSettings.GetDatabaseSettings(configuration);
 
-        services.AddDbContext<AppDbContext>(opts =>
+        services.AddDbContext<AppDbContext>((sp, opts) =>
         {
             opts.UseNpgsql(dbSettings.ConnectionString, h =>
             {
                 h.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName);
                 h.MigrationsHistoryTable("__IdentityMigrationHistory");
             });
+            opts.AddInterceptors(
+                sp.GetRequiredService<EvictionSaveChangesInterceptor>(),
+                sp.GetRequiredService<EvictionTransactionInterceptor>());
             opts.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning));
         });
 

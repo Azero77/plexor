@@ -110,11 +110,13 @@ public sealed class AllowAllTenantLifecycleGuard : AlphaZero.Shared.Authorizatio
 public class TestTenantProvider : ITenantProvider
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
+    private readonly IAmbientTenantContext _ambientTenant;
     public Guid? CurrentTenantId { get; set; }
 
-    public TestTenantProvider(IHttpContextAccessor httpContextAccessor)
+    public TestTenantProvider(IHttpContextAccessor httpContextAccessor, IAmbientTenantContext ambientTenant)
     {
         _httpContextAccessor = httpContextAccessor;
+        _ambientTenant = ambientTenant;
     }
 
     public Guid? GetTenant()
@@ -128,6 +130,6 @@ public class TestTenantProvider : ITenantProvider
             }
         }
 
-        return CurrentTenantId;
+        return CurrentTenantId ?? _ambientTenant.TenantId;
     }
 }

@@ -416,6 +416,27 @@ public class GetDocumentDownloadUrlTests
     }
 
     [Fact]
+    public async Task Handle_PrivateDocument_Succeeds_WhenDocumentPrivateCdnDomainIsEmpty()
+    {
+        var tenantId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var s3Key = $"documents/{tenantId}/{documentId}/doc.pdf";
+        _tenantProvider.GetTenant().Returns(tenantId);
+        _awsResources.DocumentPrivateCdnDomain = null;
+
+        var document = Document.Create(documentId, tenantId, "Doc", null, "pdf", s3Key, 1024, null, false, DateTime.UtcNow).Value;
+        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
+            .Returns(document);
+        _documentStorageService.GenerateDownloadPresignedUrlAsync(s3Key, "Doc.pdf", Arg.Any<TimeSpan>(), "application/pdf")
+            .Returns("https://r2.cloudflare.com/doc.pdf?sig=staff");
+
+        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Url.Should().Be("https://r2.cloudflare.com/doc.pdf?sig=staff");
+    }
+
+    [Fact]
     public async Task Handle_PublicDocument_SkipsAuthAndLifecycleChecks()
     {
         var tenantId = Guid.NewGuid();

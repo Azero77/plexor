@@ -92,7 +92,7 @@ public class IssuePlaybackTicketCommandHandlerTests
         SetupValidVideoDetails();
 
         _ticketSigner.GenerateTicket(
-                _tenantId, _userId, _courseId, _itemId, _externalVideoId, Arg.Any<TimeSpan?>(), Arg.Any<string?>())
+                _tenantId, _userId, _externalVideoId, Arg.Any<TimeSpan?>(), Arg.Any<string?>())
             .Returns("valid.playback.ticket");
 
         var command = new IssuePlaybackTicketCommand(_courseId, _sectionId, _itemId, _curriculumResourceId);
@@ -112,7 +112,7 @@ public class IssuePlaybackTicketCommandHandlerTests
         SetupValidVideoDetails();
 
         _ticketSigner.GenerateTicket(
-                Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
+                Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
                 Arg.Any<TimeSpan?>(), Arg.Any<string?>())
             .Returns("ticket");
 
@@ -123,8 +123,6 @@ public class IssuePlaybackTicketCommandHandlerTests
         _ = _ticketSigner.Received().GenerateTicket(
             _tenantId,
             _userId,
-            _courseId,
-            _itemId,
             _externalVideoId,
             Arg.Any<TimeSpan?>(),
             Arg.Any<string?>());
@@ -137,7 +135,7 @@ public class IssuePlaybackTicketCommandHandlerTests
         _enrollmentRepository.GetByStudentAndCourseAsync(_userId, _courseId, Arg.Any<CancellationToken>())
             .Returns((Enrollment?)null);
         _ticketSigner.GenerateTicket(
-                Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
+                Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(),
                 Arg.Any<TimeSpan?>(), Arg.Any<string?>())
             .Returns("staff.preview.ticket");
 

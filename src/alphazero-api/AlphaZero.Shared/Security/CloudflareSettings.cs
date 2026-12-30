@@ -16,9 +16,9 @@ public class CloudflareSettings
     public string? CookieDomain { get; set; } = null;
 
     /// <summary>
-    /// Default token validity in hours. Default: 4 hours.
+    /// Default token validity in hours. Default: 0.25 hours (15 minutes).
     /// </summary>
-    public double TokenTtlHours { get; set; } = 4.0;
+    public double TokenTtlHours { get; set; } = 0.25;
 
     /// <summary>
     /// Whether edge capability cookies require the Secure flag. Default: true.

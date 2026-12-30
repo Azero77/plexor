@@ -314,12 +314,16 @@ public sealed class VideoSecurityIntegrationTests : IClassFixture<VideoSecurityA
         var anonResp = await anonClient.GetAsync($"/api/video/{videoId}");
         anonResp.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
 
+        var studentId = Guid.NewGuid();
+        var deviceId = "device-fp-1";
         using var scope = _factory.Services.CreateScope();
         var signer = scope.ServiceProvider.GetRequiredService<IPlaybackTicketSigner>();
         var ticket = signer.GenerateTicket(
-            tenantId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), videoId, TimeSpan.FromMinutes(5));
+            tenantId, studentId, videoId, TimeSpan.FromMinutes(5), deviceId);
 
-        var ticketResp = await anonClient.GetAsync($"/api/video/{videoId}?ticket={Uri.EscapeDataString(ticket)}");
+        var studentClient = CreateActorClient(tenantId, studentId);
+        studentClient.DefaultRequestHeaders.Add("X-Device-Id", deviceId);
+        var ticketResp = await studentClient.GetAsync($"/api/video/{videoId}?ticket={Uri.EscapeDataString(ticket)}");
         ticketResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await ticketResp.Content.ReadFromJsonAsync<AlphaZero.Modules.VideoUploading.Application.Streaming.Queries.StreamingInfoResponseDTO>();
         body.Should().NotBeNull();

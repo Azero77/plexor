@@ -79,6 +79,22 @@ The event that asks Courses to grant access for a completed Purchase through its
 **Course Plan**:
 A purchasable tier of a course: it names the tier and defines the access window (no window means indefinite access).
 
+**Course Asset**:
+A course-scoped reference to an underlying media or content resource (such as a Video, Document, or Assessment), allowing the same resource to be reused across multiple courses in an Academy without re-uploading.
+_Avoid_: attachment, media copy
+
+**Placement**:
+The position of a curriculum resource inside a specific course, independent of the underlying asset's own identity. Learners address content by placement rather than by underlying asset identity.
+_Avoid_: flat asset id, direct link
+
+**Public Preview**:
+Anonymous, enrollment-free access to a single curriculum resource explicitly marked as previewable inside a published course, independent of storage visibility.
+_Avoid_: public bucket, free tier
+
+**Assignment Expiry**:
+The frozen point in time after which a Tenant User's assigned managed Role principal ceases to grant access, computed from the granting source's access window at grant time (no expiry means indefinite access).
+_Avoid_: principal expiry, enrollment clock
+
 **Price Catalog**:
 The payments-module-owned record of what each sellable costs.
 _Avoid_: price book, product table, pricing table

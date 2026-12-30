@@ -73,6 +73,8 @@ Per ADR-0016 P1, Keycloak owns Global/`TenantUser` authentication and passwords;
 - Integration tests must include real-IAM (`Testing:BypassIAM=false`) coverage for both a `TenantUser` student and a `TenantAdmin` principal.
 
 ### D2.3 — Plan creation & video `playback-ticket` enforcement (Option B + direct DB check)
+> **Amended by ADR-0020 & ADR-0021 (2026-12-30):** The student playback-ticket route moves to `POST /learn/courses/{courseId}/resources/{resourceId}/playback-ticket` (plus anonymous `.../preview/playback-ticket`), `VideoStreamAuthorization` validates `TenantId`/`UserId`/`VideoId`/`Fingerprint` (dropping `CourseId`/`ItemId` and caller-supplied `ForCourseVideo`), `cf_video_token` default TTL drops from 4h to 15 min, and `AccessTicketValid` / `X-Access-Ticket` is dormant/obsolete for online access (superseded by `TenantUserPrincipalAssignment.ExpiresAt`).
+
 - **`AddPlan` stays minimal (Option B):** Keep ADR-0007 (validates `PrincipalId` exists and is not soft-deleted; does not auto-provision or hard-code course-only policies, because plans can govern multiple resource types). Remove non-existent `courses:Read` from `docs/specs/enrollment-lifecycle-and-access-tickets.md`.
 - **`playback-ticket` uses a direct DB enrollment check, NOT `X-Access-Ticket`:** Because a 2h course-wide stateless `X-Access-Ticket` would let a canceled/refunded user script-mint fresh single-video CDN cookies (`cf_video_token`) for every video in the course, `POST /courses/{CourseId}/sections/{SectionId}/items/{ItemId}/playback-ticket` performs one indexed DB lookup on `(TenantId, UserId, CourseId)` to confirm `Active` + non-expired enrollment for students (staff with `courses:Edit`/`Approve` may preview without enrollment), and validates route `SectionId`/`ItemId` match `ResourceId`.
 - **`X-Access-Ticket` scope:** Reserved for stateless cross-module checks with a short TTL (5–15 min) if needed later; existing `POST /courses/{CourseId}/access-tickets` remains documented with this security boundary.
@@ -89,6 +91,8 @@ Per ADR-0016 P1, Keycloak owns Global/`TenantUser` authentication and passwords;
 - SignalR `/hubs/video-progress` requires authentication and verifies tenant ownership + `video:View` inside `JoinVideoGroup(videoId)`.
 
 ### D2.6 — Documents scoping, public delivery & download contract (Option A)
+> **Amended by ADR-0020 (2026-12-30):** `GET /documents/{DocumentId}/download-url` is strictly staff (`documents:View`) + public (`Document.IsPublic == true`) only — course enrollments are decoupled from Documents and `CheckActiveDocumentEnrollmentRequest` is deleted. Enrolled learners download course documents via Courses' composed `GET /learn/courses/{courseId}/resources/{resourceId}` endpoint (`10 min` signed URL from `OutputPrivate` / public CDN).
+
 - `GET /documents/{DocumentId}/download-url`:
   - Allows **anonymous** access when `doc.IsPublic == true` (returns public CDN URL; tenant optional/resolved from document).
   - For private documents (`doc.IsPublic == false`), requires either **staff** (`documents:View`) **OR** an **active enrollment** in a course referencing that document (no tenant-wide student access to other courses' PDFs). _(Update #152: redundant `content:read` fallback was collapsed into `documents:View` because every seeded policy granting `content:read` already grants `documents:View` or `documents:*`.)_

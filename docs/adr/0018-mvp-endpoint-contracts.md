@@ -9,6 +9,8 @@ ADRs 0016 and 0017 lock MVP scope cuts and IAM/ARN security boundaries. This ADR
 ## Round 3 Decisions
 
 ### D3.1 — Assessments MVP endpoint contracts (Option A)
+> **Amended by ADR-0020 (2026-12-30):** The flat student start route `POST /assessments/{assessmentId}/submissions` is superseded by `POST /learn/courses/{courseId}/resources/{resourceId}/submissions` (staff-gated or retired after migration). `AssessmentSubmission` adds non-nullable `CourseId`, `SectionId`, `CurriculumItemId`, `CurriculumResourceId`, and `PassingScoreSnapshot` (from `Assessment.PassingScore`); `InProgress` resume keys on `(TenantId, StudentId, CourseId, CurriculumResourceId)`. Flat submission-addressed lifecycle routes (`submit`, `get`, `me`) remain, with `submit` re-authorizing the stored placement via `AuthorizeCourseResourceRequest`.
+
 - **`POST /assessments/{assessmentId}/submissions` (new):**
   - Auth: `assessments:Submit` on `ResourceArn.ForServiceRoot("submission", tid)` (`az:submission:{tid}:root`) + authenticated `TenantUser`.
   - Idempotency: if an `InProgress` submission already exists for `(tenantId, assessmentId, studentId)`, return it (`200 OK`); otherwise create `InProgress` pinned to `CurrentVersionId` (`201 Created`, `Location: /assessments/submissions/{submissionId}`). Retakes are allowed once no `InProgress` submission exists.

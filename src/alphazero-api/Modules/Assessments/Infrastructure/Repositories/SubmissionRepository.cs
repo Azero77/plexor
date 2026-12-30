@@ -17,12 +17,13 @@ public class SubmissionRepository : BaseRepository<AppDbContext, AssessmentSubmi
         return await _context.Submissions.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
     }
 
-    public async Task<AssessmentSubmission?> GetInProgressAsync(Guid tenantId, Guid assessmentId, Guid studentId, CancellationToken cancellationToken = default)
+    public async Task<AssessmentSubmission?> GetInProgressAsync(Guid tenantId, Guid studentId, Guid courseId, Guid curriculumResourceId, CancellationToken cancellationToken = default)
     {
         return await _context.Submissions.FirstOrDefaultAsync(
             s => s.TenantId == tenantId
-                && s.AssessmentId == assessmentId
                 && s.StudentId == studentId
+                && s.CourseId == courseId
+                && s.CurriculumResourceId == curriculumResourceId
                 && s.Status == SubmissionStatus.InProgress,
             cancellationToken);
     }

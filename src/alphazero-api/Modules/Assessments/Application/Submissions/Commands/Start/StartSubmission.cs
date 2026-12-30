@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Assessments.Application.Repositories;
+using AlphaZero.Modules.Assessments.Application.Services;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Submissions;
 using AlphaZero.Modules.Assessments.Domain.Models.Content;
@@ -10,7 +11,11 @@ using MediatR;
 
 namespace AlphaZero.Modules.Assessments.Application.Submissions.Commands.Start;
 
-public record StartSubmissionCommand(Guid AssessmentId, Guid StudentId) : ICommand<StartSubmissionResult>;
+public record StartSubmissionCommand(
+    Guid CourseId,
+    Guid ResourceId,
+    Guid StudentId,
+    string AuthenticationMethod) : ICommand<StartSubmissionResult>;
 
 public record StartSubmissionResult(
     Guid SubmissionId,
@@ -26,8 +31,10 @@ public class StartSubmissionCommandValidator : AbstractValidator<StartSubmission
 {
     public StartSubmissionCommandValidator()
     {
-        RuleFor(x => x.AssessmentId).NotEmpty();
+        RuleFor(x => x.CourseId).NotEmpty();
+        RuleFor(x => x.ResourceId).NotEmpty();
         RuleFor(x => x.StudentId).NotEmpty();
+        RuleFor(x => x.AuthenticationMethod).NotEmpty();
     }
 }
 
@@ -35,15 +42,18 @@ public sealed class StartSubmissionCommandHandler : IRequestHandler<StartSubmiss
 {
     private readonly IAssessmentRepository _assessmentRepository;
     private readonly ISubmissionRepository _submissionRepository;
+    private readonly ICourseResourceAuthorizationClient _courseResourceAuth;
     private readonly ITenantProvider _tenantProvider;
 
     public StartSubmissionCommandHandler(
         IAssessmentRepository assessmentRepository,
         ISubmissionRepository submissionRepository,
+        ICourseResourceAuthorizationClient courseResourceAuth,
         ITenantProvider tenantProvider)
     {
         _assessmentRepository = assessmentRepository;
         _submissionRepository = submissionRepository;
+        _courseResourceAuth = courseResourceAuth;
         _tenantProvider = tenantProvider;
     }
 
@@ -53,12 +63,38 @@ public sealed class StartSubmissionCommandHandler : IRequestHandler<StartSubmiss
         if (tenantId is null || tenantId == Guid.Empty)
             return Error.Unauthorized("Tenant.NotFound", "Tenant context is required.");
 
-        var existing = await _submissionRepository.GetInProgressAsync(tenantId.Value, request.AssessmentId, request.StudentId, ct);
+        var authResult = await _courseResourceAuth.AuthorizeAsync(
+            tenantId.Value,
+            request.StudentId,
+            request.AuthenticationMethod,
+            request.CourseId,
+            request.ResourceId,
+            "assessment",
+            ct);
+
+        if (authResult.IsError)
+            return authResult.Errors;
+
+        var decision = authResult.Value;
+        if (!decision.Allowed)
+            return Error.Forbidden(decision.ErrorCode ?? "CourseResource.Forbidden", "Access to course assessment is denied.");
+
+        if (decision.ExternalResourceId is not { } assessmentId || assessmentId == Guid.Empty ||
+            decision.SectionId is not { } sectionId || sectionId == Guid.Empty ||
+            decision.CurriculumItemId is not { } curriculumItemId || curriculumItemId == Guid.Empty)
+        {
+            return Error.Custom(503, "CourseResource.AuthorizationUnavailable", "Course resource authorization returned an incomplete decision.");
+        }
+
+        var existing = await _submissionRepository.GetInProgressAsync(tenantId.Value, request.StudentId, request.CourseId, request.ResourceId, ct);
         if (existing is not null)
         {
-            var existingAssessment = await _assessmentRepository.GetByIdWithVersionAsync(request.AssessmentId, existing.AssessmentVersionId, ct);
+            var existingAssessment = await _assessmentRepository.GetByIdWithVersionAsync(existing.AssessmentId, existing.AssessmentVersionId, ct);
             if (existingAssessment is null)
                 return Error.NotFound("Assessment.NotFound", "Assessment not found.");
+
+            if (existingAssessment.Status != AssessmentStatus.Published)
+                return Error.Conflict("Assessment.NotPublished", "Assessment is no longer published.");
 
             var existingVersion = existingAssessment.Versions.FirstOrDefault(v => v.Id == existing.AssessmentVersionId);
             if (existingVersion is null || existingVersion.Content is null || existingVersion.Content.Items.Count == 0)
@@ -75,7 +111,7 @@ public sealed class StartSubmissionCommandHandler : IRequestHandler<StartSubmiss
                 Created: false);
         }
 
-        var assessment = await _assessmentRepository.GetByIdWithCurrentVersionAsync(request.AssessmentId, ct);
+        var assessment = await _assessmentRepository.GetByIdWithCurrentVersionAsync(assessmentId, ct);
         // Mask unpublished (Draft/Archived) assessments as 404 for students (D3.1).
         if (assessment is null || assessment.Status != AssessmentStatus.Published)
             return Error.NotFound("Assessment.NotFound", "Assessment not found.");
@@ -92,7 +128,12 @@ public sealed class StartSubmissionCommandHandler : IRequestHandler<StartSubmiss
             tenantId.Value,
             assessment.Id,
             currentVersion.Id,
-            request.StudentId);
+            request.StudentId,
+            request.CourseId,
+            sectionId,
+            curriculumItemId,
+            request.ResourceId,
+            assessment.PassingScore);
 
         _submissionRepository.Add(submission);
 

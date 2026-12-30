@@ -20,6 +20,7 @@
 		<ProjectReference Include="..\Application\Application.csproj" />
 		<ProjectReference Include="..\Domain\Domain.csproj" />
 		<ProjectReference Include="..\IntegrationEvents\IntegrationEvents.csproj" />
+		<ProjectReference Include="..\..\Courses\IntegrationEvents\IntegrationEvents.csproj" />
 	</ItemGroup>
 
 </Project>

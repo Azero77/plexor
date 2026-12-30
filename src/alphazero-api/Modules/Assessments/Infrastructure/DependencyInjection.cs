@@ -5,6 +5,7 @@ using AlphaZero.Modules.Assessments.Application.Services;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments.Servies;
 using AlphaZero.Modules.Assessments.Infrastructure.Persistance;
 using AlphaZero.Modules.Assessments.Infrastructure.Repositories;
+using AlphaZero.Modules.Assessments.Infrastructure.RequestResponseMessaging;
 using AlphaZero.Shared.Application;
 using AlphaZero.Shared.Infrastructure;
 using AlphaZero.Shared.Infrastructure.SoftDelete;
@@ -38,6 +39,7 @@ public static class DependencyInjection
     {
         moduleServices.AddScoped<IAssessmentRepository, AssessmentRepository>();
         moduleServices.AddScoped<ISubmissionRepository, SubmissionRepository>();
+        moduleServices.AddScoped<ICourseResourceAuthorizationClient, CourseResourceAuthorizationClient>();
         moduleServices.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         moduleServices.AddScoped<AlphaZero.Modules.Assessments.Application.Queries.IAssessmentQueryService, AlphaZero.Modules.Assessments.Infrastructure.Queries.AssessmentQueryService>();
 

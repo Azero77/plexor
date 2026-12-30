@@ -6,7 +6,9 @@ using AlphaZero.Modules.Assessments.Application.Submissions.Queries.GetSubmissio
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Submissions;
 using AlphaZero.Modules.Assessments.Domain.Enums;
+using AlphaZero.Modules.Assessments.Domain.Models.Content;
 using AlphaZero.Modules.Assessments.Infrastructure.Persistance;
+using AlphaZero.Modules.Assessments.IntegrationEvents;
 using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +22,110 @@ public class AssessmentQueryService : IAssessmentQueryService
     {
         _context = context;
     }
+
+    public async Task<GetAssessmentForLearnerResponse> GetAssessmentForLearnerAsync(
+        Guid tenantId,
+        Guid userId,
+        Guid courseId,
+        Guid curriculumResourceId,
+        Guid assessmentId,
+        string placementAssessmentType,
+        CancellationToken cancellationToken = default)
+    {
+        var assessment = await _context.Set<Assessment>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(a => a.TenantId == tenantId && a.Id == assessmentId && !a.IsDeleted)
+            .Select(a => new
+            {
+                a.Id,
+                a.Title,
+                a.Description,
+                a.PassingScore,
+                a.Status,
+                a.CurrentVersionId
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (assessment is null || assessment.Status != AssessmentStatus.Published)
+            return GetAssessmentForLearnerResponse.NotFound("Assessment.NotFound");
+
+        var activeSubmission = await _context.Set<AssessmentSubmission>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(s => s.TenantId == tenantId
+                && s.StudentId == userId
+                && s.CourseId == courseId
+                && s.CurriculumResourceId == curriculumResourceId
+                && s.Status == SubmissionStatus.InProgress)
+            .Select(s => new { s.Id, s.AssessmentVersionId, s.PassingScoreSnapshot, s.Status })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        string? attemptState = activeSubmission?.Status.ToString();
+        Guid? activeSubmissionId = activeSubmission?.Id;
+
+        if (activeSubmission is null)
+        {
+            var latestStatus = await _context.Set<AssessmentSubmission>()
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(s => s.TenantId == tenantId
+                    && s.StudentId == userId
+                    && s.CourseId == courseId
+                    && s.CurriculumResourceId == curriculumResourceId)
+                .OrderByDescending(s => s.SubmittedAt)
+                .Select(s => (SubmissionStatus?)s.Status)
+                .FirstOrDefaultAsync(cancellationToken);
+            attemptState = latestStatus?.ToString();
+        }
+
+        var targetVersionId = activeSubmission?.AssessmentVersionId ?? assessment.CurrentVersionId;
+        var passingScore = activeSubmission?.PassingScoreSnapshot ?? assessment.PassingScore;
+
+        var version = targetVersionId.HasValue
+            ? await _context.Set<AssessmentVersion>()
+                .AsNoTracking()
+                .Where(v => v.Id == targetVersionId.Value)
+                .Select(v => new { v.VersionNumber, v.Content })
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+
+        var isPractice = string.Equals(placementAssessmentType, "Practice", StringComparison.OrdinalIgnoreCase);
+        var includeQuestions = isPractice || activeSubmission is not null;
+
+        SanitizedAssessmentContentDto? sanitized = includeQuestions && version?.Content is not null
+            ? SanitizeForLearner(version.Content)
+            : null;
+
+        return new GetAssessmentForLearnerResponse(
+            Found: true,
+            Title: assessment.Title,
+            Description: assessment.Description,
+            PassingScore: passingScore,
+            VersionNumber: version?.VersionNumber ?? 0,
+            AttemptState: attemptState,
+            ActiveSubmissionId: activeSubmissionId,
+            Questions: sanitized,
+            ErrorCode: null);
+    }
+
+    private static SanitizedAssessmentContentDto SanitizeForLearner(AssessmentContent source) =>
+        new(
+            source.Version,
+            source.Items.Select(item => new SanitizedAssessmentItemDto(
+                item.Id,
+                item.Type.ToString(),
+                item.RenderData,
+                item.QuestionType?.ToString(),
+                item.Points,
+                item.GradingData is null
+                    ? null
+                    : new SanitizedGradingDataDto(
+                        item.GradingData.Choices?
+                            .Select(c => new SanitizedChoiceDto(c.Id, c.RenderData))
+                            .ToList(),
+                        item.GradingData.ShuffleOptions)))
+                .ToList());
 
     public async Task<AssessmentDetailsDto?> GetAssessmentAsync(Guid id, int? version, CancellationToken cancellationToken = default)
     {
@@ -125,37 +231,26 @@ public class AssessmentQueryService : IAssessmentQueryService
             statusFilter = parsedStatus;
         }
 
-        var submissions = _context.Set<AssessmentSubmission>()
+        var query = _context.Set<AssessmentSubmission>()
             .AsNoTracking()
             .Where(s => (assessmentId == null || s.AssessmentId == assessmentId) &&
                         (studentId == null || s.StudentId == studentId) &&
                         (statusFilter == null || s.Status == statusFilter) &&
                         (includeInProgress || s.Status != SubmissionStatus.InProgress));
 
-        var query = from s in submissions
-                    join a in _context.Set<Assessment>().AsNoTracking()
-                        on s.AssessmentId equals a.Id into assessments
-                    from a in assessments.DefaultIfEmpty()
-                    select new
-                    {
-                        Submission = s,
-                        PassingScore = a != null ? a.PassingScore : 0m
-                    };
-
         var totalCount = await query.CountAsync(cancellationToken);
 
         var rows = await query
-            .OrderByDescending(x => x.Submission.SubmittedAt)
+            .OrderByDescending(s => s.SubmittedAt)
             .Skip((page - 1) * perPage)
             .Take(perPage)
             .ToListAsync(cancellationToken);
 
         var items = rows
-            .Select(x =>
+            .Select(s =>
             {
-                var s = x.Submission;
                 bool? passed = s.Status == SubmissionStatus.Graded && s.TotalScore.HasValue
-                    ? s.TotalScore.Value >= x.PassingScore
+                    ? s.TotalScore.Value >= s.PassingScoreSnapshot
                     : null;
                 DateTime? submittedAt = s.Status == SubmissionStatus.InProgress
                     ? null
@@ -168,7 +263,7 @@ public class AssessmentQueryService : IAssessmentQueryService
                     s.Status.ToString(),
                     s.TotalScore,
                     passed,
-                    x.PassingScore,
+                    s.PassingScoreSnapshot,
                     submittedAt);
             })
             .ToList();
@@ -198,7 +293,7 @@ public class AssessmentQueryService : IAssessmentQueryService
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        var passingScore = assessmentData?.PassingScore ?? 0m;
+        var passingScore = submission.PassingScoreSnapshot;
         var versionNumber = assessmentData?.Version?.VersionNumber ?? 0;
         var isGraded = submission.Status == SubmissionStatus.Graded;
         var answers = submission.Responses?.Answers;

@@ -25,10 +25,24 @@ public class AnonymousCatalogViewTests : BaseIntegrationTest
     {
     }
 
+    public record AnonymousViewResourceResponse(
+        Guid CurriculumResourceId,
+        string? CourseAssetId,
+        string? ResourceArn,
+        string Type,
+        int Order,
+        double DurationSeconds,
+        bool IsPreview);
+
+    public record AnonymousViewItemResponse(List<AnonymousViewResourceResponse> Resources);
+
+    public record AnonymousViewSectionResponse(List<AnonymousViewItemResponse> Items);
+
     public record AnonymousViewResponse(
         Guid Id,
         string Title,
-        string Status);
+        string Status,
+        List<AnonymousViewSectionResponse> Sections);
 
     private async Task<Guid> SeedSubject(Guid tenantId)
     {
@@ -125,6 +139,10 @@ public class AnonymousCatalogViewTests : BaseIntegrationTest
         var view = await response.Content.ReadFromJsonAsync<AnonymousViewResponse>();
         view!.Id.Should().Be(courseId);
         view.Status.Should().Be("Published");
+        view.Sections.SelectMany(s => s.Items).SelectMany(i => i.Resources)
+            .Should().NotBeEmpty()
+            .And.OnlyContain(r => r.CourseAssetId == null && r.ResourceArn == null && !r.IsPreview,
+                because: "anonymous callers must not receive CourseAssetId or ResourceArn (#162)");
     }
 
     [Fact]

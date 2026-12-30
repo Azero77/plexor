@@ -121,12 +121,12 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ResourceArn")
-                        .IsUnique();
-
                     b.HasIndex("TenantId");
 
                     b.HasIndex("CourseId", "State");
+
+                    b.HasIndex("TenantId", "CourseId", "ResourceArn")
+                        .IsUnique();
 
                     b.ToTable("CourseAssets", "Courses");
 
@@ -311,6 +311,11 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                         .HasMaxLength(21)
                         .HasColumnType("character varying(21)")
                         .HasColumnName("ResourceType");
+
+                    b.Property<bool>("IsPreview")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<int>("Order")
                         .HasColumnType("integer");
@@ -861,9 +866,6 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                 {
                     b.HasBaseType("AlphaZero.Modules.Courses.Domain.Aggregates.Courses.CurriculumResource");
 
-                    b.Property<int>("PassingScore")
-                        .HasColumnType("integer");
-
                     b.HasDiscriminator().HasValue("Assessment");
                 });
 
@@ -877,7 +879,9 @@ namespace AlphaZero.Modules.Courses.Infrastructure.Migrations
                         .HasColumnType("character varying(50)");
 
                     b.Property<bool>("IsPublic")
-                        .HasColumnType("boolean");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Title")
                         .IsRequired()

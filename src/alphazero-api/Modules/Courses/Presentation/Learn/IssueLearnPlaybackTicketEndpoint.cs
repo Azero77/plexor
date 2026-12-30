@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Courses.Application;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.Playback;
 using AlphaZero.Modules.Courses.Presentation.Courses.Items;
 using AlphaZero.Shared.Presentation.Extensions;
@@ -9,9 +10,9 @@ namespace AlphaZero.Modules.Courses.Presentation.Learn;
 public sealed class IssueLearnPlaybackTicketEndpoint
     : EndpointWithoutRequest<IssuePlaybackTicketResponse>
 {
-    private readonly CoursesModule _module;
+    private readonly ICoursesModule _module;
 
-    public IssueLearnPlaybackTicketEndpoint(CoursesModule module)
+    public IssueLearnPlaybackTicketEndpoint(ICoursesModule module)
     {
         _module = module;
     }

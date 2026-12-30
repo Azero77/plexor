@@ -1,10 +1,10 @@
 # Courses Module — HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (49 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
+Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (52 FastEndpoints endpoints) as of current source. Routes have no global prefix (mapped directly by `app.UseFastEndpoints()` in `AlphaZero.API/Program.cs`).
 
 ## Overview
 
-- **Authorization model:** every endpoint except the three `AllowAnonymous()` browse endpoints is wrapped in `AccessControl(permission, resourceArnFactory)`, evaluated by the global IAM preprocessor. The permission and resource ARN are listed per endpoint. Unless noted, errors are FastEndpoints `ProblemDetails`: `400` validation, `401` unauthenticated, `403` missing permission, `404` not found, `409` conflict, `422` unprocessable.
+- **Authorization model:** every endpoint except the five `AllowAnonymous()` endpoints (three browse and two preview) is wrapped in `AccessControl(permission, resourceArnFactory)`, evaluated by the global IAM preprocessor. The permission and resource ARN are listed per endpoint. Unless noted, errors are FastEndpoints `ProblemDetails`: `400` validation, `401` unauthenticated, `403` missing permission, `404` not found, `409` conflict, `422` unprocessable.
 - **Conditional/dev behavior:** no endpoint in this module is feature-flagged. The global `Testing:BypassIAM` config swaps `IAMPreprocessor` for `IAMDevPreprocessor`. `GetCourseCatalog`, `GetCourseOverview`, `GetCourseView` are anonymous but apply visibility rules (published-only / unpublished masked as 404). `GetCourseOverview` supports `ETag` / `If-None-Match` → `304`.
 - **Deferred from MVP:**
   - Lesson-specific community threads, comments, verified answers, moderation, and the Public Square (no Community module or endpoints in the MVP; ADR-0016 P3).

@@ -61,8 +61,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
             .AnyAsync(enrollment => enrollment.TenantId == tenantId
                 && enrollment.StudentId == studentId
                 && enrollment.CourseId == courseId
-                && enrollment.Status == EnrollmentStatus.Active
-                && (enrollment.AccessExpiresOn == null || enrollment.AccessExpiresOn > nowUtc), cancellationToken);
+                && enrollment.Status == EnrollmentStatus.Active, cancellationToken);
 
     public async Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
         CancellationToken cancellationToken = default)

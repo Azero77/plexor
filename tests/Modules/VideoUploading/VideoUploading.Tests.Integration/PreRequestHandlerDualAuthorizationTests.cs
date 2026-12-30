@@ -35,7 +35,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldSucceed_WhenValidTicketProvided()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var validPayload = new PlaybackTicketPayload(_tenantId, _userId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds(), "device-1");
         var authContext = new AuthorizationContext
         {
@@ -67,7 +67,7 @@ public class PreRequestHandlerDualAuthorizationTests
     [Fact]
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketTenantIdMismatched()
     {
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var otherTenantId = Guid.NewGuid();
         var payload = new PlaybackTicketPayload(otherTenantId, _userId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
         var authContext = new AuthorizationContext
@@ -90,7 +90,7 @@ public class PreRequestHandlerDualAuthorizationTests
     [Fact]
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketUserIdMismatched()
     {
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var otherUserId = Guid.NewGuid();
         var payload = new PlaybackTicketPayload(_tenantId, otherUserId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
         var authContext = new AuthorizationContext
@@ -113,7 +113,7 @@ public class PreRequestHandlerDualAuthorizationTests
     [Fact]
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketPresentedAnonymously()
     {
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var payload = new PlaybackTicketPayload(_tenantId, _userId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
         _ticketSigner.TryVerifyTicket("valid.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())
@@ -132,7 +132,7 @@ public class PreRequestHandlerDualAuthorizationTests
     [InlineData(null)]
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketFingerprintMismatched(string? requestDeviceId)
     {
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var payload = new PlaybackTicketPayload(_tenantId, _userId, _videoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds(), "device-1");
         var authContext = new AuthorizationContext
         {
@@ -156,7 +156,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketIsInvalidOrExpired()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         string? error = "Signature mismatch.";
 
         _ticketSigner.TryVerifyTicket("bad.ticket", out Arg.Any<PlaybackTicketPayload?>(), out Arg.Any<string?>())
@@ -181,7 +181,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFail_WhenTicketVideoIdMismatched()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var otherVideoId = Guid.NewGuid();
         var payload = new PlaybackTicketPayload(_tenantId, _userId, otherVideoId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
 
@@ -207,7 +207,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldFallbackToIam_WhenTicketOmitted()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var authContext = new AuthorizationContext
         {
             Id = _userId,
@@ -296,7 +296,7 @@ public class PreRequestHandlerDualAuthorizationTests
     public async Task CreatePlaybackSessionPreRequest_ShouldEvaluateExplicitContext_NotAmbientProvider()
     {
         // Arrange
-        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider);
+        var handler = new CreatePlaybackSessionPreRequestHandler(_ticketSigner, _resourceAuthorization, _tenantProvider, Substitute.For<IDeviceProvider>());
         var explicitContext = new AuthorizationContext
         {
             Id = _userId,

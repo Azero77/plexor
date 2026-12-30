@@ -9,7 +9,8 @@ namespace AlphaZero.Modules.VideoUploading.Application;
 internal sealed record VideoStreamAuthRequest(
     Guid VideoId,
     string? Ticket,
-    AuthorizationContext? Context);
+    AuthorizationContext? Context,
+    string? DeviceId = null);
 
 internal static class VideoStreamAuthorization
 {
@@ -32,12 +33,13 @@ internal static class VideoStreamAuthorization
             if (!expectedTenantId.HasValue || expectedTenantId.Value == Guid.Empty || payload.TenantId != expectedTenantId.Value)
                 return Error.Forbidden("Ticket.TenantMismatch", "Ticket tenant ID does not match the request tenant.");
 
-            if (request.Context is null || payload.UserId != request.Context.Id)
+            var isPreviewTicket = payload.UserId == Guid.Empty;
+            if (!isPreviewTicket && (request.Context is null || payload.UserId != request.Context.Id))
                 return Error.Forbidden("Ticket.UserMismatch", "Ticket user ID does not match the authenticated user.");
 
             if (!string.IsNullOrWhiteSpace(payload.Fingerprint))
             {
-                var requestDeviceId = request.Context.DeviceId;
+                var requestDeviceId = request.Context?.DeviceId ?? request.DeviceId;
                 if (string.IsNullOrWhiteSpace(requestDeviceId) ||
                     !string.Equals(payload.Fingerprint, requestDeviceId.Trim(), StringComparison.Ordinal))
                     return Error.Forbidden("Ticket.FingerprintMismatch", "Ticket device fingerprint does not match the request device.");

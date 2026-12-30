@@ -106,6 +106,22 @@ public class IssueLearnPlaybackTicketTests
     }
 
     [Fact]
+    public async Task LearnTicket_ShouldSucceed_WhenAccessExpiresOnIsPast_BecauseIdentityEnforcesExpiry()
+    {
+        SetupResource();
+        var enrollment = Enrollment.Create(Guid.NewGuid(), _tenantId, _userId, _courseId, DateTime.UtcNow.AddMinutes(-5)).Value;
+        _enrollments.GetByStudentAndCourseAsync(_userId, _courseId, Arg.Any<CancellationToken>())
+            .Returns(enrollment);
+        var handler = new IssueLearnPlaybackTicketCommandHandler(
+            _courseRepository, _enrollments, _policyEvaluator, _ticketSigner, _tenantProvider, _authProvider, _deviceProvider);
+
+        var result = await handler.Handle(new IssueLearnPlaybackTicketCommand(_courseId, _resourceId), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Ticket.Should().Be("signed.ticket");
+    }
+
+    [Fact]
     public async Task PreviewTicket_ShouldMintAnonymous120sTicket_WithEmptyUserId_WithoutIamOrEnrollment()
     {
         SetupResource(status: CourseStatus.Published, type: ResourceType.Video, isPreview: true);

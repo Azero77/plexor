@@ -138,7 +138,7 @@ public class VideoSecurityUnitTests
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
-        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
+        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider, Substitute.For<IDeviceProvider>());
 
         var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, "valid.ticket"), authContext, CancellationToken.None);
 
@@ -162,7 +162,7 @@ public class VideoSecurityUnitTests
             });
 
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
-        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
+        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider, Substitute.For<IDeviceProvider>());
 
         var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, "bad.ticket"), null, CancellationToken.None);
 
@@ -190,7 +190,7 @@ public class VideoSecurityUnitTests
             });
 
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
-        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
+        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider, Substitute.For<IDeviceProvider>());
 
         var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, "other.ticket"), null, CancellationToken.None);
 
@@ -207,7 +207,7 @@ public class VideoSecurityUnitTests
         var tenantProvider = Substitute.For<ITenantProvider>();
 
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
-        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
+        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider, Substitute.For<IDeviceProvider>());
 
         var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, null), null, CancellationToken.None);
 
@@ -233,7 +233,7 @@ public class VideoSecurityUnitTests
 
         var authContextProvider = Substitute.For<IAuthorizationContextProvider>();
         authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(authContext);
-        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider);
+        var handler = new GetStreamingInfoPreRequestHandler(ticketSigner, new ResourceAuthorizationService(authContextProvider, evaluator), tenantProvider, Substitute.For<IDeviceProvider>());
 
         var result = await handler.PreHandle(new GetStreaminInfoForVideoQuery(_videoId, null), authContext, CancellationToken.None);
 

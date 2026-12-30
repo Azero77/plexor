@@ -50,6 +50,7 @@ public class LearnPlaybackTicketAndAuthorizeTests : IClassFixture<RealIamEnrollm
         _client.DefaultRequestHeaders.Remove("X-Test-User-Id");
         _client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
         _client.DefaultRequestHeaders.Remove("X-Device-Id");
+        _client.DefaultRequestHeaders.Remove("X-Test-Anonymous");
     }
 
     private void ActAs(Guid tenantId, Guid? userId, string? authMethod = null, string? deviceId = null)
@@ -58,8 +59,11 @@ public class LearnPlaybackTicketAndAuthorizeTests : IClassFixture<RealIamEnrollm
         _client.DefaultRequestHeaders.Remove("X-TenantId");
         _client.DefaultRequestHeaders.Add("X-TenantId", tenantId.ToString());
         _client.DefaultRequestHeaders.Remove("X-Test-User-Id");
+        _client.DefaultRequestHeaders.Remove("X-Test-Anonymous");
         if (userId.HasValue)
             _client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.Value.ToString());
+        else
+            _client.DefaultRequestHeaders.Add("X-Test-Anonymous", "true");
         _client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
         if (!string.IsNullOrWhiteSpace(authMethod))
             _client.DefaultRequestHeaders.Add("X-Test-Auth-Method", authMethod);
@@ -338,5 +342,69 @@ public class LearnPlaybackTicketAndAuthorizeTests : IClassFixture<RealIamEnrollm
         var docResp = await _client.PostAsync(
             $"/learn/courses/{docCourseId}/resources/{docResId}/preview/playback-ticket", content: null);
         docResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task AnonymousPlaybackSession_ShouldAcceptValidPreviewTicket_AndRejectInvalidCases()
+    {
+        var tenantId = Guid.NewGuid();
+        var studentId = Guid.NewGuid();
+        var (pubCourseId, _, _, previewResId, _, externalVideoId) =
+            await SeedCourseWithVideoAsync(tenantId, publish: true, isPreview: true);
+        await SeedPublishedVideoAsync(tenantId, externalVideoId);
+
+        // Mint valid preview ticket anonymously with device fingerprint.
+        ActAs(tenantId, userId: null, deviceId: "anon-dev-1");
+        var ticketResp = await _client.PostAsync(
+            $"/learn/courses/{pubCourseId}/resources/{previewResId}/preview/playback-ticket", content: null);
+        ticketResp.StatusCode.Should().Be(HttpStatusCode.OK, await ticketResp.Content.ReadAsStringAsync());
+        var previewTicket = (await ticketResp.Content.ReadFromJsonAsync<IssuePlaybackTicketResponse>())!.Ticket;
+
+        // 1. Valid preview ticket + matching tid/vid/fp -> 200 OK
+        var okResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { Ticket = previewTicket });
+        okResp.StatusCode.Should().Be(HttpStatusCode.OK, await okResp.Content.ReadAsStringAsync());
+
+        // 2. Wrong fingerprint -> 403
+        ActAs(tenantId, userId: null, deviceId: "anon-dev-2");
+        var badFpResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { Ticket = previewTicket });
+        badFpResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 3. Wrong tenant -> 403
+        ActAs(Guid.NewGuid(), userId: null, deviceId: "anon-dev-1");
+        var badTidResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { Ticket = previewTicket });
+        badTidResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 4. Wrong videoId -> 403
+        ActAs(tenantId, userId: null, deviceId: "anon-dev-1");
+        var badVidResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{Guid.NewGuid()}/playback-session", new { Ticket = previewTicket });
+        badVidResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 5. Expired preview ticket -> 403
+        string expiredTicket;
+        string userBoundTicket;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var signer = scope.ServiceProvider.GetRequiredService<IPlaybackTicketSigner>();
+            expiredTicket = signer.GenerateTicket(tenantId, Guid.Empty, externalVideoId, TimeSpan.FromSeconds(-10), "anon-dev-1");
+            userBoundTicket = signer.GenerateTicket(tenantId, studentId, externalVideoId, TimeSpan.FromSeconds(120), "anon-dev-1");
+        }
+        var expiredResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { Ticket = expiredTicket });
+        expiredResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 6. User-bound ticket redeemed anonymously -> 403 Ticket.UserMismatch
+        var userBoundResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { Ticket = userBoundTicket });
+        userBoundResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await userBoundResp.Content.ReadAsStringAsync()).Should().Contain("Ticket.UserMismatch");
+
+        // 7. No ticket anonymously -> 401
+        var noTicketResp = await _client.PostAsJsonAsync(
+            $"/api/videos/{externalVideoId}/playback-session", new { });
+        noTicketResp.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 }

@@ -164,13 +164,23 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     public async Task CreateSession_Should_Return404_WhenVideoDoesNotExist()
     {
         // Arrange
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
         var unknownVideoId = Guid.NewGuid();
-        Client.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
+        SetTenant(tenantId);
+        Client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.ToString());
+
+        string ticket;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var signer = scope.ServiceProvider.GetRequiredService<AlphaZero.Shared.Security.IPlaybackTicketSigner>();
+            ticket = signer.GenerateTicket(tenantId, userId, unknownVideoId, TimeSpan.FromSeconds(120));
+        }
 
         // Act
         var response = await Client.PostAsJsonAsync(
             $"/api/videos/{unknownVideoId}/playback-session",
-            new { });
+            new { Ticket = ticket });
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);

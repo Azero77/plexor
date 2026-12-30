@@ -429,26 +429,26 @@ public class LearnResourceReadAndPreviewTests : IClassFixture<LearnResourceApiFa
     }
 
     [Fact]
-    public async Task LearnRead_UnenrolledOrExpiredEnrollment_FailsClosedWith403()
+    public async Task LearnRead_UnenrolledFailsClosedWith403_AndPastAccessExpiresOnAloneDoesNotGateCourses()
     {
         var tenantId = Guid.NewGuid();
         var unenrolledStudent = Guid.NewGuid();
-        var expiredStudent = Guid.NewGuid();
+        var pastAccessWindowStudent = Guid.NewGuid();
         var (courseId, ids) = await SeedRichCourseAsync(tenantId, publish: true);
 
         await SeedStudentCourseViewPolicyAsync(tenantId, unenrolledStudent, courseId);
-        await SeedStudentCourseViewPolicyAsync(tenantId, expiredStudent, courseId);
-        await SeedEnrollmentAsync(tenantId, expiredStudent, courseId, DateTime.UtcNow.AddMinutes(-10));
+        await SeedStudentCourseViewPolicyAsync(tenantId, pastAccessWindowStudent, courseId);
+        await SeedEnrollmentAsync(tenantId, pastAccessWindowStudent, courseId, DateTime.UtcNow.AddMinutes(-10));
 
         ActAs(tenantId, unenrolledStudent, "TenantUser");
         var unenrolledResp = await _client.GetAsync($"/learn/courses/{courseId}/resources/{ids["article"]}");
         unenrolledResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await unenrolledResp.Content.ReadAsStringAsync()).Should().NotContain("Welcome to the article!");
 
-        ActAs(tenantId, expiredStudent, "TenantUser");
-        var expiredResp = await _client.GetAsync($"/learn/courses/{courseId}/resources/{ids["article"]}");
-        expiredResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await expiredResp.Content.ReadAsStringAsync()).Should().NotContain("Welcome to the article!");
+        // ADR-0021: Courses checks Enrollment.Status only; Identity enforces assignment expiry.
+        ActAs(tenantId, pastAccessWindowStudent, "TenantUser");
+        var pastWindowResp = await _client.GetAsync($"/learn/courses/{courseId}/resources/{ids["article"]}");
+        pastWindowResp.StatusCode.Should().Be(HttpStatusCode.OK, await pastWindowResp.Content.ReadAsStringAsync());
     }
 
     [Fact]

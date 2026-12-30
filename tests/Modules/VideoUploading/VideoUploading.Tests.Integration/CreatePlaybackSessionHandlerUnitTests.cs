@@ -66,9 +66,21 @@ public class CreatePlaybackSessionHandlerUnitTests
         public DateTime UtcNow => DateTime.UtcNow;
     }
 
+    private class FakePlaybackTicketSigner : IPlaybackTicketSigner
+    {
+        public string GenerateTicket(Guid tenantId, Guid userId, Guid videoId, TimeSpan? ttl = null, string? deviceFingerprint = null) => "fake";
+        public bool TryVerifyTicket(string ticket, out PlaybackTicketPayload? payload, out string? error)
+        {
+            payload = null;
+            error = "invalid";
+            return false;
+        }
+    }
+
     private readonly FakeAuthorizationContextProvider _userRepo = new();
     private readonly FakeTenantProvider _tenantProvider = new();
     private readonly FakeVideoRepository _videoRepo = new();
+    private readonly FakePlaybackTicketSigner _ticketSigner = new();
     private readonly CloudflareCookieSigner _cookieSigner;
 
     public CreatePlaybackSessionHandlerUnitTests()
@@ -93,6 +105,7 @@ public class CreatePlaybackSessionHandlerUnitTests
             _cookieSigner,
             _userRepo,
             _tenantProvider,
+            _ticketSigner,
             NullLogger<CreatePlaybackSessionQueryHandler>.Instance);
 
         var command = new CreatePlaybackSessionQuery(Guid.NewGuid());
@@ -126,6 +139,7 @@ public class CreatePlaybackSessionHandlerUnitTests
             _cookieSigner,
             _userRepo,
             _tenantProvider,
+            _ticketSigner,
             NullLogger<CreatePlaybackSessionQueryHandler>.Instance);
 
         var videoId = Guid.NewGuid();
@@ -166,6 +180,7 @@ public class CreatePlaybackSessionHandlerUnitTests
             _cookieSigner,
             _userRepo,
             _tenantProvider,
+            _ticketSigner,
             NullLogger<CreatePlaybackSessionQueryHandler>.Instance);
 
         var command = new CreatePlaybackSessionQuery(video.Id);
@@ -209,6 +224,7 @@ public class CreatePlaybackSessionHandlerUnitTests
             _cookieSigner,
             _userRepo,
             _tenantProvider,
+            _ticketSigner,
             NullLogger<CreatePlaybackSessionQueryHandler>.Instance);
 
         var command = new CreatePlaybackSessionQuery(video.Id);

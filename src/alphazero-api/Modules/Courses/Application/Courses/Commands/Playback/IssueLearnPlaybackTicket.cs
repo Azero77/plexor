@@ -82,10 +82,6 @@ public sealed class IssueLearnPlaybackTicketCommandHandler(
             return Error.Conflict("Enrollment.NotActive",
                 $"Enrollment is in state '{enrollment.Status}' and cannot receive a playback ticket.");
 
-        if (enrollment.AccessExpiresOn.HasValue && DateTime.UtcNow >= enrollment.AccessExpiresOn.Value)
-            return Error.Conflict("Enrollment.AccessWindowElapsed",
-                "The access window for this enrollment has elapsed.");
-
         var lessonArn = ResourceArn.ForLesson(tenantId.Value, request.CourseId, info.SectionId, info.CurriculumItemId);
         var authDecision = await policyEvaluator.Authorize(
             authContext.Value.ForResource(CoursesPermissions.View, lessonArn));

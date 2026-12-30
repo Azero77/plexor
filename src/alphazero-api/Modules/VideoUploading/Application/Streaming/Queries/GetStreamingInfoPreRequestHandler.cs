@@ -12,15 +12,18 @@ public class GetStreamingInfoPreRequestHandler : IPreRequestHandler<GetStreaminI
     private readonly IPlaybackTicketSigner _ticketSigner;
     private readonly ResourceAuthorizationService _resourceAuthorization;
     private readonly ITenantProvider _tenantProvider;
+    private readonly IDeviceProvider _deviceProvider;
 
     public GetStreamingInfoPreRequestHandler(
         IPlaybackTicketSigner ticketSigner,
         ResourceAuthorizationService resourceAuthorization,
-        ITenantProvider tenantProvider)
+        ITenantProvider tenantProvider,
+        IDeviceProvider deviceProvider)
     {
         _ticketSigner = ticketSigner;
         _resourceAuthorization = resourceAuthorization;
         _tenantProvider = tenantProvider;
+        _deviceProvider = deviceProvider;
     }
 
     public Task<ErrorOr<Success>> PreHandle(
@@ -28,7 +31,7 @@ public class GetStreamingInfoPreRequestHandler : IPreRequestHandler<GetStreaminI
         AuthorizationContext? context,
         CancellationToken cancellationToken) =>
         VideoStreamAuthorization.AuthorizeAsync(
-            new VideoStreamAuthRequest(request.VideoId, request.Ticket, context),
+            new VideoStreamAuthRequest(request.VideoId, request.Ticket, context, _deviceProvider.GetDeviceId()),
             _ticketSigner,
             _resourceAuthorization,
             _tenantProvider,

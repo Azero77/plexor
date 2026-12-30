@@ -64,42 +64,6 @@ public class EnrollmentQueryService : IEnrollmentQueryService
                 && enrollment.Status == EnrollmentStatus.Active
                 && (enrollment.AccessExpiresOn == null || enrollment.AccessExpiresOn > nowUtc), cancellationToken);
 
-    public async Task<bool> HasActiveEnrollmentForDocumentAsync(Guid tenantId, Guid studentId, Guid documentId, DateTime nowUtc,
-        CancellationToken cancellationToken = default)
-    {
-        var documentArn = ResourceArn.ForDocument(tenantId, documentId);
-
-        var enrolledCourseIds = _context.Set<Enrollment>()
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
-            .AsNoTracking()
-            .Where(e => e.TenantId == tenantId
-                && e.StudentId == studentId
-                && e.Status == EnrollmentStatus.Active
-                && (e.AccessExpiresOn == null || e.AccessExpiresOn > nowUtc))
-            .Select(e => e.CourseId);
-
-        var attachedToCurriculum = await _context.CourseAssets
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
-            .AsNoTracking()
-            .AnyAsync(a => a.TenantId == tenantId
-                && a.ResourceArn == documentArn
-                && a.State != CourseAssetState.Archived
-                && enrolledCourseIds.Contains(a.CourseId)
-                && _context.CurriculumResources.Any(r => r.CourseAssetId == a.Id), cancellationToken);
-
-        if (attachedToCurriculum)
-        {
-            return true;
-        }
-
-        return await _context.CourseOverviews
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
-            .AsNoTracking()
-            .AnyAsync(o => o.TenantId == tenantId
-                && o.CoverImageDocumentId == documentId
-                && enrolledCourseIds.Contains(o.CourseId), cancellationToken);
-    }
-
     public async Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
         CancellationToken cancellationToken = default)
     {

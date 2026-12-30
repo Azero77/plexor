@@ -26,7 +26,7 @@ public class CourseViewTests : BaseIntegrationTest
 
     public record ViewPlanResponse(Guid Id, string Name);
 
-    public record ViewResourceResponse(Guid CurriculumResourceId, string? CourseAssetId, string? ResourceArn, string Type, int Order, double DurationSeconds);
+    public record ViewResourceResponse(Guid CurriculumResourceId, string? CourseAssetId, string? ResourceArn, string Type, int Order, double DurationSeconds, bool IsPreview);
 
     public record ViewItemResponse(Guid Id, string Title, string Type, int Order, int BitIndex, bool IsCompleted, List<ViewResourceResponse> Resources);
 
@@ -147,12 +147,13 @@ public class CourseViewTests : BaseIntegrationTest
         view.Plans.Should().ContainSingle(p => p.Name == "Standard");
         view.Enrollment.Should().BeNull(because: "not enrolled — same shape, no overlay");
 
-        // curriculum tree + REAL resource identity: true ARN, course-asset id, duration...
+        // curriculum tree + scrubbed internal asset identifiers for un-enrolled callers (#162)
         view.Sections.Should().ContainSingle(because: body);
         var items = view.Sections.Single().Items;
         items.Should().HaveCount(2, because: body);
-        items.SelectMany(i => i.Resources).Should().OnlyContain(r => r != null && !string.IsNullOrEmpty(r.ResourceArn), because: body);
-        items.SelectMany(i => i.Resources).Should().OnlyContain(r => r != null && r.CourseAssetId != null && Guid.Parse(r.CourseAssetId) != Guid.Empty, because: body);
+        items.SelectMany(i => i.Resources).Should().OnlyContain(r => r != null && r.CurriculumResourceId != Guid.Empty, because: body);
+        items.SelectMany(i => i.Resources).Should().OnlyContain(r => r != null && r.ResourceArn == null && r.CourseAssetId == null, because: "anonymous/un-enrolled callers must not receive internal asset identifiers");
+        items.SelectMany(i => i.Resources).Should().OnlyContain(r => r != null && !r.IsPreview, because: body);
         items[0].Resources[0].DurationSeconds.Should().Be(300.0);
 
         // ...and the per-item flag is false for every caller with no enrollment (prospect/admin shape)
@@ -207,6 +208,8 @@ public class CourseViewTests : BaseIntegrationTest
         view!.Enrollment.Should().BeNull(because: "an admin's overlay simply shows no enrollment — never someone else's");
         view.SubjectName.Should().Be("Computer Science");
         view.SectionCount.Should().Be(1);
+        view.Sections.SelectMany(s => s.Items).SelectMany(i => i.Resources)
+            .Should().OnlyContain(r => r.CourseAssetId == null && r.ResourceArn == null, because: "un-enrolled callers must not receive internal asset identifiers");
     }
 
     private async Task<(HttpResponseMessage Response, ViewResponse? View, string Body)> SendViewRequestAsync(Guid courseId, Guid callerUserId)

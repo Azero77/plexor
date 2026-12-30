@@ -17,7 +17,7 @@ public class GetDocumentDownloadUrlSummary : Summary<GetDocumentDownloadUrlEndpo
     public GetDocumentDownloadUrlSummary()
     {
         Summary = "Generates a download URL for a document";
-        Description = "Returns a public CDN URL for public documents (anonymous allowed) or a pre-signed download URL for private documents (authorized for staff with documents:View or students with an active enrollment in a course referencing the document).";
+        Description = "Returns a public CDN URL for public documents (anonymous allowed) or a pre-signed download URL for private documents (authorized strictly for staff with documents:View).";
         Response<GetDocumentDownloadUrlResponse>(200, "URL generated successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden");

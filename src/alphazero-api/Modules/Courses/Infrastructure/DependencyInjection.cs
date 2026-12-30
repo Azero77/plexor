@@ -71,6 +71,8 @@ public static class DependencyInjection
         moduleServices.AddScoped<IFailedProvisioningRecordRepository, FailedProvisioningRecordRepository>();
         moduleServices.AddScoped<IAssessmentService, AssessmentService>();
         moduleServices.AddScoped<IPrincipalLookupService, PrincipalLookupService>();
+        moduleServices.AddScoped<IDocumentLookupService, DocumentLookupService>();
+        moduleServices.AddScoped<ICourseAssetAttachValidator, CourseAssetAttachValidator>();
         moduleServices.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         moduleServices.AddTransient<ICourseQueryBuilder, CourseQueryBuilder>();
 

@@ -138,8 +138,6 @@ public sealed class IssuePlaybackTicketCommandHandler : IRequestHandler<IssuePla
         var ticket = _ticketSigner.GenerateTicket(
             tenantId.Value,
             userId,
-            request.CourseId,
-            details.CurriculumItemId,
             details.ExternalResourceId,
             ttl,
             _deviceProvider.GetDeviceId());

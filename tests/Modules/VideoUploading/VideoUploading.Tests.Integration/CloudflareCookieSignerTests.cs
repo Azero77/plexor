@@ -156,4 +156,18 @@ public class CloudflareCookieSignerTests
         // Verified standard HMAC-SHA256("secret", "hello-cloudflare")
         hex.Should().Be("7edee75dd0da4c42175b49455d20fbf1beb7279ce40df50665c3e275136a7e21");
     }
+
+    [Fact]
+    public void GenerateSignedCookie_WithDefaultSettings_UsesFifteenMinuteTtl()
+    {
+        var defaultSigner = new CloudflareCookieSigner(Options.Create(new CloudflareSettings
+        {
+            VideoHmacSecret = TestSecret
+        }));
+
+        var before = DateTimeOffset.UtcNow;
+        var cookie = defaultSigner.GenerateSignedCookie(Guid.NewGuid(), Guid.NewGuid());
+
+        cookie.ExpiresAt.Should().BeCloseTo(before.AddMinutes(15), TimeSpan.FromSeconds(5));
+    }
 }

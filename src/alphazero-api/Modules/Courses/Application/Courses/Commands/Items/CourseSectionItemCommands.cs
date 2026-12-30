@@ -1,3 +1,4 @@
+using AlphaZero.Modules.Courses.Application.Courses.Commands.Assets;
 using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Shared.Application;
@@ -14,35 +15,37 @@ public record CurriculumResourceDto(
     int Order,
     string ResourceType,
     Guid? CourseAssetId,          // Layer 2 — the pool asset id (single source of truth)
+    bool IsPreview = false,
     double? DurationSeconds = null,
     string? DocumentTitle = null,
     string? DocumentType = null,
     bool? IsPublic = null,
     string? VariantName = null,
-    string? DocUri = null,
-    string? TextContent = null,
-    int? PassingScore = null)
+    string? TextContent = null)
 {
     public static CurriculumResourceDto From(CurriculumResource resource) => resource switch
     {
         VideoCurriculumResource v => new(
             v.Id, v.Order, v.ResourceType.ToString(), v.CourseAssetId,
+            IsPreview: v.IsPreview,
             DurationSeconds: v.DurationSeconds),
 
         DocumentCurriculumResource d => new(
             d.Id, d.Order, d.ResourceType.ToString(), d.CourseAssetId,
+            IsPreview: d.IsPreview,
             DocumentTitle: d.Title, DocumentType: d.DocumentType,
-            IsPublic: d.IsPublic, VariantName: d.VariantName, DocUri: d.DocUri),
+            IsPublic: d.IsPublic, VariantName: d.VariantName),
 
         ArticleCurriculumResource a => new(
             a.Id, a.Order, a.ResourceType.ToString(), a.CourseAssetId,
+            IsPreview: a.IsPreview,
             TextContent: a.TextContent),
 
         AssessmentCurriculumResource q => new(
             q.Id, q.Order, q.ResourceType.ToString(), q.CourseAssetId,
-            PassingScore: q.PassingScore),
+            IsPreview: q.IsPreview),
 
-        _ => new(resource.Id, resource.Order, resource.ResourceType.ToString(), resource.CourseAssetId)
+        _ => new(resource.Id, resource.Order, resource.ResourceType.ToString(), resource.CourseAssetId, IsPreview: resource.IsPreview)
     };
 }
 
@@ -110,43 +113,37 @@ public static class CurriculumResourceParser
                 continue;
             }
 
+            var isPreview = block.TryGetProperty("isPreview", out var previewProp) && previewProp.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? previewProp.GetBoolean()
+                : false;
+
             if (normalizedType is "video")
             {
                 var duration = block.TryGetProperty("durationSeconds", out var dProp) && dProp.TryGetDouble(out var d) ? d : 0;
-                resources.Add(new VideoCurriculumResource(Guid.NewGuid(), order++, courseAssetId.Value, duration));
+                resources.Add(new VideoCurriculumResource(Guid.NewGuid(), order++, courseAssetId.Value, duration, isPreview));
             }
             else if (normalizedType is "document")
             {
                 var title = block.TryGetProperty("title", out var tProp) ? tProp.GetString() ?? "Document" : "Document";
                 var docType = block.TryGetProperty("documentType", out var dtProp) ? dtProp.GetString() ?? "pdf" : "pdf";
-                var isPublic = !block.TryGetProperty("isPublic", out var pubProp) || pubProp.GetBoolean();
+                var isPublic = block.TryGetProperty("isPublic", out var pubProp) && pubProp.ValueKind is JsonValueKind.True or JsonValueKind.False && pubProp.GetBoolean();
                 var variant = block.TryGetProperty("variantName", out var varProp) ? varProp.GetString() : null;
 
-                if (block.TryGetProperty("docUri", out var uriProp) && !string.IsNullOrWhiteSpace(uriProp.GetString()))
-                {
-                    try
-                    {
-                        var parsed = DocumentCurriculumResource.ParseDocUri(uriProp.GetString()!);
-                        isPublic = parsed.IsPublic;
-                        variant = parsed.VariantName;
-                    }
-                    catch
-                    {
-                        // Fall back to original properties
-                    }
-                }
-
-                resources.Add(new DocumentCurriculumResource(Guid.NewGuid(), order++, title, courseAssetId.Value, docType, isPublic, variant));
+                // Client-supplied docUri is ignored; DocUri stays internal-only (ADR-0020).
+                resources.Add(new DocumentCurriculumResource(Guid.NewGuid(), order++, title, courseAssetId.Value, docType, isPublic, variant, isPreview));
             }
             else if (normalizedType is "quiz" or "assessment")
             {
-                var passingScore = block.TryGetProperty("passingScore", out var pProp) && pProp.TryGetInt32(out var p) ? p : 80;
-                resources.Add(new AssessmentCurriculumResource(Guid.NewGuid(), order++, passingScore, courseAssetId.Value));
+                if (isPreview)
+                {
+                    warnings.Add($"Assessment block at index {order} cannot be marked as public preview.");
+                }
+                resources.Add(new AssessmentCurriculumResource(Guid.NewGuid(), order++, courseAssetId.Value));
             }
             else
             {
                 // Article / text / inline
-                resources.Add(new ArticleCurriculumResource(Guid.NewGuid(), order++, block, courseAssetId));
+                resources.Add(new ArticleCurriculumResource(Guid.NewGuid(), order++, block, courseAssetId, isPreview));
             }
         }
 
@@ -215,13 +212,16 @@ public sealed class CourseSectionItemHandlers :
     IRequestHandler<DeleteCourseSectionItemCommand, ErrorOr<Success>>
 {
     private readonly ICourseRepository _courseRepository;
+    private readonly ICourseAssetAttachValidator _attachValidator;
     private readonly ILogger<CourseSectionItemHandlers> _logger;
 
     public CourseSectionItemHandlers(
         ICourseRepository courseRepository,
+        ICourseAssetAttachValidator attachValidator,
         ILogger<CourseSectionItemHandlers> logger)
     {
         _courseRepository = courseRepository;
+        _attachValidator = attachValidator;
         _logger = logger;
     }
 
@@ -237,6 +237,14 @@ public sealed class CourseSectionItemHandlers :
 
         var (resources, parseWarnings) = CurriculumResourceParser.Parse(request.MainType, request.Content);
         LogParseWarnings(parseWarnings, "create");
+
+        var previewError = RejectAssessmentPreview(request.MainType, request.Content);
+        if (previewError is not null)
+            return previewError.Value;
+
+        var validationResult = await ValidateResourcesAsync(request.CourseId, resources, cancellationToken);
+        if (validationResult.IsError)
+            return validationResult.Errors;
 
         // Creation is a single domain operation: it allocates the stable BitIndex, attaches the
         // item to the section, and raises CurriculumItemAddedDomainEvent so the active-mask
@@ -274,6 +282,15 @@ public sealed class CourseSectionItemHandlers :
 
         var (newResources, parseWarnings) = CurriculumResourceParser.Parse(request.MainType, request.Content);
         LogParseWarnings(parseWarnings, "update");
+
+        var previewError = RejectAssessmentPreview(request.MainType, request.Content);
+        if (previewError is not null)
+            return previewError.Value;
+
+        var validationResult = await ValidateResourcesAsync(request.CourseId, newResources, cancellationToken);
+        if (validationResult.IsError)
+            return validationResult.Errors;
+
         var mainType = CurriculumItem.ParseMainType(request.MainType);
 
         var updateResult = section.UpdateItem(request.ItemId, request.Title, mainType, newResources);
@@ -308,6 +325,52 @@ public sealed class CourseSectionItemHandlers :
         _courseRepository.Update(course);
         _logger.LogInformation("Deleted curriculum item {ItemId} from course {CourseId}.",
             request.ItemId, request.CourseId);
+
+        return Result.Success;
+    }
+
+    private static Error? RejectAssessmentPreview(string mainType, JsonElement content)
+    {
+        if (content.ValueKind != JsonValueKind.Array)
+            return null;
+
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object) continue;
+            var type = block.TryGetProperty("type", out var typeProp) ? typeProp.GetString() : mainType;
+            var normalized = (type ?? mainType).ToLowerInvariant();
+            if (normalized is "quiz" or "assessment"
+                && block.TryGetProperty("isPreview", out var previewProp)
+                && previewProp.ValueKind == JsonValueKind.True)
+            {
+                return Error.Validation(
+                    "CurriculumResource.AssessmentCannotBePreview",
+                    "Assessment resources cannot be marked as public preview.");
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<ErrorOr<Success>> ValidateResourcesAsync(
+        Guid courseId,
+        List<CurriculumResource> resources,
+        CancellationToken cancellationToken)
+    {
+        foreach (var resource in resources)
+        {
+            if (resource.CourseAssetId is not { } assetId)
+                continue;
+
+            var validation = await _attachValidator.ValidateAsync(
+                courseId,
+                assetId,
+                resource.IsPreview,
+                resource.ResourceType,
+                cancellationToken);
+            if (validation.IsError)
+                return validation.Errors;
+        }
 
         return Result.Success;
     }

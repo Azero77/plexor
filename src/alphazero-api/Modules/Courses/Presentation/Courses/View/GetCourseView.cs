@@ -16,7 +16,8 @@ public record CourseViewResourceResponse(
     string? ResourceArn,
     string Type,
     int Order,
-    double DurationSeconds);
+    double DurationSeconds,
+    bool IsPreview = false);
 
 public record CourseViewItemResponse(
     Guid Id,
@@ -139,7 +140,8 @@ public class GetCourseViewEndpoint : Endpoint<GetCourseViewRequest, CourseViewRe
                         r.ResourceArn,
                         r.Type,
                         r.Order,
-                        r.DurationSeconds)).ToList())).ToList())).ToList(),
+                        r.DurationSeconds,
+                        r.IsPreview)).ToList())).ToList())).ToList(),
             view.Enrollment is null
                 ? null
                 : new CourseViewEnrollmentResponse(

@@ -34,9 +34,32 @@ public record CourseResourceDetailsDto(
     public Guid ExternalResourceId => ResourceArn.ExtractResourceId() ?? Guid.Empty;
 }
 
+public record CourseResourceAuthorizationInfoDto(
+    Guid CurriculumResourceId,
+    Guid CurriculumItemId,
+    Guid SectionId,
+    Guid CourseId,
+    CourseStatus CourseStatus,
+    Guid CourseAssetId,
+    Guid CourseAssetCourseId,
+    Guid CourseAssetTenantId,
+    CourseAssetState CourseAssetState,
+    ResourceArn ResourceArn,
+    ResourceType ResourceType,
+    bool IsPreview)
+{
+    public Guid ExternalResourceId => ResourceArn.ExtractResourceId() ?? Guid.Empty;
+}
+
 public interface ICourseResourceQueryService
 {
     Task<CourseResourceDetailsDto?> GetResourceDetailsAsync(
+        Guid courseId,
+        Guid curriculumResourceId,
+        CancellationToken cancellationToken = default);
+
+    Task<CourseResourceAuthorizationInfoDto?> GetResourceAuthorizationInfoAsync(
+        Guid tenantId,
         Guid courseId,
         Guid curriculumResourceId,
         CancellationToken cancellationToken = default);

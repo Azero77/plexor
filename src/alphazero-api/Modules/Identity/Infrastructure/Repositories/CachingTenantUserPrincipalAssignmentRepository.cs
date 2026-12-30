@@ -13,16 +13,19 @@ public class CachingTenantUserPrincipalAssignmentRepository : TenantUserPrincipa
 
     private readonly ICachingService _cache;
     private readonly ITenantUserPrincipalAssignmentRepository _inner;
+    private readonly IClock _clock;
 
     public CachingTenantUserPrincipalAssignmentRepository(
         AppDbContext context, 
         IPrincipalRepository principalRepository, 
         ITenantUserPrincipalAssignmentRepository inner,
-        ICachingService cache) 
+        ICachingService cache,
+        IClock? clock = null) 
         : base(context, principalRepository)
     {
         _inner = inner;
         _cache = cache;
+        _clock = clock ?? new Clock();
     }
 
     public override async Task<TenantUserPrincipalAssignment?> GetActiveAssignment(Guid tenantUserId, string? resourceArn = null, CancellationToken ct = default)
@@ -40,10 +43,18 @@ public class CachingTenantUserPrincipalAssignmentRepository : TenantUserPrincipa
 
         if (assignments.Count == 0) return null;
 
-        if (resourceArn is null)
-            return assignments.FirstOrDefault();
+        var selected = resourceArn is null
+            ? assignments.FirstOrDefault()
+            : TenantUserPrincipalAssignmentRepository.SelectActiveAssignment(assignments, resourceArn);
 
-        return TenantUserPrincipalAssignmentRepository.SelectActiveAssignment(assignments, resourceArn);
+        if (selected is null) return null;
+
+        // Always re-check ExpiresAt against IClock after cache rehydration (never trust cache TTL).
+        var nowUtc = new DateTimeOffset(DateTime.SpecifyKind(_clock.Now, DateTimeKind.Utc));
+        if (selected.ExpiresAt is { } expiresAt && nowUtc >= expiresAt)
+            return null;
+
+        return selected;
     }
 
     public override Task<TenantUserPrincipalAssignment?> GetAssignmentAsync(
@@ -56,12 +67,12 @@ public class CachingTenantUserPrincipalAssignmentRepository : TenantUserPrincipa
     public override void Add(TenantUserPrincipalAssignment entity)
     {
         _inner.Add(entity);
-        _cache.Evict(IdentityCacheKeys.UserAssignments(entity.TenantUser.Id.ToString())); //evict key
+        _cache.Evict(IdentityCacheKeys.UserAssignments(entity.TenantUserId.ToString())); //evict key
     }
 
     public override void Remove(TenantUserPrincipalAssignment entity)
     {
         _inner.Remove(entity);
-        _cache.Evict(IdentityCacheKeys.UserAssignments(entity.TenantUser.Id.ToString())); //evict key
+        _cache.Evict(IdentityCacheKeys.UserAssignments(entity.TenantUserId.ToString())); //evict key
     }
 }

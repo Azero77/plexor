@@ -15,6 +15,7 @@ internal sealed record CachedAssignment(
     Guid TenantId,
     string ResourceArn,
     DateTime TimeCreated,
+    DateTimeOffset? ExpiresAt,
     CachedTenantUser TenantUser,
     CachedPrincipal Principal);
 
@@ -71,6 +72,7 @@ internal static class CachedAssignmentMapper
         assignment.TenantId,
         assignment.Resource.Value,
         assignment.TimeCreated,
+        assignment.ExpiresAt,
         new CachedTenantUser(
             assignment.TenantUser.Id,
             assignment.TenantUser.TenantId,
@@ -156,7 +158,8 @@ internal static class CachedAssignmentMapper
             tenantUser,
             principal,
             ResourceArn.Create(cached.ResourceArn).Value,
-            cached.TimeCreated);
+            cached.TimeCreated,
+            cached.ExpiresAt);
     }
 
     private static string? SerializeCondition(IConditionNode? condition)

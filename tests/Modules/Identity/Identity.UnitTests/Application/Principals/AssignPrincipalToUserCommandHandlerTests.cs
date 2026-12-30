@@ -65,27 +65,33 @@ public class AssignPrincipalToUserCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_Should_ReturnExistingAssignmentId_WhenAssignmentAlreadyExists()
+    public async Task Handle_Should_DeleteAndRecreateAssignment_WhenAssignmentAlreadyExists()
     {
         // Arrange
         _tenantProvider.GetTenant().Returns(TenantId);
 
         var user = TenantUser.Create(TenantId, "sub", "Ali").Value;
         var principal = Principal.Create(PrincipalId, "role", "hash", "Role", PrincipalType.Role, null, TenantId).Value;
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, ResourceArn, DateTime.UtcNow).Value;
+        var oldExpiry = DateTimeOffset.UtcNow.AddDays(-1);
+        var newExpiry = DateTimeOffset.UtcNow.AddDays(30);
+        var existing = TenantUserPrincipalAssignment.Create(TenantId, user, principal, ResourceArn, DateTime.UtcNow.AddDays(-31), oldExpiry).Value;
 
         _assignmentRepository.Get(Arg.Any<Expression<Func<TenantUserPrincipalAssignment, bool>>>(), Arg.Any<CancellationToken>())
-            .Returns(new List<TenantUserPrincipalAssignment> { assignment });
+            .Returns(new List<TenantUserPrincipalAssignment> { existing });
+        _userRepository.GetById(UserId).Returns(user);
+        _principalRepository.GetById(PrincipalId).Returns(principal);
 
-        var command = new AssignPrincipalToUserCommand(UserId, PrincipalId, ResourceArn);
+        var command = new AssignPrincipalToUserCommand(UserId, PrincipalId, ResourceArn, newExpiry);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
 
         // Assert
         result.IsError.Should().BeFalse();
-        result.Value.Should().Be(assignment.Id);
-        _assignmentRepository.DidNotReceive().Add(Arg.Any<TenantUserPrincipalAssignment>());
+        result.Value.Should().NotBe(existing.Id);
+        _assignmentRepository.Received(1).Remove(existing);
+        _assignmentRepository.Received(1).Add(Arg.Is<TenantUserPrincipalAssignment>(a =>
+            a.Id == result.Value && a.ExpiresAt == newExpiry));
     }
 
     [Fact]

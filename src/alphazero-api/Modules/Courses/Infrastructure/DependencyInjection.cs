@@ -43,11 +43,8 @@ public static class DependencyInjection
                 sp.GetRequiredService<EvictionTransactionInterceptor>());
         });
 
-        // Enrollment expiry scan (issue #34): in-process hosted service (non-HTTP trigger). The
-        // scan work lives in the module's own container (IEnrollmentExpiryService registered in
-        // AddCoursesPrivateInfrastructure so its IUnitOfWork is unambiguously the Courses one);
-        // the worker only bridges host lifecycle → module scope per pass.
-        services.AddHostedService<EnrollmentExpiryWorker>();
+        // EnrollmentExpiryWorker retired per ADR-0021 (Identity enforces assignment ExpiresAt directly).
+        // shortcut: IEnrollmentExpiryService registration stays until EnrollmentLifecycleEndpointTests & EnrollmentExpirySweepTests are retired.
 
         // Scheduled daily derived-from-source analytics refresh (issue #34 rework §3.6, step 12).
         services.AddHostedService<AlphaZero.Modules.Courses.Infrastructure.Analytics.CourseAnalyticsRefreshWorker>();

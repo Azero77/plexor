@@ -19,6 +19,7 @@ public record AuthorizationContext
     public string? DeviceId { get; init; }
     public string? UserMainDeviceId { get; init; }
     public string? IpAddress { get; init; }
+    public DateTimeOffset? AssignmentExpiresAt { get; init; }
 
     public AuthorizationContext ForResource(string requiredPermission, ResourceArn arn) => this with
     {

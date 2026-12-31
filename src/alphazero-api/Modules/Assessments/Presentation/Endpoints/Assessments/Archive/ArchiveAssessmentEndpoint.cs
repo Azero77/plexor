@@ -37,13 +37,25 @@ public class ArchiveAssessmentEndpoint : Endpoint<ArchiveAssessmentRequest>
     public override void Configure()
     {
         Patch("/assessments/{AssessmentId}/archive");
-        this.AccessControl("assessments:Archive", (req, tenantId) => ResourceArn.ForAssessment(tenantId, req.AssessmentId));
         Description(d => d.WithTags("Assessments").ClearDefaultAccepts());
         Summary(new ArchiveAssessmentSummary());
     }
 
     public override async Task HandleAsync(ArchiveAssessmentRequest req, CancellationToken ct)
     {
+        var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            Permissions.Assessments.Archive.Name,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            contextArn,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            isMutating: true,
+            validateContextWhenFlatAllowed: false,
+            ct);
+        if (!authorized)
+            return;
+
         var command = new ArchiveAssessmentCommand(req.AssessmentId);
         var result = await _module.Send(command, ct);
 

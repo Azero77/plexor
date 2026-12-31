@@ -41,13 +41,25 @@ public class UpdateAssessmentEndpoint : Endpoint<UpdateAssessmentRequest>
     public override void Configure()
     {
         Put("/assessments/{AssessmentId}");
-        this.AccessControl("assessments:Edit", (req, tenantId) => ResourceArn.ForAssessment(tenantId, req.AssessmentId));
         Description(d => d.WithTags("Assessments"));
         Summary(new UpdateAssessmentSummary());
     }
 
     public override async Task HandleAsync(UpdateAssessmentRequest req, CancellationToken ct)
     {
+        var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            Permissions.Assessments.Edit.Name,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            contextArn,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            isMutating: true,
+            validateContextWhenFlatAllowed: false,
+            ct);
+        if (!authorized)
+            return;
+
         var command = new UpdateAssessmentCommand(req.AssessmentId, req.Title, req.Description, req.PassingScore);
         var result = await _module.Send(command, ct);
 

@@ -38,13 +38,25 @@ public class GetAssessmentEndpoint : Endpoint<GetAssessmentRequest, AssessmentDe
     public override void Configure()
     {
         Get("/assessments/{Id}");
-        this.AccessControl("assessments:View", (req, tenantId) => ResourceArn.ForAssessment(tenantId, req.Id));
         Description(d => d.WithTags("Assessments"));
         Summary(new GetAssessmentSummary());
     }
 
     public override async Task HandleAsync(GetAssessmentRequest req, CancellationToken ct)
     {
+        var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            Permissions.Assessments.View.Name,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.Id),
+            contextArn,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.Id),
+            isMutating: false,
+            validateContextWhenFlatAllowed: false,
+            ct);
+        if (!authorized)
+            return;
+
         var query = new GetAssessmentQuery(req.Id, req.Version);
         var result = await _module.Send(query, ct);
 

@@ -6,6 +6,7 @@ namespace AlphaZero.Modules.Assessments.IntegrationEvents;
 /// </summary>
 public record AssessmentMetadataChangedIntegrationEvent(
     Guid AssessmentId,
+    Guid TenantId,
     string Title,
     string Type, // "Practice", "Final", etc.
     decimal PassingScore,

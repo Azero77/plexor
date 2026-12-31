@@ -779,7 +779,7 @@ public class CoursesCacheTests : BaseIntegrationTest
         {
             var coursesModule = scope.ServiceProvider.GetRequiredService<ICoursesModule>();
             var payload = JsonDocument.Parse("""{ "duration": "00:12:34" }""").RootElement;
-            var result = await coursesModule.Send(new SyncResourceMetadataCommand(videoId, payload));
+            var result = await coursesModule.Send(new SyncResourceMetadataCommand(tenantId, videoArn, payload));
             result.IsError.Should().BeFalse();
         }
 

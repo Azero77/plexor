@@ -5,7 +5,10 @@ namespace AlphaZero.Modules.Courses.Application.Services;
 public sealed record DocumentMetadataResult(
     Guid DocumentId,
     bool Exists,
-    bool IsPublic);
+    bool IsPublic,
+    string? Title = null,
+    string? FileType = null,
+    long FileSizeBytes = 0);
 
 /// <summary>
 /// Cross-module read-only lookup to Documents for validating document visibility rules

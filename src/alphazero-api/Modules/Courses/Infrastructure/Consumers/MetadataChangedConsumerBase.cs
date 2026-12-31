@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Courses.Application.Courses.Commands.SyncResourceMetadata;
+using AlphaZero.Shared.Domain;
 using MassTransit;
 using System.Text.Json;
 
@@ -20,9 +21,14 @@ public abstract class MetadataChangedConsumerBase<TEvent> : IConsumer<TEvent>
     }
 
     /// <summary>
-    /// Extract the source resource ID from the integration event.
+    /// Extract the owning tenant ID from the integration event.
     /// </summary>
-    protected abstract Guid ExtractResourceId(TEvent message);
+    protected abstract Guid ExtractTenantId(TEvent message);
+
+    /// <summary>
+    /// Extract the external resource ARN from the integration event.
+    /// </summary>
+    protected abstract ResourceArn ExtractResourceArn(TEvent message);
 
     /// <summary>
     /// Build an anonymous object containing the metadata fields to sync.
@@ -33,9 +39,10 @@ public abstract class MetadataChangedConsumerBase<TEvent> : IConsumer<TEvent>
     public async Task Consume(ConsumeContext<TEvent> context)
     {
         var msg = context.Message;
-        var resourceId = ExtractResourceId(msg);
+        var tenantId = ExtractTenantId(msg);
+        var resourceArn = ExtractResourceArn(msg);
         var metadataJson = JsonSerializer.SerializeToElement(BuildMetadataPayload(msg));
-        var command = new SyncResourceMetadataCommand(resourceId, metadataJson);
+        var command = new SyncResourceMetadataCommand(tenantId, resourceArn, metadataJson);
         await _coursesModule.Send(command, context.CancellationToken);
     }
 }

@@ -32,6 +32,7 @@ public class DocumentDomainEventHandlers :
 
         var integrationEvent = new DocumentMetadataChangedIntegrationEvent(
             notification.DocumentId,
+            document.TenantId,
             notification.Title,
             notification.Description,
             document.FileType,

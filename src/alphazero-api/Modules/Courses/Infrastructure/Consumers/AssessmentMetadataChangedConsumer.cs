@@ -1,7 +1,5 @@
 using AlphaZero.Modules.Assessments.IntegrationEvents;
-using AlphaZero.Modules.Courses.Application.Courses.Commands.SyncResourceMetadata;
-using MassTransit;
-using System.Text.Json;
+using AlphaZero.Shared.Domain;
 
 namespace AlphaZero.Modules.Courses.Infrastructure.Consumers;
 
@@ -10,8 +8,11 @@ public class AssessmentMetadataChangedConsumer : MetadataChangedConsumerBase<Ass
     public AssessmentMetadataChangedConsumer(ICoursesModule coursesModule)
         : base(coursesModule) { }
 
-    protected override Guid ExtractResourceId(AssessmentMetadataChangedIntegrationEvent message)
-        => message.AssessmentId;
+    protected override Guid ExtractTenantId(AssessmentMetadataChangedIntegrationEvent message)
+        => message.TenantId;
+
+    protected override ResourceArn ExtractResourceArn(AssessmentMetadataChangedIntegrationEvent message)
+        => ResourceArn.ForAssessment(message.TenantId, message.AssessmentId);
 
     protected override object BuildMetadataPayload(AssessmentMetadataChangedIntegrationEvent message)
         => new

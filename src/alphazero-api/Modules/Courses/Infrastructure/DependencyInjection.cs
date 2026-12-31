@@ -70,6 +70,8 @@ public static class DependencyInjection
         moduleServices.AddScoped<IEnrollmentAuditRepository, EnrollmentAuditRepository>();
         moduleServices.AddScoped<IFailedProvisioningRecordRepository, FailedProvisioningRecordRepository>();
         moduleServices.AddScoped<IAssessmentService, AssessmentService>();
+        moduleServices.AddScoped<IAssessmentLookupService, AssessmentLookupService>();
+        moduleServices.AddScoped<IVideoLookupService, VideoLookupService>();
         moduleServices.AddScoped<IPrincipalLookupService, PrincipalLookupService>();
         moduleServices.AddScoped<IDocumentLookupService, DocumentLookupService>();
         moduleServices.AddScoped<ILearnResourceDeliveryClient, LearnResourceDeliveryClient>();

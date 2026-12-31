@@ -28,7 +28,10 @@ public sealed class DocumentLookupService : IDocumentLookupService
             return new DocumentMetadataResult(
                 documentId,
                 existsResponse.Message.Exists,
-                existsResponse.Message.IsPublic);
+                existsResponse.Message.IsPublic,
+                existsResponse.Message.Title,
+                existsResponse.Message.FileType,
+                existsResponse.Message.FileSizeBytes);
         }
 
         return new DocumentMetadataResult(documentId, Exists: false, IsPublic: false);

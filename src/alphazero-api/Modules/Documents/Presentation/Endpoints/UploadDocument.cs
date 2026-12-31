@@ -19,7 +19,8 @@ public static class UploadDocument
         string ContentType,
         long FileSizeBytes,
         string? ProfileType,
-        bool IsPublic = false);
+        bool IsPublic = false,
+        string? TargetResourceArn = null);
 
     public record Response(
         Guid DocumentId,
@@ -52,7 +53,8 @@ public static class UploadDocument
                 request.ContentType,
                 request.FileSizeBytes,
                 request.ProfileType,
-                request.IsPublic);
+                request.IsPublic,
+                request.TargetResourceArn);
 
             var response = await module.Send<UploadDocumentCommand, ErrorOr<UploadDocumentResponse>>(command);
 

@@ -9,6 +9,7 @@ using AlphaZero.Modules.Assessments.Domain.Enums;
 using AlphaZero.Modules.Assessments.Domain.Models.Content;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
+using MassTransit;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -19,6 +20,7 @@ public class AssessmentHandlersAndValidatorsTests
     private readonly IAssessmentRepository _repository = Substitute.For<IAssessmentRepository>();
     private readonly ITenantProvider _tenantProvider = Substitute.For<ITenantProvider>();
     private readonly IAssestmentValidtorFactory _validatorFactory = Substitute.For<IAssestmentValidtorFactory>();
+    private readonly IPublishEndpoint _publishEndpoint = Substitute.For<IPublishEndpoint>();
     private readonly Guid _tenantId = Guid.NewGuid();
 
     public AssessmentHandlersAndValidatorsTests()
@@ -38,7 +40,8 @@ public class AssessmentHandlersAndValidatorsTests
             _repository,
             _tenantProvider,
             NullLogger<CreateAssessmentCommandHandler>.Instance,
-            _validatorFactory);
+            _validatorFactory,
+            _publishEndpoint);
 
         var command = new CreateAssessmentCommand("Exam", "Desc", type, 10m);
         var result = await handler.Handle(command, CancellationToken.None);
@@ -56,7 +59,8 @@ public class AssessmentHandlersAndValidatorsTests
             _repository,
             _tenantProvider,
             NullLogger<CreateAssessmentCommandHandler>.Instance,
-            _validatorFactory);
+            _validatorFactory,
+            _publishEndpoint);
 
         var invalidContent = new AssessmentContent
         {

@@ -60,7 +60,7 @@ public class SyncResourceMetadataIntegrationTests : BaseIntegrationTest
         }
         """).RootElement;
 
-        var command = new SyncResourceMetadataCommand(videoId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, videoArn, payload);
 
         // Act
         var result = await coursesModule.Send(command);
@@ -108,7 +108,7 @@ public class SyncResourceMetadataIntegrationTests : BaseIntegrationTest
         }
         """).RootElement;
 
-        var command = new SyncResourceMetadataCommand(docId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, docArn, payload);
 
         // Act
         var result = await coursesModule.Send(command);
@@ -154,7 +154,7 @@ public class SyncResourceMetadataIntegrationTests : BaseIntegrationTest
         }
         """).RootElement;
 
-        var command = new SyncResourceMetadataCommand(assessmentId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, assessmentArn, payload);
 
         // Act
         var result = await coursesModule.Send(command);
@@ -235,6 +235,7 @@ public class SyncResourceMetadataIntegrationTests : BaseIntegrationTest
         // Act: Publish integration event
         await bus.Publish(new DocumentMetadataChangedIntegrationEvent(
             docId,
+            tenantId,
             "Updated Doc Name via Bus",
             "New Doc Desc",
             "application/pdf",

@@ -21,7 +21,8 @@ public record UploadDocumentCommand(
     string ContentType,
     long FileSizeBytes,
     string? ProfileType = null,
-    bool IsPublic = false
+    bool IsPublic = false,
+    string? TargetResourceArn = null
 ) : ICommand<UploadDocumentResponse>;
 
 public record UploadDocumentResponse(
@@ -77,6 +78,22 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
         if (tenantId is null)
             return Error.Unauthorized("Tenant.NotFound", "Active tenant is required.");
 
+        string? normalizedTargetArn = null;
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.TargetResourceArn, out var targetArn))
+                return Error.Validation("Document.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
+
+            if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return Error.Forbidden("Document.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
+
+            var segments = targetArn.ResourcePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length != 3 || !Guid.TryParse(segments[2], out _))
+                return Error.Validation("Document.InvalidTargetContainer", "TargetResourceArn must reference a valid container resource.");
+
+            normalizedTargetArn = targetArn.Value;
+        }
+
         var documentId = Guid.NewGuid();
         var extension = Path.GetExtension(request.FileName).TrimStart('.');
         if (string.IsNullOrWhiteSpace(extension))
@@ -128,7 +145,14 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
 
         _documentRepository.Add(documentResult.Value);
         
-        await _publishEndpoint.Publish(new DocumentUploadInitiatedEvent(documentId, tenantId.Value), cancellationToken);
+        await _publishEndpoint.Publish(new DocumentUploadInitiatedEvent(
+            documentId,
+            tenantId.Value,
+            request.Title,
+            request.FileName,
+            request.ContentType,
+            request.FileSizeBytes,
+            normalizedTargetArn), cancellationToken);
 
         _logger.LogInformation("Document {DocumentId} initialized for Tenant {TenantId} with ", documentId, tenantId.Value);
 

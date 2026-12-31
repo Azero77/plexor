@@ -39,9 +39,11 @@ public class SyncResourceMetadataTests
     public async Task Handle_Should_ReturnSuccess_WhenAssetDoesNotExist()
     {
         // Arrange
-        var resourceId = Guid.NewGuid();
-        _assetRepository.GetById(resourceId, Arg.Any<CancellationToken>()).Returns((CourseAsset?)null);
-        var command = new SyncResourceMetadataCommand(resourceId, JsonDocument.Parse("{}").RootElement);
+        var tenantId = Guid.NewGuid();
+        var resourceArn = ResourceArn.ForVideo(tenantId, Guid.NewGuid());
+        _assetRepository.Get(Arg.Any<System.Linq.Expressions.Expression<Func<CourseAsset, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<CourseAsset>());
+        var command = new SyncResourceMetadataCommand(tenantId, resourceArn, JsonDocument.Parse("{}").RootElement);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -59,12 +61,13 @@ public class SyncResourceMetadataTests
         var videoId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var arn = ResourceArn.ForVideo(tenantId, videoId);
-        var asset = VideoCourseAsset.Create(videoId, tenantId, arn, "Original Title", courseId).Value;
+        var asset = VideoCourseAsset.Create(Guid.NewGuid(), tenantId, arn, "Original Title", courseId).Value;
 
-        _assetRepository.GetById(videoId, Arg.Any<CancellationToken>()).Returns(asset);
+        _assetRepository.Get(Arg.Any<System.Linq.Expressions.Expression<Func<CourseAsset, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(new CourseAsset[] { asset });
 
         var payload = JsonDocument.Parse("""{"Title": "Updated Title", "duration": "00:15:00"}""").RootElement;
-        var command = new SyncResourceMetadataCommand(videoId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, arn, payload);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -83,12 +86,13 @@ public class SyncResourceMetadataTests
         var videoId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var arn = ResourceArn.ForVideo(tenantId, videoId);
-        var asset = VideoCourseAsset.Create(videoId, tenantId, arn, "Old Title", courseId).Value;
+        var asset = VideoCourseAsset.Create(Guid.NewGuid(), tenantId, arn, "Old Title", courseId).Value;
 
-        _assetRepository.GetById(videoId, Arg.Any<CancellationToken>()).Returns(asset);
+        _assetRepository.Get(Arg.Any<System.Linq.Expressions.Expression<Func<CourseAsset, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(new CourseAsset[] { asset });
 
         var payload = JsonDocument.Parse("""{"title": "Camel Case Title"}""").RootElement;
-        var command = new SyncResourceMetadataCommand(videoId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, arn, payload);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -322,9 +326,10 @@ public class SyncResourceMetadataTests
         var assessmentId = Guid.NewGuid();
         var courseId = Guid.NewGuid();
         var arn = ResourceArn.ForAssessment(tenantId, assessmentId);
-        var asset = AssessmentCourseAsset.Create(assessmentId, tenantId, arn, "Old Assessment Title", courseId, 10, AssessmentType.Practice).Value;
+        var asset = AssessmentCourseAsset.Create(Guid.NewGuid(), tenantId, arn, "Old Assessment Title", courseId, 10, AssessmentType.Practice).Value;
 
-        _assetRepository.GetById(assessmentId, Arg.Any<CancellationToken>()).Returns(asset);
+        _assetRepository.Get(Arg.Any<System.Linq.Expressions.Expression<Func<CourseAsset, bool>>>(), Arg.Any<CancellationToken>())
+            .Returns(new CourseAsset[] { asset });
 
         var payload = JsonDocument.Parse("""
         {
@@ -334,7 +339,7 @@ public class SyncResourceMetadataTests
         }
         """).RootElement;
 
-        var command = new SyncResourceMetadataCommand(assessmentId, payload);
+        var command = new SyncResourceMetadataCommand(tenantId, arn, payload);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);

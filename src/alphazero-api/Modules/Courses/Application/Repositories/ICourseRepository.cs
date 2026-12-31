@@ -96,4 +96,20 @@ public interface ICourseResourceQueryService
         Guid courseId,
         Guid curriculumResourceId,
         CancellationToken cancellationToken = default);
+
+    Task<bool> CourseExistsInTenantAsync(
+        Guid tenantId,
+        Guid courseId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> HasActiveCourseAssetAsync(
+        Guid tenantId,
+        Guid courseId,
+        ResourceArn resourceArn,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> IsAssetSharedAcrossCoursesAsync(
+        Guid tenantId,
+        ResourceArn resourceArn,
+        CancellationToken cancellationToken = default);
 }

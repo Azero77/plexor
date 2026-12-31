@@ -64,8 +64,16 @@ public class CoursesModule : AppModule, ICoursesModule
             o.DuplicateDetectionWindow = TimeSpan.FromMinutes(30);
         });
 
-        configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(typeof(CoursesModule).Assembly);
-        configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(typeof(AlphaZero.Modules.Courses.Infrastructure.Consumers.AssessmentMetadataChangedConsumer).Assembly);
+        configuration.AddConsumer<
+            AlphaZero.Modules.Courses.Infrastructure.Consumers.AuthorizeContextualActionConsumer,
+            AlphaZero.Modules.Courses.Infrastructure.Consumers.AuthorizeContextualActionConsumerDefinition>();
+
+        configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(
+            t => t != typeof(AlphaZero.Modules.Courses.Infrastructure.Consumers.AuthorizeContextualActionConsumer),
+            typeof(CoursesModule).Assembly);
+        configuration.AddModuleConsumers<Infrastructure.Persistance.AppDbContext>(
+            t => t != typeof(AlphaZero.Modules.Courses.Infrastructure.Consumers.AuthorizeContextualActionConsumer),
+            typeof(AlphaZero.Modules.Courses.Infrastructure.Consumers.AssessmentMetadataChangedConsumer).Assembly);
 
         EndpointConvention.Map<EnrollFromSagaCommand>(new Uri("queue:enroll-from-saga"));
         EndpointConvention.Map<AssignRoleFromSagaCommand>(new Uri("queue:assign-role-from-saga"));

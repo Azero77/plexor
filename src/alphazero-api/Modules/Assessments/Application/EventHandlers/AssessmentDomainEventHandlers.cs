@@ -30,8 +30,12 @@ public class AssessmentDomainEventHandlers :
 
     public async Task Handle(AssessmentCreatedDomainEvent notification, CancellationToken ct)
     {
+        var assessment = await _assessmentRepository.GetByIdAsync(notification.AssessmentId, ct);
+        if (assessment == null) return;
+
         var integrationEvent = new AssessmentMetadataChangedIntegrationEvent(
             notification.AssessmentId,
+            assessment.TenantId,
             notification.Title,
             notification.Type,
             notification.PassingScore,
@@ -48,6 +52,7 @@ public class AssessmentDomainEventHandlers :
 
         var integrationEvent = new AssessmentMetadataChangedIntegrationEvent(
             notification.AssessmentId,
+            assessment.TenantId,
             notification.Title,
             notification.Type,
             notification.PassingScore,
@@ -64,6 +69,7 @@ public class AssessmentDomainEventHandlers :
 
         var integrationEvent = new AssessmentMetadataChangedIntegrationEvent(
             assessment.Id,
+            assessment.TenantId,
             assessment.Title,
             assessment.Type.ToString(),
             assessment.PassingScore,

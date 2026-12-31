@@ -35,6 +35,7 @@ public sealed record GetCourseDocumentDeliveryResponse(
 /// </summary>
 public record DocumentMetadataChangedIntegrationEvent(
     Guid DocumentId,
+    Guid TenantId,
     string Title,
     string? Description,
     string FileType,
@@ -43,7 +44,12 @@ public record DocumentMetadataChangedIntegrationEvent(
 
 public record DocumentUploadInitiatedEvent(
     Guid DocumentId,
-    Guid TenantId);
+    Guid TenantId,
+    string Title = "",
+    string FileName = "",
+    string ContentType = "",
+    long FileSizeBytes = 0,
+    string? TargetResourceArn = null);
 
 public record DocumentProcessingRequestedEvent(
     Guid DocumentId,

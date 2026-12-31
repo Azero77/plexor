@@ -16,8 +16,8 @@ public class GetVideoMetadataConsumer : IConsumer<GetVideoMetadataRequest>
     public async Task Consume(ConsumeContext<GetVideoMetadataRequest> context)
     {
         var video = await _videoRepository.GetByIdAsync(context.Message.VideoId);
-        
-        if (video == null)
+
+        if (video == null || video.TenantId != context.Message.TenantId)
         {
             await context.RespondAsync(new VideoMetaDataNotFoundResponse(context.Message.VideoId));
             return;

@@ -32,10 +32,13 @@ public class VideoUploadingStartedEventHandler : IConsumer<UploadVideoRequestedE
         if (string.IsNullOrEmpty(msg.TargetResourceArn))
             return;
 
-        var arnResult = ResourceArn.Create(msg.TargetResourceArn);
-        if (arnResult.IsError) return;
+        if (!ResourceArn.TryParse(msg.TargetResourceArn, out var arn))
+            return;
 
-        var courseId = arnResult.Value.ExtractCourseId();
+        if (!string.Equals(arn.TenantIdString, msg.TenantId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var courseId = arn.ExtractCourseId();
         if (courseId is null) return;
 
         var command = new CreateVideoCourseAssetCommand(
@@ -73,7 +76,10 @@ public class VideoUploadingFailedEventHandler : IConsumer<VideoProcessingFailedE
     {
         var msg = context.Message;
 
-        var command = new MarkCourseAssetFailedCommand(msg.VideoId, msg.Reason);
+        var command = new MarkCourseAssetFailedCommand(
+            msg.TenantId,
+            ResourceArn.ForVideo(msg.TenantId, msg.VideoId),
+            msg.Reason);
         var result = await _coursesModule.Send(command, context.CancellationToken);
 
         if (result.IsError)
@@ -109,7 +115,10 @@ public class VideoUploadedEventHandler : IConsumer<VideoPublishedIntegrationEven
             relativeUrl = msg.RelativeUrl
         });
 
-        var command = new MarkCourseAssetAvailableCommand(msg.VideoId, payload);
+        var command = new MarkCourseAssetAvailableCommand(
+            msg.TenantId,
+            ResourceArn.ForVideo(msg.TenantId, msg.VideoId),
+            payload);
         var result = await _coursesModule.Send(command, context.CancellationToken);
 
         if (result.IsError)

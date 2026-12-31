@@ -1,4 +1,5 @@
 using AlphaZero.Modules.Documents.IntegrationEvents;
+using AlphaZero.Shared.Domain;
 
 namespace AlphaZero.Modules.Courses.Infrastructure.Consumers;
 
@@ -11,8 +12,11 @@ public class DocumentMetadataChangedConsumer : MetadataChangedConsumerBase<Docum
     public DocumentMetadataChangedConsumer(ICoursesModule coursesModule)
         : base(coursesModule) { }
 
-    protected override Guid ExtractResourceId(DocumentMetadataChangedIntegrationEvent message)
-        => message.DocumentId;
+    protected override Guid ExtractTenantId(DocumentMetadataChangedIntegrationEvent message)
+        => message.TenantId;
+
+    protected override ResourceArn ExtractResourceArn(DocumentMetadataChangedIntegrationEvent message)
+        => ResourceArn.ForDocument(message.TenantId, message.DocumentId);
 
     protected override object BuildMetadataPayload(DocumentMetadataChangedIntegrationEvent message)
         => new

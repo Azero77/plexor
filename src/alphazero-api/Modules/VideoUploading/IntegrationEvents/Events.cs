@@ -48,7 +48,7 @@ public record VideoPublishedIntegrationEvent(
     Guid TenantId,
     string RelativeUrl);
 
-public record GetVideoMetadataRequest(Guid VideoId);
+public record GetVideoMetadataRequest(Guid VideoId, Guid TenantId);
 
 public record VideoMetadataResponse(
     Guid VideoId,

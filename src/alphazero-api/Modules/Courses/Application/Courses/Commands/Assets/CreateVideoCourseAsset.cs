@@ -37,14 +37,17 @@ public sealed class CreateVideoCourseAssetCommandHandler
     public async Task<ErrorOr<Success>> Handle(
         CreateVideoCourseAssetCommand request, CancellationToken ct)
     {
-        // Idempotency: check if asset already exists
-        var existing = await _assetRepository.GetById(request.VideoId, ct);
+        var videoArn = ResourceArn.ForVideo(request.TenantId, request.VideoId);
+
+        // Idempotency on (TenantId, CourseId, ResourceArn) so the same video can be reused across courses.
+        var existing = await _assetRepository.GetFirst(
+            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn == videoArn,
+            ct);
         if (existing is not null)
             return Result.Success;
 
-        var videoArn = ResourceArn.ForVideo(request.TenantId, request.VideoId);
         var assetResult = VideoCourseAsset.Create(
-            request.VideoId, request.TenantId, videoArn, request.Title, request.CourseId);
+            Guid.NewGuid(), request.TenantId, videoArn, request.Title, request.CourseId);
 
         if (assetResult.IsError) return assetResult.Errors;
 

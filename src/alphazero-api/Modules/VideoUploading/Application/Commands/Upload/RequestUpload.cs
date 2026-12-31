@@ -97,6 +97,19 @@ public sealed class UploadCommandHandler(
         Guid? tenantId = tenantProvider.GetTenant();
         if (tenantId is null) return Error.Failure("Tenant.NotFound", "Tenant not found in context.");
 
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.TargetResourceArn, out var targetArn))
+                return Error.Validation("Video.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
+
+            if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return Error.Forbidden("Video.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
+
+            var segments = targetArn.ResourcePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length != 3 || !Guid.TryParse(segments[2], out _))
+                return Error.Validation("Video.InvalidTargetContainer", "TargetResourceArn must reference a valid container resource.");
+        }
+
         Guid videoId = Guid.NewGuid();
         
         var isDefaultThumbnail = request.UploadThumbnail is null;

@@ -15,6 +15,7 @@ public record CreateAssessmentRequest
     public string Type { get; init; } = default!;
     public decimal PassingScore { get; init; }
     public AssessmentContent? InitialContent { get; init; }
+    public string? TargetResourceArn { get; init; }
 }
 
 public record CreateAssessmentResponse(Guid Id);
@@ -51,7 +52,7 @@ public class CreateAssessmentEndpoint : Endpoint<CreateAssessmentRequest, Create
 
     public override async Task HandleAsync(CreateAssessmentRequest req, CancellationToken ct)
     {
-        var command = new CreateAssessmentCommand(req.Title, req.Description, req.Type, req.PassingScore, req.InitialContent);
+        var command = new CreateAssessmentCommand(req.Title, req.Description, req.Type, req.PassingScore, req.InitialContent, req.TargetResourceArn);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)

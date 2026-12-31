@@ -199,8 +199,8 @@ public sealed class AssessmentsContextualAuthorizationTests(AssessmentsApiFactor
                 new AssessmentItem
                 {
                     Id = questionId,
-                    Type = ItemType.Question,
-                    QuestionType = QuestionType.MCQ,
+                    Type = AlphaZero.Modules.Assessments.Domain.Enums.ItemType.Question,
+                    QuestionType = AlphaZero.Modules.Assessments.Domain.Enums.QuestionType.MCQ,
                     Points = 10m,
                     RenderData = new { text = "2+2?" },
                     GradingData = new GradingData

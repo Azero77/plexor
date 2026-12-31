@@ -46,6 +46,7 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (52 FastEndpoi
 | PUT | `/courses/{CourseId}/plans/{PlanId}` | `courses:Edit` (course) | Update plan |
 | DELETE | `/courses/{CourseId}/plans/{PlanId}` | `courses:Edit` (course) | Remove plan |
 | GET | `/courses/{CourseId}/pool` | `courses:View` (course) | List course asset pool |
+| POST | `/courses/{CourseId}/pool` | `courses:Edit` (course) | Register an existing tenant resource into the course pool |
 | POST | `/courses/{CourseId}/pool/{AssetId}/assign` | `courses:Edit` (course) | Assign asset to curriculum |
 | DELETE | `/courses/{CourseId}/items/{ItemId}/unassign` | `courses:Edit` (course) | Unassign item, release assets |
 | DELETE | `/courses/{CourseId}/pool/{AssetId}/dismiss` | `courses:Edit` (course) | Archive unused pool asset |
@@ -285,6 +286,14 @@ Source of truth: `src/alphazero-api/Modules/Courses/Presentation` (52 FastEndpoi
 - **Query:** `GetCoursePoolRequest { Guid CourseId, bool IncludeAssigned = false, bool IncludeInUse = false }` — `CourseId` NotEmpty; `IncludeAssigned || IncludeInUse` maps to `IncludeAssigned` in query.
 - **Response:** `200 OK` `List<CourseAssetDto>`: `{ Guid Id, string Title, string AssetType, string State, string ResourceArn, DateTime UploadedAt, TimeSpan? Duration, string? ThumbnailUrl, string? FileName, int? QuestionsNumber }`.
 - **Errors:** `400`; `401`; `403`.
+
+### 24b. `POST /courses/{CourseId}/pool`
+- **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/Pool/RegisterPoolAsset.cs` (`RegisterPoolAssetEndpoint`)
+- **Purpose:** Attaches an existing Video, Document, or Assessment owned by the same tenant to the course pool without re-uploading. Idempotent on `(TenantId, CourseId, ResourceArn)` (ADR-0022).
+- **Auth:** `courses:Edit` on `ResourceArn.ForCourse(tenantId, req.CourseId)`.
+- **Input:** route `CourseId`; body `RegisterPoolAssetRequest { Guid CourseId, string ResourceArn }`.
+- **Response:** `200 OK` `RegisterPoolAssetResponse { Guid AssetId }`.
+- **Errors:** `400` validation failure; `401` unauthenticated; `403` missing `courses:Edit` or cross-tenant ARN; `404` course or underlying resource not found.
 
 ### 25. `POST /courses/{CourseId}/pool/{AssetId}/assign`
 - **File:** `src/alphazero-api/Modules/Courses/Presentation/Courses/Pool/AssignAsset.cs` (`AssignAssetEndpoint`)

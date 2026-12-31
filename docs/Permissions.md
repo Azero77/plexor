@@ -6,15 +6,29 @@ The code source of truth is `AlphaZero.Shared.Authorization.PermissionRegistry` 
 ## Standard Format
 `{service}:{action}` (e.g., `courses:Create`)
 
-## Canonical Resource ARN Grammar (ADR-0017 D2.1)
-Every permission check evaluates against a concrete 4-segment `ResourceArn` (`az:{service}:{tenantId}:{resourcePath}`) matched by strict 4-segment `ResourcePattern` scopes (`ResourcePattern.All` = `az:*:*:*`):
+## Canonical Resource ARN Grammar (ADR-0017 D2.1, amended by ADR-0022)
+Every permission check evaluates against a concrete 4-segment `ResourceArn` (`az:{service}:{tenantId}:{resourcePath}`) matched by strict 4-segment `ResourcePattern` scopes (`ResourcePattern.All` = `az:*:*:*`). Every `ResourcePath` is prefixed with its owning **plural module key** so `arn.ResourcePath.Split('/')[0]` identifies the owning module for contextual authorization routing (`queue:auth-{moduleKey}`):
 - **`global`** is the sole outside-tenant `{tenantId}` sentinel; `Guid.Empty` is rejected.
-- **Platform root (`ResourceArn.AppUrn`):** `az:platform:global:root`.
-- **Academy root (`ResourceArn.ForTenant(tid)`):** `az:tenant:{tid}:tenant/{tid}`.
+- **Platform root (`ResourceArn.AppUrn`):** `az:platform:global:platform/root`.
+- **Academy root (`ResourceArn.ForTenant(tid)`):** `az:tenant:{tid}:tenants/tenant/{tid}`.
 - **Platform tenant collection root (`ResourceArn.ForServiceRoot("tenant")`):** `az:tenant:global:root`.
-- **Cross-tenant user (`ResourceArn.ForUser(uid)`):** `az:user:global:user/{uid}`.
+- **Cross-tenant user (`ResourceArn.ForUser(uid)`):** `az:user:global:identity/user/{uid}`.
 - **Service collection root (`ResourceArn.ForServiceRoot(service, tid)`):** `az:{service}:{tid}:root` (or `az:{service}:global:root` when `tenantId` is `null`).
-- **Exact entity service segments:** Nested resources retain distinct service names (`section`, `lesson`, `coursevideo`, `submission`). Subtree scopes spanning child entities use `az:*:{tid}:course/{courseId}/*`; non-`*` service segments are strictly enforced so `az:course:{tid}:*` cannot match unrelated services.
+- **Module-prefixed resource paths:**
+
+| Module key | Examples |
+| :--- | :--- |
+| `courses` | `courses/course/{id}`, `courses/course/{cid}/section/{sid}`, `courses/course/{cid}/section/{sid}/lesson/{lid}`, `courses/course/{cid}/video/{vid}`, `courses/course/{cid}/section/{sid}/assessment/{aid}`, `courses/subject/{id}`, `courses/enrollment/{id}` |
+| `videos` | `videos/video/{id}` |
+| `documents` | `documents/document/{id}` |
+| `assessments` | `assessments/assessment/{id}`, `assessments/submission/{id}` |
+| `libraries` | `libraries/library/{id}`, `libraries/batch/{batchId}/code/{codeId}` (or `libraries/code/{id}`) |
+| `identity` | `identity/principal/{id}`, `identity/policy/{id}`, `identity/user/{id}` |
+| `tenants` | `tenants/tenant/{id}` |
+| `platform` | `platform/root` |
+
+- **Exact entity service segments:** Nested resources retain distinct service names (`section`, `lesson`, `coursevideo`, `submission`). Subtree scopes spanning child entities use `az:*:{tid}:courses/course/{courseId}/*`; non-`*` service segments are strictly enforced so `az:course:{tid}:*` cannot match unrelated services.
+- **Contextual authorization (`X-Context-Resource-Arn` / `targetResourceArn`):** Course-scoped authoring principals call flat `VideoUploading`, `Documents`, and `Assessments` endpoints with an untrusted container hint (`targetResourceArn` on create/upload; `X-Context-Resource-Arn` on single-resource operations). Contextual fallback runs only after an **implicit** deny (never after an explicit `Deny`, `Access.ExplicitDeny`), requires caller permission on the container **and** active asset membership, rejects cross-tenant ARNs with `403`, and returns `409 Resource.SharedAcrossContainers` on mutating operations when the asset is active in more than one course.
 
 ---
 

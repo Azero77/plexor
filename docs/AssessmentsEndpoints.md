@@ -32,6 +32,7 @@ Module registration (`AssessmentsModule.cs`):
   - Missing/invalid authentication, missing tenant context (`Auth.TenantMissing`), or failed permission evaluation returns **403 Forbidden** via `SendForbiddenAsync`. The endpoint summaries/docs mention `401` for unauthenticated requests, but the actual preprocessor returns 403. `401` is only reachable if IAM is bypassed (`Testing:BypassIAM=true`) and a handler returns `Tenant.NotFound`.
   - When `Testing:BypassIAM=true` (configuration), `IAMDevPreprocessor` skips permission evaluation entirely.
 - **No anonymous endpoints (ADR-0017 D2.4):** `GET /assessments` and `GET /assessments/{Id}` are staff-only (`assessments:View`). Students never call `GET /assessments/{Id}`.
+- **Contextual authorization (ADR-0022):** Course-scoped principals may supply optional `targetResourceArn` on `POST /assessments` and header `X-Context-Resource-Arn` on single-resource authoring endpoints (`GET /assessments/{Id}`, `PUT /assessments/{AssessmentId}`, `PUT /assessments/{AssessmentId}/content`, `PATCH /assessments/{AssessmentId}/publish`, `PATCH /assessments/{AssessmentId}/archive`, and `GET /assessments/submissions` when `assessmentId` is provided). Fallback runs only after an **implicit** deny (never after explicit `Deny`), rejects cross-tenant ARNs with `403`, and returns `409 Resource.SharedAcrossContainers` on mutating calls (`PUT`/`PATCH`) when the assessment is active in more than one course. Flat `GET /assessments` and unfiltered `GET /assessments/submissions` stay tenant-wide only.
 - **Tenant resolution:** `HttpTenantProvider` uses the `tid` JWT claim first, then the `X-TenantId` header. Data access has global tenant/soft-delete filters; with no resolvable tenant, reads return empty/404.
 - **Error body shape:** Errors returned by handlers via `SendErrorResponseAsync` use the unified body:
   ```json
@@ -51,7 +52,7 @@ Module registration (`AssessmentsModule.cs`):
 - **Endpoint:** `POST /assessments`
 - **Class / file:** `CreateAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Create/CreateAssessment.cs`
 - **Purpose:** Creates a new MCQ assessment in `Draft` status with metadata and, optionally, an initial content version. Returns the new ID.
-- **Auth:** Permission `assessments:Create` on `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenant/{tenantId}`). Uses tenant resolved from request context.
+- **Auth:** Permission `assessments:Create` on `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenants/tenant/{tenantId}`). Uses tenant resolved from request context. Supports optional `targetResourceArn` for contextual authorization.
 - **Request body:** `CreateAssessmentRequest`
   | Field | Type | Notes / validation |
   |---|---|---|
@@ -60,6 +61,7 @@ Module registration (`AssessmentsModule.cs`):
   | `type` | `string` | Required, case-insensitive enum name: `MCQ`, `Handwritten`, `Hybrid`. Only `MCQ` is supported in MVP (D0.9). |
   | `passingScore` | `decimal` | Required; `>= 0`. |
   | `initialContent` | `AssessmentContent?` | Optional. `{ version: string = "1.0", items: AssessmentItem[] }`; content validation errors are propagated. |
+  | `targetResourceArn` | `string?` | Optional container ARN (e.g., `az:course:{tenantId}:courses/course/{courseId}`) for contextual `assessments:Create` authorization and automatic pool registration via `AssessmentCreatedIntegrationEvent` (ADR-0022). |
 - **Response:** `201 Created`, body `{ "id": "guid" }` (`CreateAssessmentResponse(Guid Id)`), `Location: /assessments/{id}`.
 - **Notable errors:**
   - `400` — validation: title empty/too long, negative passing score, invalid type; `Assessment.UnsupportedType` for `Handwritten`/`Hybrid` (D0.9); `Assessment.Content` when `initialContent` contains non-MCQ questions.
@@ -72,7 +74,7 @@ Module registration (`AssessmentsModule.cs`):
 - **Endpoint:** `GET /assessments/{Id}`
 - **Class / file:** `GetAssessmentEndpoint` — `Presentation/Endpoints/Assessments/Get/GetAssessmentEndpoint.cs`
 - **Purpose:** Returns assessment metadata plus its current content snapshot, or a specific content version when `version` is supplied. Staff-only (D2.4).
-- **Auth:** Permission `assessments:View` on `ResourceArn.ForAssessment(tenantId, id)` (`az:assessment:{tenantId}:assessment/{id}`).
+- **Auth:** Permission `assessments:View` on `ResourceArn.ForAssessment(tenantId, id)` (`az:assessment:{tenantId}:assessments/assessment/{id}`). Supports `X-Context-Resource-Arn`.
 - **Request inputs:** `GetAssessmentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|
@@ -128,7 +130,7 @@ Module registration (`AssessmentsModule.cs`):
 - **Endpoint:** `PUT /assessments/{AssessmentId}/content`
 - **Class / file:** `UpdateAssessmentContentEndpoint` — `Presentation/Endpoints/Assessments/UpdateContent/UpdateAssessmentContent.cs`
 - **Purpose:** Appends a new immutable content version snapshot to an existing MCQ assessment and makes it current.
-- **Auth:** Permission `assessments:Edit` on `ResourceArn.ForAssessment(tenantId, assessmentId)` (`az:assessment:{tenantId}:assessment/{assessmentId}`).
+- **Auth:** Permission `assessments:Edit` on `ResourceArn.ForAssessment(tenantId, assessmentId)` (`az:assessment:{tenantId}:assessments/assessment/{assessmentId}`). Supports `X-Context-Resource-Arn` (`409 Resource.SharedAcrossContainers` when shared).
 - **Request inputs:** `UpdateAssessmentContentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|
@@ -243,7 +245,7 @@ Module registration (`AssessmentsModule.cs`):
 - **Endpoint:** `POST /assessments/submissions/{SubmissionId:guid}/submit`
 - **Class / file:** `SubmitAssessmentEndpoint` — `Presentation/Endpoints/Submissions/Submit/SubmitAssessment.cs`
 - **Purpose:** Submits the owning student's responses for an `InProgress` submission, runs automated MCQ grading, and emits `AssessmentGradingCompletedIntegrationEvent` (via EF outbox) with `EventId`, `TenantId`, `SubmissionId`, `AssessmentId`, `StudentId`, `Score`, and `IsSuccess`.
-- **Auth:** Owner `TenantUser` (`submission.StudentId == caller.UserId`) + permission `assessments:Submit` on `ResourceArn.ForAssessmentSubmission(tenantId, submissionId)` (`az:submission:{tenantId}:submission/{submissionId}`). Cross-student calls return `403`.
+- **Auth:** Owner `TenantUser` (`submission.StudentId == caller.UserId`) + permission `assessments:Submit` on `ResourceArn.ForAssessmentSubmission(tenantId, submissionId)` (`az:submission:{tenantId}:assessments/submission/{submissionId}`). Cross-student calls return `403`.
 - **Request inputs:** `SubmitAssessmentRequest`
   | Location | Field | Type | Notes |
   |---|---|---|---|

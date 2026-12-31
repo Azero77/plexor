@@ -709,7 +709,7 @@ public sealed class ShamCashCheckoutAndResilienceTests
             var now = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
             var clock = new FixedClock(now);
             _product = Product.Create(Guid.NewGuid(), Guid.NewGuid(), "CoursePlan", Guid.NewGuid(), Guid.NewGuid(),
-                "az:course:t:course/c/plan/p", "Plan", SourceAvailability.Available, 1, now).Value;
+                "az:course:t:courses/course/c/plan/p", "Plan", SourceAvailability.Available, 1, now).Value;
             _price = Price.Create(Guid.NewGuid(), _product.TenantId, _product.Id, Money.Create(50000m, "SYP").Value,
                 Guid.NewGuid(), now).Value;
             var settings = AcademyPaymentSettings.CreatePolicy(Guid.NewGuid(), _product.TenantId, true, 0.25m, null,

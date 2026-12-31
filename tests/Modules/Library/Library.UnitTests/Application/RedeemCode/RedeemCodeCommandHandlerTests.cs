@@ -55,7 +55,7 @@ public class RedeemCodeCommandHandlerTests
         // Arrange
         var rawCode = "CODE-123";
         var hash = "hashed";
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var accessCode = AccessCode.Mint(hash, TenantId, null, "strategy", targetArn, JsonDocument.Parse("{}"));
         accessCode.Distribute();
 
@@ -92,7 +92,7 @@ public class RedeemCodeCommandHandlerTests
     public async Task Handle_Should_ReturnUnauthorized_WhenUserNotAuthenticated_EvenWithForeignTenantCode()
     {
         // Arrange: code exists in another tenant, but caller is not authenticated
-        var accessCode = AccessCode.Mint("h", TenantId, null, "s", ResourceArn.Create("az:course:tenant:course/101").Value, JsonDocument.Parse("{}"));
+        var accessCode = AccessCode.Mint("h", TenantId, null, "s", ResourceArn.Create("az:course:tenant:courses/course/101").Value, JsonDocument.Parse("{}"));
         _passwordHasher.HashPassword(Arg.Any<string>()).Returns("h");
         _repository.GetByHashForUpdateAsync("h", Arg.Any<CancellationToken>()).Returns(accessCode);
         _currentUserRepository.GetCurrentUser().Returns((TenantUserDTO?)null);
@@ -131,7 +131,7 @@ public class RedeemCodeCommandHandlerTests
     public async Task Handle_Should_ReturnForbidden_WhenTenantMismatch()
     {
         // Arrange
-        var accessCode = AccessCode.Mint("h", TenantId, null, "s", ResourceArn.Create("az:course:tenant:course/101").Value, JsonDocument.Parse("{}"));
+        var accessCode = AccessCode.Mint("h", TenantId, null, "s", ResourceArn.Create("az:course:tenant:courses/course/101").Value, JsonDocument.Parse("{}"));
         _repository.GetByHashForUpdateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(accessCode);
         _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "User"));
         _tenantProvider.GetTenant().Returns(Guid.NewGuid()); // Different tenant

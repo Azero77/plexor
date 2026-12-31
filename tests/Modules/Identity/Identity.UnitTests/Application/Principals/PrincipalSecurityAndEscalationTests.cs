@@ -205,7 +205,7 @@ public class PrincipalSecurityAndEscalationTests
 
     [Theory]
     [InlineData("az:*:*:*")]
-    [InlineData("az:platform:global:root")]
+    [InlineData("az:platform:global:platform/root")]
     public async Task AttachInlinePolicy_Should_ForbidOutOfScopeResource(string resource)
     {
         var target = MakePrincipal(TenantA, $"az:*:{TenantA}:*");
@@ -247,7 +247,7 @@ public class PrincipalSecurityAndEscalationTests
             _principalRepository, _tenantProvider, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<AttachInlinePolicyCommandHandler>>());
 
-        var cmd = new AttachInlinePolicyCommand(target.Id, "Valid", [MakeInlineStatement($"az:course:{TenantA}:course/123")]);
+        var cmd = new AttachInlinePolicyCommand(target.Id, "Valid", [MakeInlineStatement($"az:course:{TenantA}:courses/course/123")]);
         var result = await handler.Handle(cmd, CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -300,7 +300,7 @@ public class PrincipalSecurityAndEscalationTests
             "Sid1",
             [Permissions.Identity.ManagePolicies.Name],
             true,
-            [ResourcePattern.Create("az:platform:global:root").Value]).Value;
+            [ResourcePattern.Create("az:platform:global:platform/root").Value]).Value;
 
         var result = await handler.Handle(
             new AttachInlinePolicyCommand(target.Id, "PlatformAllow", [statement]),
@@ -503,7 +503,7 @@ public class PrincipalSecurityAndEscalationTests
 
     [Theory]
     [InlineData("az:*:*:*")]
-    [InlineData("az:platform:global:root")]
+    [InlineData("az:platform:global:platform/root")]
     public async Task CreatePrincipal_Should_ForbidGlobalOrWildcardScope_ForTenantCaller(string targetScope)
     {
         var handler = new CreatePrincipalCommandHandler(

@@ -35,7 +35,7 @@ public class LibraryAnalyticsEndpointsTests(ApiFactory factory) : BaseIntegratio
     {
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/p4-analytics";
+        var courseArn = $"az:course:{tenantId}:courses/course/p4-analytics";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest
         {
@@ -273,7 +273,7 @@ public class LibraryAnalyticsEndpointsTests(ApiFactory factory) : BaseIntegratio
                 CourseAccessSourceType.AccessCode,
                 activatedAccessCodeId,
                 redeemingUser,
-                $"az:course:{tenantId}:course/p4-analytics/plan/standard",
+                $"az:course:{tenantId}:courses/course/p4-analytics/plan/standard",
                 "Course 'plan' could not be resolved.",
                 ProvisioningStatus.Failed,
                 1,
@@ -291,7 +291,7 @@ public class LibraryAnalyticsEndpointsTests(ApiFactory factory) : BaseIntegratio
                 CourseAccessSourceType.AccessCode,
                 resolvedAccessCodeId,
                 redeemingUser2,
-                $"az:course:{tenantId}:course/p4-analytics/plan/standard",
+                $"az:course:{tenantId}:courses/course/p4-analytics/plan/standard",
                 "resolved meanwhile",
                 ProvisioningStatus.Provisioned,
                 1,

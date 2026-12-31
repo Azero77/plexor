@@ -18,7 +18,7 @@ public class RemovePrincipalFromUserCommandHandlerTests
     private static readonly Guid TenantId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
     private static readonly Guid PrincipalId = Guid.NewGuid();
-    private static readonly string ResourceArn = $"az:course:{TenantId}:course/{Guid.NewGuid()}";
+    private static readonly string ResourceArn = $"az:course:{TenantId}:courses/course/{Guid.NewGuid()}";
 
     public RemovePrincipalFromUserCommandHandlerTests()
     {

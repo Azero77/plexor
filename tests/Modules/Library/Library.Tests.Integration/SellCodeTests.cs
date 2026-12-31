@@ -19,7 +19,7 @@ public class SellCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
     private async Task<(Guid LibraryId, Guid BatchId, List<string> RawCodes)> SetupDistributedBatchAsync(Guid tenantId, decimal faceValue = 50m)
     {
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/sell-test-{Guid.NewGuid():N}";
+        var courseArn = $"az:course:{tenantId}:courses/course/sell-test-{Guid.NewGuid():N}";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "POS Library", Address = "Main St", ContactNumber = "123" });
@@ -129,7 +129,7 @@ public class SellCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
         // Arrange: Generate batch but DO NOT distribute
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/minted-sell-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/minted-sell-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "POS Lib", Address = "Add", ContactNumber = "123" });

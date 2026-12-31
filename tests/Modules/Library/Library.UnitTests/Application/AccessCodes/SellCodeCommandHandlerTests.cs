@@ -61,7 +61,7 @@ public class SellCodeCommandHandlerTests
         var rawCode = "SOLD-123";
         var hash = "hashed-code";
         var metadata = JsonDocument.Parse("{\"FaceValue\": 75.50, \"Currency\": \"EUR\"}");
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
 
         var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, metadata);
         code.Distribute();
@@ -135,7 +135,7 @@ public class SellCodeCommandHandlerTests
     public async Task Handle_Should_ReturnForbidden_WhenTenantMismatch()
     {
         // Arrange
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var code = AccessCode.Mint("h", TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{}"));
         _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
         _passwordHasher.HashPassword(Arg.Any<string>()).Returns("h");
@@ -156,7 +156,7 @@ public class SellCodeCommandHandlerTests
     public async Task Handle_Should_ReturnConflict_WhenCodeIsMintedAndNotDistributed()
     {
         // Arrange
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var code = AccessCode.Mint("h", TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{}"));
         _currentUserRepository.GetCurrentUser().Returns(new TenantUserDTO(UserId, Guid.NewGuid().ToString(), "Seller"));
         _passwordHasher.HashPassword(Arg.Any<string>()).Returns("h");
@@ -178,7 +178,7 @@ public class SellCodeCommandHandlerTests
     public async Task Handle_Should_ReturnConflict_WhenCodeIsAlreadySold()
     {
         // Arrange
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var code = AccessCode.Mint("h", TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{}"));
         code.Distribute();
         code.Sell(LibraryId, UserId, 10m, "USD");
@@ -206,7 +206,7 @@ public class SellCodeCommandHandlerTests
         // Arrange
         var libraryA = Guid.NewGuid();
         var libraryB = Guid.NewGuid();
-        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:courses/course/101").Value;
         var code = AccessCode.Mint("h", TenantId, libraryB, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
         code.Distribute();
         code.PopDomainEvents();
@@ -219,7 +219,7 @@ public class SellCodeCommandHandlerTests
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
                 ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
                 ctx.ResourceType == "library" &&
-                ctx.ResourcePath == $"library/{libraryB}"))
+                ctx.ResourcePath == $"libraries/library/{libraryB}"))
             .Returns(Error.Forbidden("Access.Denied", "Worker lacks permission for Library B"));
 
         // Worker attempts to sell Library B's code while passing LibraryId = A
@@ -236,7 +236,7 @@ public class SellCodeCommandHandlerTests
             ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
             ctx.TenantId == TenantId &&
             ctx.ResourceType == "library" &&
-            ctx.ResourcePath == $"library/{libraryB}"));
+            ctx.ResourcePath == $"libraries/library/{libraryB}"));
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public class SellCodeCommandHandlerTests
     {
         // Arrange
         var libraryA = Guid.NewGuid();
-        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:courses/course/101").Value;
         var code = AccessCode.Mint("h", TenantId, null, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
         code.Distribute();
         code.PopDomainEvents();
@@ -257,7 +257,7 @@ public class SellCodeCommandHandlerTests
         _policyEvaluatorService.Authorize(Arg.Is<AuthorizationContext>(ctx =>
                 ctx.RequiredPermission == Permissions.Library.SellCodes.Name &&
                 ctx.ResourceType == "tenant" &&
-                ctx.ResourcePath == $"tenant/{TenantId}"))
+                ctx.ResourcePath == $"tenants/tenant/{TenantId}"))
             .Returns(Error.Forbidden("Access.Denied", "Requires tenant-level SellCodes"));
 
         var command = new SellCodeCommand("ADM-CODE", libraryA);
@@ -278,7 +278,7 @@ public class SellCodeCommandHandlerTests
         var rawCode = "REDEEMED-LATE-1";
         var hash = "hashed-late";
         var metadata = JsonDocument.Parse("{\"FaceValue\": 45.00, \"Currency\": \"USD\"}");
-        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:courses/course/101").Value;
 
         var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, metadata);
         code.Distribute();
@@ -315,7 +315,7 @@ public class SellCodeCommandHandlerTests
         // Arrange
         var rawCode = "REDEEMED-LATE-2";
         var hash = "hashed-late-2";
-        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:courses/course/101").Value;
 
         var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 45}"));
         code.Distribute();
@@ -344,7 +344,7 @@ public class SellCodeCommandHandlerTests
     {
         var rawCode = "NO-CTX";
         var hash = "hashed-no-ctx";
-        var targetArn = ResourceArn.Create($"az:course:{TenantId}:course/101").Value;
+        var targetArn = ResourceArn.Create($"az:course:{TenantId}:courses/course/101").Value;
         var code = AccessCode.Mint(hash, TenantId, LibraryId, "strategy", targetArn, JsonDocument.Parse("{\"FaceValue\": 25}"));
         code.Distribute();
         code.PopDomainEvents();

@@ -36,7 +36,7 @@ public class LibraryAnalyticsSeamTests(ApiFactory factory) : BaseIntegrationTest
             TenantId = tenantId,
             LibraryId = libraryId,
             StrategyId = "pos-sale",
-            TargetResourceArn = ResourceArn.Create($"az:course:{tenantId}:course/analytics-seam").Value,
+            TargetResourceArn = ResourceArn.Create($"az:course:{tenantId}:courses/course/analytics-seam").Value,
             Metadata = JsonDocument.Parse("{}"),
             Status = status,
             BatchId = batchId,

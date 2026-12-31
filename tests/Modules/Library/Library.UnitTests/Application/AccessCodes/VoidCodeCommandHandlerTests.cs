@@ -59,7 +59,7 @@ public class VoidCodeCommandHandlerTests
     {
         // Arrange: code belongs to TenantA, caller is TenantB
         var foreignTenantId = Guid.NewGuid();
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var code = AccessCode.Mint("hash", foreignTenantId, null, "strategy", targetArn, JsonDocument.Parse("{}"));
 
         _passwordHasher.HashPassword("RAW-CODE").Returns("hash");
@@ -82,7 +82,7 @@ public class VoidCodeCommandHandlerTests
     public async Task Handle_Should_Succeed_WhenSameTenant()
     {
         // Arrange
-        var targetArn = ResourceArn.Create("az:course:tenant:course/101").Value;
+        var targetArn = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
         var code = AccessCode.Mint("hash", TenantId, null, "strategy", targetArn, JsonDocument.Parse("{}"));
 
         _passwordHasher.HashPassword("RAW-CODE").Returns("hash");

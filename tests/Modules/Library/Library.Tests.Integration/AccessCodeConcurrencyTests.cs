@@ -22,7 +22,7 @@ public class AccessCodeConcurrencyTests(ApiFactory factory) : BaseIntegrationTes
     private async Task<(Guid LibraryId, string RawCode, Guid BatchId)> SetupDistributedCodeAsync(Guid tenantId)
     {
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/race-{Guid.NewGuid():N}";
+        var courseArn = $"az:course:{tenantId}:courses/course/race-{Guid.NewGuid():N}";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "Race Lib", Address = "Main St", ContactNumber = "123" });

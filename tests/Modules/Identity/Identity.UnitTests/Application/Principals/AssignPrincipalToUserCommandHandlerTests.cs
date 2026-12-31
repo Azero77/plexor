@@ -26,7 +26,7 @@ public class AssignPrincipalToUserCommandHandlerTests
     private static readonly Guid TenantId = Guid.NewGuid();
     private static readonly Guid UserId = Guid.NewGuid();
     private static readonly Guid PrincipalId = Guid.NewGuid();
-    private static readonly string ResourceArn = "az:course:tenant:course/101";
+    private static readonly string ResourceArn = "az:course:tenant:courses/course/101";
 
     public AssignPrincipalToUserCommandHandlerTests()
     {
@@ -100,7 +100,7 @@ public class AssignPrincipalToUserCommandHandlerTests
         // Arrange
         _tenantProvider.GetTenant().Returns((Guid?)null);
         var customTenantId = Guid.NewGuid();
-        var arnWithTenant = $"az:course:{customTenantId}:course/101";
+        var arnWithTenant = $"az:course:{customTenantId}:courses/course/101";
 
         _assignmentRepository.Get(Arg.Any<Expression<Func<TenantUserPrincipalAssignment, bool>>>(), Arg.Any<CancellationToken>())
             .Returns(new List<TenantUserPrincipalAssignment>());

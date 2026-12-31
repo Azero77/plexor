@@ -1,12 +1,12 @@
 # Identity Module — HTTP Endpoints
 
-Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified against current source). The Identity module exposes **18 endpoints** across Auth, Devices, Principals, and Managed Policies.
+Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified against current source). The Identity module exposes **19 endpoints** across Auth, Devices, Principals, and Managed Policies.
 
 ## Conventions
 
 - **Route prefix:** All Identity routes start with `/identity`.
 - **Authentication:** FastEndpoints requires authentication by default; only endpoints calling `AllowAnonymous()` are public. Global JWT bearer validation accepts both the external IDP authority/audience and the internal issuer/audience (`Program.cs`).
-- **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:platform:global:root`).
+- **Authorization:** Endpoints using `AccessControl(...)` require the IAM permission checked against the resolved resource ARN by `IAMPreprocessor` / `IPolicyEvaluatorService`. Tenant-scoped endpoints use `ResourceArn.ForTenant(tenantId)` (`az:tenant:{tenantId}:tenants/tenant/{tenantId}`) with the tenant taken from the authenticated token; managed-policy endpoints use the global app ARN `ResourceArn.AppUrn` (`az:platform:global:platform/root`).
 - **Errors:** Domain/validation failures are returned via `SendErrorResponseAsync` using the unified body `{ "status": <code>, "title": <code-or-Request.Failed>, "errors": [{ "code", "description", "type", "metadata" }] }`. Status mapping: Validation/Failure → 400, Conflict → 409, NotFound → 404, Unauthorized → 401, Forbidden → 403, Unexpected → 500; multiple errors → 400.
 - **Feature flags:** None of these endpoints is feature-flagged or conditionally mapped; all are discovered from the Identity Presentation assembly. Module-wide, `Testing:BypassIAM=true` swaps `IAMPreprocessor` for `IAMDevPreprocessor` (skips permission evaluation) in `Program.cs`.
 - **IDP vs internal tokens:** `POST /identity/auth/exchange-tenant-token` expects an authenticated external IDP JWT with a `sub` claim (and optional `name`); internal tenant-user/principal JWTs are issued by the auth endpoints and consumed by the other endpoints. Global/TenantUser authentication (including password management for students and staff) is owned by Keycloak; Identity's password surface is limited to local non-managed `PrincipalType.User` principals via `POST /identity/users/{userId}/reset-password`.
@@ -26,7 +26,7 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 | POST | `/identity/users/devices/main` | Authenticated `TenantUser` | Set the user's main device (90-day cooldown) |
 | POST | `/identity/users/{tenantUserId}/devices/reset-main` | `identity:ManagePrincipals` (tenant) | Clear the 90-day main-device switch cooldown for recovery |
 | GET | `/identity/principals` | `identity:ManagePrincipals` (tenant) | List tenant principals with filtering and pagination |
-| POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal (scope-guarded via `IPermissionEvaluator`) |
+| POST | `/identity/principals` | `identity:ManagePrincipals` (tenant) | Create a principal (one-step optional `managedPolicyIds` / `inlinePolicies`, scope-guarded via `IPermissionEvaluator`) |
 | DELETE | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Soft-delete a principal |
 | GET | `/identity/principals/{PrincipalId}` | `identity:ManagePrincipals` (tenant) | Get principal details |
 | GET | `/identity/principals/{PrincipalId}/policies` | `identity:ManagePrincipals` (tenant) | Get inline and managed policies for a principal |
@@ -34,7 +34,8 @@ Source of truth: `src/alphazero-api/Modules/Identity/Presentation` (verified aga
 | DELETE | `/identity/principals/{PrincipalId}/policies/inline/{PolicyId}` | `identity:ManagePrincipals` (tenant) | Detach an inline policy |
 | POST | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Attach a managed policy (blocks `Platform` policies for tenant callers) |
 | DELETE | `/identity/principals/{PrincipalId}/policies/managed/{ManagedPolicyId}` | `identity:ManagePrincipals` (tenant) | Detach a managed policy |
-| POST | `/identity/policies/managed` | `identity:ManagePolicies` (global app ARN) | Create a managed policy |
+| GET | `/identity/policies/managed` | `identity:ManagePrincipals` (tenant) OR `identity:ManagePolicies` (global app ARN) | List managed policies (`TenantAssignable` only for tenant callers; all for platform callers) |
+| POST | `/identity/policies/managed` | `identity:ManagePolicies` (global app ARN) | Create a managed policy (explicit `Classification`) |
 | DELETE | `/identity/policies/managed/{PolicyId}` | `identity:ManagePolicies` (global app ARN) | Delete a managed policy |
 
 ---
@@ -191,19 +192,22 @@ All principal endpoints require the `identity:ManagePrincipals` permission, eval
 ### POST `/identity/principals`
 
 - **Endpoint:** `CreatePrincipalEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Principals/Commands/CreatePrincipal/CreatePrincipal.cs`
-- **Purpose:** Creates an IAM principal (User or Role) within the current tenant, with optional scope and hashed password. Invokes `IPermissionEvaluator` for `identity:ManagePrincipals` to reject any `principalScope` exceeding the caller's own scope (`403`).
+- **Purpose:** Creates an IAM principal (User or Role) within the current tenant, with optional scope, hashed password, and atomic one-step attachment of managed and/or inline policies. Rejects `PrincipalType.User` with `principalScope == null` (un-loginable managed principal, ADR-0022). Validates every managed policy (existence + classification) and every inline statement against `ManagePrincipalsPermissionEvaluator` before persisting in a single DB transaction.
 - **Auth:** `identity:ManagePrincipals` on tenant ARN.
 - **Request body (`CreatePrincipalRequest`):**
   - `username: string` (required, NotEmpty; uniqueness checked in tenant)
   - `password: string` (required, NotEmpty, min 8)
   - `principalType: string` (required, `PrincipalType` name: `User` or `Role`, case-insensitive)
-  - `principalScope: string?` (optional; validated as a `ResourcePattern`, e.g. `az:*:{tenantId}:*`; invalid format → 400; exceeding caller scope → 403)
+  - `principalScope: string?` (required for `PrincipalType.User`; validated as a `ResourcePattern`, e.g. `az:*:{tenantId}:courses/course/{courseId}/*`; invalid format → 400; exceeding caller scope → 403)
   - `name: string` (required, NotEmpty, max 200)
+  - `managedPolicyIds: Guid[]?` (optional; each policy must exist and satisfy classification checks for the caller)
+  - `inlinePolicies: InlinePolicyInput[]?` (optional; AWS-style `{ name, statements[] }` validated against caller scope before commit)
 - **Success:** `201 Created` — `CreatePrincipalResponse { id: Guid }`, with `Location: /identity/principals/{id}`.
 - **Errors:**
-  - `400` validation failures / invalid `PrincipalScope` pattern
+  - `400` validation failures / invalid `PrincipalScope` pattern / `PrincipalType.User` missing `principalScope`
   - `401` `Tenant.NotFound`
-  - `403` missing `identity:ManagePrincipals` / `Identity.Scope.Required` / `Identity.Scope.Exceeded`
+  - `403` missing `identity:ManagePrincipals` / `Identity.Scope.Required` / `Identity.Scope.Exceeded` / `Identity.Policy.PlatformNotAllowed`
+  - `404` `ManagedPolicy.NotFound` (when an entry in `managedPolicyIds` does not exist)
   - `409` `Principal.DuplicateUsername`
 - **Conditional:** No.
 
@@ -326,19 +330,31 @@ The bootstrap operator is upserted idempotently on startup via `IdentitySeedRead
 
 ## Managed Policies
 
-Managed policy endpoints require `identity:ManagePolicies` evaluated against the global application ARN (`ResourceArn.AppUrn` = `az:platform:global:root`), not a tenant ARN.
+Managed policy write endpoints require `identity:ManagePolicies` evaluated against the global application ARN (`ResourceArn.AppUrn` = `az:platform:global:platform/root`), not a tenant ARN. `GET /identity/policies/managed` accepts either `identity:ManagePrincipals` on `ResourceArn.ForTenant(tenantId)` or `identity:ManagePolicies` on `ResourceArn.AppUrn`.
+
+### GET `/identity/policies/managed`
+
+- **Endpoint:** `ListManagedPoliciesEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Policies/Queries/ListManagedPolicies/ListManagedPolicies.cs`
+- **Purpose:** Lists managed policies for onboarding discovery (ADR-0022). Returns `TenantAssignable` policies only for tenant-scoped callers, and all policies (including `Platform`) for platform callers.
+- **Auth:** `AccessControlAny` — `identity:ManagePrincipals` on `ResourceArn.ForTenant(tenantId)` OR `identity:ManagePolicies` on `ResourceArn.AppUrn` (tenant-scoped callers); `identity:ManagePolicies` on `ResourceArn.AppUrn` (platform callers).
+- **Success:** `200 OK` — `ManagedPolicyDto[]`.
+- **Errors:**
+  - `401` unauthenticated
+  - `403` missing `identity:ManagePrincipals` and `identity:ManagePolicies`
+- **Conditional:** No.
 
 ### POST `/identity/policies/managed`
 
 - **Endpoint:** `CreateManagedPolicyEndpoint` — `src/alphazero-api/Modules/Identity/Presentation/Policies/Commands/CreateManagedPolicy/CreateManagedPolicy.cs`
-- **Purpose:** Creates a reusable managed IAM policy from permission statements.
+- **Purpose:** Creates a reusable managed IAM policy from permission statements with an explicit classification. Rejects `Platform`-scoped actions inside `TenantAssignable` policies.
 - **Auth:** `identity:ManagePolicies` on `ResourceArn.AppUrn`.
 - **Request body (`CreateManagedPolicyRequest`):**
   - `name: string` (required, NotEmpty, max 100; must be unique)
   - `statements: ManagedPolicyStatement[]` (required, NotEmpty)
+  - `classification: ManagedPolicyClassification` (defaults to `TenantAssignable`)
 - **Success:** `201 Created` — `CreateManagedPolicyResponse { id: Guid }`, with `Location: /identity/policies/managed/{id}`.
 - **Errors:**
-  - `400` validation failures
+  - `400` validation failures (including `Platform`-scoped actions inside `TenantAssignable` policies)
   - `403` missing permission
   - `409` `ManagedPolicy.DuplicateName`
 - **Conditional:** No.

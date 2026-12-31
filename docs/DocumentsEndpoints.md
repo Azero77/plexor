@@ -5,6 +5,7 @@ Source of truth: `src/alphazero-api/Modules/Documents/Presentation/**` (5 endpoi
 
 Authorization:
 - `api/documents...` routes are Minimal API endpoints with `AccessControl(permission, resourceArnResolver)` enforced by `MinimalApiAccessControlFilter` (bypassed only in Development/Testing when `Testing:BypassIAM=true`). All handlers rely on an active tenant from `ITenantProvider`; missing tenant returns `401` (`Tenant.NotFound`).
+- **Contextual authorization (ADR-0022):** Course-scoped principals may supply `targetResourceArn` on `POST /api/documents/upload` and header `X-Context-Resource-Arn` on single-resource endpoints (`GET /api/documents/{id}`, `DELETE /api/documents/{id}`, and private `GET /documents/{DocumentId}/download-url`). Fallback runs only after an **implicit** deny (never after explicit `Deny`), rejects cross-tenant ARNs with `403`, and returns `409 Resource.SharedAcrossContainers` on `DELETE` when the document is active in more than one course. Flat `GET /api/documents` stays tenant-wide only.
 - `GET /documents/{DocumentId}/download-url` is a FastEndpoints endpoint configured with `AllowAnonymous()` that authorizes inside the handler:
   - `IsPublic == true`: anonymous access allowed (tenant optional, resolved from the document).
   - `IsPublic == false`: requires an authenticated caller with active tenant matching `document.TenantId`, holding staff permission (`documents:View` on `ResourceArn.ForDocument(tenantId, DocumentId)`). Documents is decoupled from course enrollments; enrolled learners access private course documents exclusively via Courses `GET /learn/courses/{CourseId}/resources/{ResourceId}` (ADR-0020).
@@ -41,6 +42,7 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
   - `FileSizeBytes: long` — required, `> 0` and `<= 5 GiB` (5,368,709,120 bytes).
   - `ProfileType: string?` — optional; stored in `Metadata["ProcessingProfile"]` and used as profile metadata.
   - `IsPublic: bool = false` — selects public vs private input storage.
+  - `TargetResourceArn: string? = null` — optional container ARN (e.g., `az:course:{tenantId}:courses/course/{courseId}`) for contextual `documents:Upload` authorization and automatic pool registration on `DocumentUploadInitiatedEvent` (ADR-0022).
 - **Response:** `200 OK`, `UploadDocument.Response`:
   ```json
   {
@@ -139,7 +141,8 @@ Error conventions: Minimal API endpoints return the unified error body `{ status
 
 From `Modules/Identity/Domain/SeedData/ManagedPolicies.json`:
 - `StudentAccess`: no `documents:View` and no `content:read` (students access public docs anonymously and private docs via active course enrollment only).
-- `TeacherAccess`, `TenantAdminAccess`: `documents:View`, `content:read`.
+- `TeacherAccess`: `documents:Upload`, `documents:View`, `content:read` (ADR-0022).
+- `TenantAdminAccess`: `documents:View`, `content:read`.
 - `CourseWorkerAccess`: `documents:Upload`, `documents:View`, `content:read`.
 - `TenantCourseManagerAccess`: `documents:*`, `content:read`.
 - `SuperAdminAccess`: `*`.

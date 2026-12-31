@@ -1,6 +1,5 @@
 using AlphaZero.Modules.Identity.Application.Principals;
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
-using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Shared.Authorization;
 using ErrorOr;
 using MediatR;
@@ -13,19 +12,26 @@ public record ManagedPolicyDto(
     ManagedPolicyClassification Classification,
     List<ManagedPolicyStatement> Statements);
 
+public interface IManagedPolicyQueryService
+{
+    Task<IReadOnlyList<ManagedPolicyDto>> ListAsync(
+        bool includePlatform,
+        CancellationToken cancellationToken = default);
+}
+
 public record ListManagedPoliciesQuery() : IRequest<ErrorOr<IReadOnlyList<ManagedPolicyDto>>>;
 
 public sealed class ListManagedPoliciesQueryHandler
     : IRequestHandler<ListManagedPoliciesQuery, ErrorOr<IReadOnlyList<ManagedPolicyDto>>>
 {
-    private readonly IManagedPolicyRepository _managedPolicyRepository;
+    private readonly IManagedPolicyQueryService _managedPolicyQueryService;
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
 
     public ListManagedPoliciesQueryHandler(
-        IManagedPolicyRepository managedPolicyRepository,
+        IManagedPolicyQueryService managedPolicyQueryService,
         IAuthorizationContextProvider authorizationContextProvider)
     {
-        _managedPolicyRepository = managedPolicyRepository;
+        _managedPolicyQueryService = managedPolicyQueryService;
         _authorizationContextProvider = authorizationContextProvider;
     }
 
@@ -36,15 +42,7 @@ public sealed class ListManagedPoliciesQueryHandler
         var callerScope = PrincipalAuthorizationHelper.GetCallerScope(_authorizationContextProvider, cancellationToken);
         var isPlatformCaller = PrincipalAuthorizationHelper.IsPlatformCaller(callerScope);
 
-        var policies = isPlatformCaller
-            ? await _managedPolicyRepository.GetAll(cancellationToken)
-            : await _managedPolicyRepository.Get(
-                p => p.Classification == ManagedPolicyClassification.TenantAssignable,
-                cancellationToken);
-
-        return policies
-            .OrderBy(p => p.Name, StringComparer.Ordinal)
-            .Select(p => new ManagedPolicyDto(p.Id, p.Name, p.Classification, p.Statements))
-            .ToList();
+        var policies = await _managedPolicyQueryService.ListAsync(isPlatformCaller, cancellationToken);
+        return policies.ToList();
     }
 }

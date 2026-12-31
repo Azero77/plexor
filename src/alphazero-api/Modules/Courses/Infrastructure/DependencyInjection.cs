@@ -4,7 +4,6 @@ using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Application.Services;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
-using AlphaZero.Modules.Courses.Infrastructure.Authorization;
 using AlphaZero.Modules.Courses.Infrastructure.Expiry;
 using AlphaZero.Modules.Courses.Infrastructure.Behaviors;
 using AlphaZero.Modules.Courses.Infrastructure.Caching;

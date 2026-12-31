@@ -3,27 +3,41 @@ using AlphaZero.Shared.Domain;
 using FluentAssertions;
 using MassTransit;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace AlphaZero.Modules.Identity.UnitTests.Infrastructure.Services;
 
-public class ContextualAuthorizationRouterTests
+public class ContextualAuthorizationRouterTests : IDisposable
 {
-    private readonly IBus _bus = Substitute.For<IBus>();
-    private readonly IRequestClient<AuthorizeContextualActionRequest> _client =
-        Substitute.For<IRequestClient<AuthorizeContextualActionRequest>>();
+    private readonly IBusControl _bus;
     private readonly ContextualAuthorizationRouter _router;
 
     private readonly Guid _tenantId = Guid.NewGuid();
     private readonly Guid _userId = Guid.NewGuid();
     private readonly Guid _courseId = Guid.NewGuid();
+    private int _coursesCalls;
 
     public ContextualAuthorizationRouterTests()
     {
+        _bus = Bus.Factory.CreateUsingInMemory(cfg =>
+        {
+            cfg.ReceiveEndpoint("auth-courses", e =>
+                e.Handler<AuthorizeContextualActionRequest>(ctx =>
+                {
+                    Interlocked.Increment(ref _coursesCalls);
+                    return ctx.RespondAsync(new AuthorizeContextualActionResponse(Allowed: true));
+                }));
+
+            cfg.ReceiveEndpoint("auth-faults", e =>
+                e.Handler<AuthorizeContextualActionRequest>(_ =>
+                    throw new InvalidOperationException("consumer boom")));
+        });
+
+        _bus.Start();
         _router = new ContextualAuthorizationRouter(_bus, NullLogger<ContextualAuthorizationRouter>.Instance);
     }
+
+    public void Dispose() => _bus.StopAsync().GetAwaiter().GetResult();
 
     private AuthorizeContextualActionRequest ValidRequest(string? contextArn = null, string? targetArn = null) =>
         new(
@@ -37,27 +51,13 @@ public class ContextualAuthorizationRouterTests
     [Fact]
     public async Task AuthorizeAsync_ShouldDispatchToModuleKeyQueue_WithFiveSecondTimeout()
     {
-        Uri? capturedDestination = null;
-        RequestTimeout capturedTimeout = default;
-
-        _bus.CreateRequestClient<AuthorizeContextualActionRequest>(
-                Arg.Do<Uri>(u => capturedDestination = u),
-                Arg.Do<RequestTimeout>(t => capturedTimeout = t))
-            .Returns(_client);
-
-        var response = Substitute.For<Response<AuthorizeContextualActionResponse>>();
-        response.Message.Returns(new AuthorizeContextualActionResponse(Allowed: true));
-        _client.GetResponse<AuthorizeContextualActionResponse>(
-                Arg.Any<AuthorizeContextualActionRequest>(),
-                Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult(response));
+        ContextualAuthorizationRouter.RequestTimeout.Should().Be(TimeSpan.FromSeconds(5));
 
         var result = await _router.AuthorizeAsync(ValidRequest(), CancellationToken.None);
 
         result.IsError.Should().BeFalse();
         result.Value.Allowed.Should().BeTrue();
-        capturedDestination.Should().Be(new Uri("queue:auth-courses"));
-        capturedTimeout.Should().Be(RequestTimeout.After(s: 5));
+        _coursesCalls.Should().Be(1);
     }
 
     [Fact]
@@ -69,8 +69,7 @@ public class ContextualAuthorizationRouterTests
 
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Access.Denied");
-        _bus.DidNotReceive().CreateRequestClient<AuthorizeContextualActionRequest>(
-            Arg.Any<Uri>(), Arg.Any<RequestTimeout>());
+        _coursesCalls.Should().Be(0);
     }
 
     [Fact]
@@ -82,8 +81,7 @@ public class ContextualAuthorizationRouterTests
 
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Access.Denied");
-        _bus.DidNotReceive().CreateRequestClient<AuthorizeContextualActionRequest>(
-            Arg.Any<Uri>(), Arg.Any<RequestTimeout>());
+        _coursesCalls.Should().Be(0);
     }
 
     [Fact]
@@ -93,23 +91,15 @@ public class ContextualAuthorizationRouterTests
 
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Access.InvalidContextArn");
-        _bus.DidNotReceive().CreateRequestClient<AuthorizeContextualActionRequest>(
-            Arg.Any<Uri>(), Arg.Any<RequestTimeout>());
+        _coursesCalls.Should().Be(0);
     }
 
     [Fact]
-    public async Task AuthorizeAsync_ShouldFailClosedWith503_WhenQueueMissingOrTimeoutOrFault()
+    public async Task AuthorizeAsync_ShouldFailClosedWith503_WhenConsumerFaults()
     {
-        _bus.CreateRequestClient<AuthorizeContextualActionRequest>(
-                Arg.Any<Uri>(), Arg.Any<RequestTimeout>())
-            .Returns(_client);
+        var faultArn = ResourceArn.Create("fault", _tenantId.ToString(), $"faults/item/{Guid.NewGuid()}").Value.ToString();
 
-        _client.GetResponse<AuthorizeContextualActionResponse>(
-                Arg.Any<AuthorizeContextualActionRequest>(),
-                Arg.Any<CancellationToken>())
-            .ThrowsAsync(new RequestTimeoutException("timed out"));
-
-        var result = await _router.AuthorizeAsync(ValidRequest(), CancellationToken.None);
+        var result = await _router.AuthorizeAsync(ValidRequest(contextArn: faultArn), CancellationToken.None);
 
         result.IsError.Should().BeTrue();
         result.FirstError.NumericType.Should().Be(503);

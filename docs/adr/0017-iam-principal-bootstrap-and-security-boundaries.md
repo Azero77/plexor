@@ -52,6 +52,8 @@ Per ADR-0016 P1, Keycloak owns Global/`TenantUser` authentication and passwords;
 - Shorten or invalidate `GET /tenants/lookup` CDN cache on lifecycle events.
 
 ### D2.1 — Canonical ARN grammar & outside-tenant sentinel
+> **Amended by ADR-0022 (2026-12-31):** Every `ResourcePath` is prefixed with its plural owning module key (`courses/...`, `videos/...`, `documents/...`, `assessments/...`, `libraries/...`, `identity/...`, `tenants/...`, `platform/root`) so `arn.ResourcePath.Split('/')[0]` directly routes contextual authorization and event handlers.
+
 - **Outside-tenant / platform sentinel:** **`global`** is the sole outside-tenant `{tenantId}` sentinel. `ResourceArn.GlobalTenantGuid` (`Guid.Empty`) is removed, and `ResourceArn.Create` rejects `Guid.Empty`.
 - **Platform root:** **`az:platform:global:root`** (retiring `az:app:global:app`).
 - **Tenant root:** `ForTenant(tid)` → **`az:tenant:{tid}:tenant/{tid}`** (preserves `ExtractResourceId()` and puts `{tid}` in the `{tenantId}` segment so tenant-scoped principals cannot cross tenants or hit `global`). Platform tenant collection root → `az:tenant:global:root`.

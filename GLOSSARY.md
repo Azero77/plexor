@@ -95,6 +95,10 @@ _Avoid_: public bucket, free tier
 The frozen point in time after which a Tenant User's assigned managed Role principal ceases to grant access, computed from the granting source's access window at grant time (no expiry means indefinite access).
 _Avoid_: principal expiry, enrollment clock
 
+**Contextual Authorization**:
+An authorization check in which a caller requests access to an underlying resource through a container it belongs to (such as a Course), verified against both the caller's permission on the container and active membership of the resource inside that container.
+_Avoid_: client-trusted scope, delegated bypass
+
 **Price Catalog**:
 The payments-module-owned record of what each sellable costs.
 _Avoid_: price book, product table, pricing table

@@ -90,7 +90,7 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
             if (hasContext)
             {
                 if (!ResourceArn.TryParse(request.ContextResourceArn!, out var parsedContext))
-                    return Error.Validation("Access.InvalidContextArn", "Invalid context resource ARN format.");
+                    return Error.Validation(ContextualAuthorizationConstants.InvalidContextArnErrorCode, "Invalid context resource ARN format.");
 
                 if (!Guid.TryParse(parsedContext.TenantIdString, out var contextTenantId) || contextTenantId != tenantId.Value)
                     return Error.Forbidden("Access.Denied", "Context resource ARN does not belong to the caller's tenant.");
@@ -103,8 +103,8 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
                 cancellationToken);
             if (canViewDocs.IsError)
             {
-                if (canViewDocs.FirstError.Code == "Access.ExplicitDeny")
-                    return Error.Forbidden("Access.ExplicitDeny", "Explicit deny.");
+                if (canViewDocs.Errors.Any(e => e.Code == ContextualAuthorizationConstants.ExplicitDenyErrorCode))
+                    return Error.Forbidden(ContextualAuthorizationConstants.ExplicitDenyErrorCode, "Explicit deny.");
 
                 if (!hasContext)
                     return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");

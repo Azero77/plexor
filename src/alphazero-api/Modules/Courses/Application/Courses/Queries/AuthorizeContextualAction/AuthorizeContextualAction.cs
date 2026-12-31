@@ -80,7 +80,7 @@ public sealed class AuthorizeContextualActionQueryHandler(
                 {
                     return new AuthorizeContextualActionResponse(
                         Allowed: false,
-                        ErrorCode: "Resource.SharedAcrossContainers",
+                        ErrorCode: ContextualAuthorizationConstants.SharedAcrossContainersErrorCode,
                         IsSharedAcrossContainers: true);
                 }
             }

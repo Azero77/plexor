@@ -40,7 +40,7 @@ public sealed class CreateAssessmentCourseAssetCommandHandler
         var assessmentArn = ResourceArn.ForAssessment(request.TenantId, request.AssessmentId);
 
         var existing = await _assetRepository.GetFirst(
-            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn == assessmentArn,
+            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn.Equals(assessmentArn),
             ct);
         if (existing is not null)
             return Result.Success;

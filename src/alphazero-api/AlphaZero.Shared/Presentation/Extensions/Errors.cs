@@ -82,7 +82,7 @@ public static class ErrorExtension
     public static ProblemDetails ToProblemDetails(this List<Error> errors)
     {
         var statusCode = errors.Count == 1
-            ? MapSingleErrorStatus(errors[0].Type)
+            ? MapSingleErrorStatus(errors[0])
             : StatusCodes.Status400BadRequest;
 
         return new ProblemDetails
@@ -106,20 +106,23 @@ public static class ErrorExtension
         if (errors.Count > 1)
             return StatusCodes.Status400BadRequest;
 
-        return MapSingleErrorStatus(errors[0].Type);
+        return MapSingleErrorStatus(errors[0]);
     }
 
-    private static int MapSingleErrorStatus(ErrorType type) => type switch
-    {
-        ErrorType.Failure     => StatusCodes.Status400BadRequest,
-        ErrorType.Unexpected  => StatusCodes.Status500InternalServerError,
-        ErrorType.Validation  => StatusCodes.Status400BadRequest,
-        ErrorType.Conflict    => StatusCodes.Status409Conflict,
-        ErrorType.NotFound    => StatusCodes.Status404NotFound,
-        ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
-        ErrorType.Forbidden   => StatusCodes.Status403Forbidden,
-        _                     => StatusCodes.Status400BadRequest
-    };
+    private static int MapSingleErrorStatus(Error error) =>
+        error.NumericType == StatusCodes.Status503ServiceUnavailable
+            ? StatusCodes.Status503ServiceUnavailable
+            : error.Type switch
+            {
+                ErrorType.Failure      => StatusCodes.Status400BadRequest,
+                ErrorType.Unexpected   => StatusCodes.Status500InternalServerError,
+                ErrorType.Validation   => StatusCodes.Status400BadRequest,
+                ErrorType.Conflict     => StatusCodes.Status409Conflict,
+                ErrorType.NotFound     => StatusCodes.Status404NotFound,
+                ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
+                ErrorType.Forbidden    => StatusCodes.Status403Forbidden,
+                _                      => StatusCodes.Status400BadRequest
+            };
 }
 
 // ---------------------------------------------------------------------------

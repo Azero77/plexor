@@ -99,7 +99,7 @@ public static class Debug
         {
             app.MapGet("api/video-uploading/debug/videos/{id:guid}", Handler)
                .WithTags("Video Uploading Debug")
-               .AccessControl("video:View", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())))
+               .AccessControlWithContext("video:View", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())), isMutating: false)
                .WithSummary("Gets uploaded video details (debug)")
                .Produces<VideoResponse>(StatusCodes.Status200OK)
                .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -123,7 +123,7 @@ public static class Debug
         {
             app.MapGet("api/video-uploading/debug/videos/{id:guid}/state", Handler)
                .WithTags("Video Uploading Debug")
-               .AccessControl("video:View", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())))
+               .AccessControlWithContext("video:View", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())), isMutating: false)
                .WithSummary("Gets transcoding and processing state of video (debug)")
                .Produces<AlphaZero.Modules.VideoUploading.Application.Repositories.VideoStateDto>(StatusCodes.Status200OK)
                .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -147,7 +147,7 @@ public static class Debug
         {
             app.MapDelete("api/video-uploading/debug/videos/{id:guid}", Handler)
                .WithTags("Video Uploading Debug")
-               .AccessControl("video:Delete", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())))
+               .AccessControlWithContext("video:Delete", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())), isMutating: true)
                .WithSummary("Deletes uploaded video (debug)")
                .Produces(StatusCodes.Status204NoContent)
                .ProducesProblem(StatusCodes.Status401Unauthorized)

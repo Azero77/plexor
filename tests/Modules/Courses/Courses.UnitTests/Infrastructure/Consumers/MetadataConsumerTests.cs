@@ -51,7 +51,7 @@ public class MetadataConsumerTests
 
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
-            It.Is<MarkCourseAssetAvailableCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn == expectedArn),
+            It.Is<MarkCourseAssetAvailableCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn.Equals(expectedArn)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -75,7 +75,7 @@ public class MetadataConsumerTests
 
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
-            It.Is<MarkCourseAssetFailedCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn == expectedArn),
+            It.Is<MarkCourseAssetFailedCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn.Equals(expectedArn)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -121,7 +121,7 @@ public class MetadataConsumerTests
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
                 cmd.TenantId == tenantId &&
-                cmd.ResourceArn == expectedArn &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Video" &&
                 cmd.Metadata.GetProperty("Description").GetString() == "New Description"),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -149,7 +149,7 @@ public class MetadataConsumerTests
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
                 cmd.TenantId == tenantId &&
-                cmd.ResourceArn == expectedArn &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Document" &&
                 cmd.Metadata.GetProperty("Description").GetString() == "Doc Description" &&
                 cmd.Metadata.GetProperty("FileSize").GetInt64() == 2048 &&
@@ -179,7 +179,7 @@ public class MetadataConsumerTests
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
                 cmd.TenantId == tenantId &&
-                cmd.ResourceArn == expectedArn &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Assessment" &&
                 cmd.Metadata.GetProperty("Type").GetString() == "Practice" &&
                 cmd.Metadata.GetProperty("PassingScore").GetDecimal() == 80 &&

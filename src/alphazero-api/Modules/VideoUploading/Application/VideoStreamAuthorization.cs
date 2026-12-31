@@ -10,7 +10,8 @@ internal sealed record VideoStreamAuthRequest(
     Guid VideoId,
     string? Ticket,
     AuthorizationContext? Context,
-    string? DeviceId = null);
+    string? DeviceId = null,
+    string? ContextResourceArn = null);
 
 internal static class VideoStreamAuthorization
 {
@@ -19,7 +20,8 @@ internal static class VideoStreamAuthorization
         IPlaybackTicketSigner ticketSigner,
         ResourceAuthorizationService resourceAuthorization,
         ITenantProvider tenantProvider,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IContextualAuthorizationRouter? contextualRouter = null)
     {
         if (!string.IsNullOrWhiteSpace(request.Ticket))
         {
@@ -55,10 +57,48 @@ internal static class VideoStreamAuthorization
         if (tenantId is null || tenantId == Guid.Empty)
             return Error.Unauthorized("Identity.Unauthorized", "Tenant context missing.");
 
+        // Cross-tenant spoofing guard runs before flat evaluation (even for tenant-wide admins).
+        if (!string.IsNullOrWhiteSpace(request.ContextResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.ContextResourceArn, out var contextArn))
+                return Error.Validation("Access.InvalidContextArn", "Invalid context resource ARN format.");
+
+            if (!Guid.TryParse(contextArn.TenantIdString, out var contextTenantId) || contextTenantId != tenantId.Value)
+                return Error.Forbidden("Access.Denied", "Context resource ARN does not belong to the caller's tenant.");
+        }
+
+        var targetArn = ResourceArn.ForVideo(tenantId.Value, request.VideoId);
         var authResult = await resourceAuthorization.AuthorizeAsync(
             request.Context,
-            new PermissionRequirement(Permissions.Video.Stream.Name, ResourceArn.ForVideo(tenantId.Value, request.VideoId)),
+            new PermissionRequirement(Permissions.Video.Stream.Name, targetArn),
             cancellationToken);
-        return authResult.IsError ? authResult.Errors : Result.Success;
+        if (!authResult.IsError)
+            return Result.Success;
+
+        // Contextual fallback runs ONLY on implicit deny, never after an explicit Deny.
+        if (authResult.FirstError.Code == "Access.Denied"
+            && !string.IsNullOrWhiteSpace(request.ContextResourceArn)
+            && contextualRouter is not null)
+        {
+            var routerResult = await contextualRouter.AuthorizeAsync(
+                new AuthorizeContextualActionRequest(
+                    tenantId.Value,
+                    request.Context.Id,
+                    request.Context.AuthenticationMethod,
+                    request.ContextResourceArn,
+                    targetArn.ToString(),
+                    Permissions.Video.Stream.Name,
+                    IsMutating: false),
+                cancellationToken);
+
+            if (routerResult.IsError)
+                return routerResult.Errors;
+
+            return routerResult.Value.Allowed
+                ? Result.Success
+                : Error.Forbidden(routerResult.Value.ErrorCode ?? "Access.Denied", "Access denied.");
+        }
+
+        return authResult.Errors;
     }
 }

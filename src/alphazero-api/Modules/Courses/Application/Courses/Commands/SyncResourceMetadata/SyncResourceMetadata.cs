@@ -43,7 +43,7 @@ public sealed class SyncResourceMetadataCommandHandler : IRequestHandler<SyncRes
     public async Task<ErrorOr<Success>> Handle(SyncResourceMetadataCommand request, CancellationToken ct)
     {
         var assets = await _assetRepository.Get(
-            a => a.TenantId == request.TenantId && a.ResourceArn == request.ResourceArn,
+            a => a.TenantId == request.TenantId && a.ResourceArn.Equals(request.ResourceArn),
             ct);
         if (assets.Count == 0)
         {

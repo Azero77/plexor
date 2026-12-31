@@ -41,7 +41,7 @@ public sealed class CreateVideoCourseAssetCommandHandler
 
         // Idempotency on (TenantId, CourseId, ResourceArn) so the same video can be reused across courses.
         var existing = await _assetRepository.GetFirst(
-            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn == videoArn,
+            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn.Equals(videoArn),
             ct);
         if (existing is not null)
             return Result.Success;

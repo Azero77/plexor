@@ -20,7 +20,7 @@ public class VideoProgressHub : Hub
         _tenantProvider = tenantProvider;
     }
 
-    [HubAccessControl("video:View", "video", "video/{videoId}")]
+    [HubAccessControl("video:View", "video", "videos/video/{videoId}")]
     public async Task JoinVideoGroup(string videoId)
     {
         if (!Guid.TryParse(videoId, out var parsedVideoId))

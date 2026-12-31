@@ -217,7 +217,7 @@ public class PolicyEvaluatorServiceTests
     {
         var userId = Guid.NewGuid();
         var globalPrincipal = Principal.Create(
-            Guid.NewGuid(), "support-admin", "hash", "Support", PrincipalType.User, "az:user:global:user/*", Guid.Empty).Value;
+            Guid.NewGuid(), "support-admin", "hash", "Support", PrincipalType.User, "az:user:global:identity/user/*", Guid.Empty).Value;
         var policy = new ManagedPolicy(Guid.NewGuid(), "UserSupport", new()
         {
             ManagedPolicyStatement.Create("AllowUser", new() { "users:View" }, true).Value
@@ -338,6 +338,55 @@ public class PolicyEvaluatorServiceTests
         // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Access.Expired");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnExplicitDeny_WhenDenyStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var statements = new[]
+        {
+            PolicyStatement.Create("AllowAll", ["video:View"], true, [ResourcePattern.All]).Value,
+            PolicyStatement.Create("DenyThis", ["video:View"], false, [ResourcePattern.Create(targetArn.Value).Value]).Value
+        };
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate(statements, context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.ExplicitDeny");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnDenied_WhenNoStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate([], context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.Denied");
     }
 }
 

@@ -220,7 +220,7 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         // 5. Escalation protection (403): out-of-scope principal creation
-        foreach (var badScope in new[] { "az:*:*:*", $"az:*:{tenantB}:*", "az:platform:global:root" })
+        foreach (var badScope in new[] { "az:*:*:*", $"az:*:{tenantB}:*", "az:platform:global:platform/root" })
         {
             var escalateResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
             {
@@ -397,7 +397,7 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
                     sid = "ManagePrincipalsTenant",
                     effect = true,
                     actions = new[] { "identity:ManagePrincipals" },
-                    resources = new[] { $"az:tenant:{tenantA}:tenant/{tenantA}" }
+                    resources = new[] { $"az:tenant:{tenantA}:tenants/tenant/{tenantA}" }
                 }
             }
         })).StatusCode.Should().Be(HttpStatusCode.NoContent);

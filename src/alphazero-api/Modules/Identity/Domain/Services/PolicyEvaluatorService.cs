@@ -59,7 +59,7 @@ public class PolicyEvaluationEngine(ConditionEvaluatorService conditionEvaluator
             if (matchResult.Value)
             {
                 if (!statement.Effect) 
-                    return Error.Forbidden("Access.Denied", "Explicit deny.");
+                    return Error.Forbidden("Access.ExplicitDeny", "Explicit deny.");
                 
                 isAllowed = true;
             }
@@ -123,7 +123,7 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
             : assignment.TenantId.ToString();
         string scope = assignment.Resource.Service == "tenant"
             && assignment.TenantId != Guid.Empty
-            && string.Equals(assignment.Resource.ResourcePath, $"tenant/{assignmentTenantSegment}", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(assignment.Resource.ResourcePath, $"tenants/tenant/{assignmentTenantSegment}", StringComparison.OrdinalIgnoreCase)
             ? $"az:*:{assignmentTenantSegment}:*"
             : $"az:*:{assignmentTenantSegment}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
         

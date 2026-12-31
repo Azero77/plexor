@@ -13,6 +13,7 @@ public record CreateManagedPolicyRequest
 {
     public string Name { get; init; } = default!;
     public List<ManagedPolicyStatement> Statements { get; init; } = new();
+    public ManagedPolicyClassification Classification { get; init; } = ManagedPolicyClassification.TenantAssignable;
 }
 
 public record CreateManagedPolicyResponse(Guid Id);
@@ -49,7 +50,7 @@ public class CreateManagedPolicyEndpoint : Endpoint<CreateManagedPolicyRequest, 
 
     public override async Task HandleAsync(CreateManagedPolicyRequest req, CancellationToken ct)
     {
-        var command = new CreateManagedPolicyCommand(req.Name, req.Statements);
+        var command = new CreateManagedPolicyCommand(req.Name, req.Statements, req.Classification);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)

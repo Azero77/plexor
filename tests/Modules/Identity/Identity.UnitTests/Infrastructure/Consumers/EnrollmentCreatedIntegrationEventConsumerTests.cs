@@ -48,7 +48,7 @@ public class EnrollmentCreatedIntegrationEventConsumerTests
 
         await _consumer.Consume(context);
 
-        var expectedArn = $"az:course:{TenantId}:course/{CourseId}";
+        var expectedArn = $"az:course:{TenantId}:courses/course/{CourseId}";
         await _identityModule.Received(1).Send(Arg.Is<AssignPrincipalToUserCommand>(c =>
             c.TenantUserId == StudentId &&
             c.PrincipalId == planPrincipalId &&
@@ -68,7 +68,7 @@ public class EnrollmentCreatedIntegrationEventConsumerTests
 
         await _consumer.Consume(context);
 
-        var expectedArn = $"az:course:{TenantId}:course/{CourseId}";
+        var expectedArn = $"az:course:{TenantId}:courses/course/{CourseId}";
         await _identityModule.Received(1).Send(Arg.Is<AssignPrincipalToUserCommand>(c =>
             c.TenantUserId == StudentId &&
             c.PrincipalId == planPrincipalId &&

@@ -15,6 +15,8 @@ public record CreatePrincipalRequest
     public string PrincipalType { get; init; } = default!;
     public string? PrincipalScope { get; init; }
     public string Name { get; init; } = default!;
+    public List<Guid>? ManagedPolicyIds { get; init; }
+    public List<InlinePolicyInput>? InlinePolicies { get; init; }
 }
 
 public record CreatePrincipalResponse(Guid Id);
@@ -51,7 +53,14 @@ public class CreatePrincipalEndpoint : Endpoint<CreatePrincipalRequest, CreatePr
 
     public override async Task HandleAsync(CreatePrincipalRequest req, CancellationToken ct)
     {
-        var command = new CreatePrincipalCommand(req.Username, req.Password, req.PrincipalType, req.PrincipalScope, req.Name);
+        var command = new CreatePrincipalCommand(
+            req.Username,
+            req.Password,
+            req.PrincipalType,
+            req.PrincipalScope,
+            req.Name,
+            req.ManagedPolicyIds,
+            req.InlinePolicies);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)

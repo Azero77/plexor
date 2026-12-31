@@ -38,10 +38,14 @@ public class GetDocumentDownloadUrlEndpoint(DocumentsModule module)
 
     public override async Task HandleAsync(GetDocumentDownloadUrlRequest req, CancellationToken ct)
     {
-        var result = await module.Send(new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName), ct);
+        var contextArn = HttpContext.Request.Headers[DocumentContextualAuth.ContextHeaderName].FirstOrDefault();
+        var result = await module.Send(new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName, contextArn), ct);
         if (result.IsError)
         {
-            await this.SendErrorResponseAsync(result.Errors, ct);
+            var statusCodeOverride = result.FirstError.NumericType == StatusCodes.Status503ServiceUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : (int?)null;
+            await this.SendErrorResponseAsync(result.Errors, statusCodeOverride, ct);
             return;
         }
 

@@ -35,17 +35,28 @@ public static class UploadDocument
         {
             app.MapPost("api/documents/upload", Handler)
                 .WithTags("Documents")
-                .AccessControl("documents:Upload", (req, tenantId) => ResourceArn.ForTenant(tenantId))
+                .RequireAuthorization()
                 .WithSummary("Requests pre-signed URL for document upload")
                 .WithDescription("Initializes a document upload session and returns S3 pre-signed upload URL.")
                 .Produces<Response>(StatusCodes.Status200OK)
                 .ProducesProblem(StatusCodes.Status400BadRequest)
                 .ProducesProblem(StatusCodes.Status401Unauthorized)
-                .ProducesProblem(StatusCodes.Status403Forbidden);
+                .ProducesProblem(StatusCodes.Status403Forbidden)
+                .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         }
 
         private async Task<IResult> Handler(Request request, DocumentsModule module, HttpContext context)
         {
+            var authFailure = await DocumentContextualAuth.AuthorizeAsync(
+                context,
+                Permissions.Documents.Upload.Name,
+                ResourceArn.ForTenant,
+                request.TargetResourceArn,
+                isMutating: false,
+                isUpload: true);
+            if (authFailure is not null)
+                return authFailure;
+
             var command = new UploadDocumentCommand(
                 request.Title,
                 request.Description,

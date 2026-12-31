@@ -115,6 +115,11 @@ public class ResourceArn
     public override bool Equals(object? obj) => obj is ResourceArn other && Value == other.Value;
     public override int GetHashCode() => Value.GetHashCode();
 
+    public static bool operator ==(ResourceArn? left, ResourceArn? right) =>
+        ReferenceEquals(left, right) || (left is not null && right is not null && left.Value == right.Value);
+
+    public static bool operator !=(ResourceArn? left, ResourceArn? right) => !(left == right);
+
     public bool ContainsSubResource(string requestedPath)
     {
         if (string.IsNullOrWhiteSpace(requestedPath))

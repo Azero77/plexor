@@ -45,13 +45,24 @@ public class CreateAssessmentEndpoint : Endpoint<CreateAssessmentRequest, Create
     public override void Configure()
     {
         Post("/assessments");
-        this.AccessControl("assessments:Create", (req, tenantId) => ResourceArn.ForTenant(tenantId));
         Description(d => d.WithTags("Assessments"));
         Summary(new CreateAssessmentSummary());
     }
 
     public override async Task HandleAsync(CreateAssessmentRequest req, CancellationToken ct)
     {
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            Permissions.Assessments.Create.Name,
+            ResourceArn.ForTenant,
+            req.TargetResourceArn,
+            targetArnFactory: null,
+            isMutating: false,
+            validateContextWhenFlatAllowed: true,
+            ct);
+        if (!authorized)
+            return;
+
         var command = new CreateAssessmentCommand(req.Title, req.Description, req.Type, req.PassingScore, req.InitialContent, req.TargetResourceArn);
         var result = await _module.Send(command, ct);
 

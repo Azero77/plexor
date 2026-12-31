@@ -38,13 +38,25 @@ public class PublishAssessmentEndpoint : Endpoint<PublishAssessmentRequest>
     public override void Configure()
     {
         Patch("/assessments/{AssessmentId}/publish");
-        this.AccessControl("assessments:Publish", (req, tenantId) => ResourceArn.ForAssessment(tenantId, req.AssessmentId));
         Description(d => d.WithTags("Assessments").ClearDefaultAccepts());
         Summary(new PublishAssessmentSummary());
     }
 
     public override async Task HandleAsync(PublishAssessmentRequest req, CancellationToken ct)
     {
+        var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            Permissions.Assessments.Publish.Name,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            contextArn,
+            tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
+            isMutating: true,
+            validateContextWhenFlatAllowed: false,
+            ct);
+        if (!authorized)
+            return;
+
         var command = new PublishAssessmentCommand(req.AssessmentId);
         var result = await _module.Send(command, ct);
 

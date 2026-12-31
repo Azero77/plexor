@@ -114,7 +114,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
         enrollment.AccessExpiresOn.Should().NotBeNull();
         (enrollment.AccessExpiresOn!.Value - enrollment.EnrolledOn).TotalDays.Should().BeInRange(13.9, 14.1);
 
-        var expectedArn = $"az:course:{tenantId}:course/{courseId}";
+        var expectedArn = $"az:course:{tenantId}:courses/course/{courseId}";
         var grantRows = await WaitForAsync(async () =>
         {
             var rows = await ExecuteIdentityDbAsync(db =>
@@ -155,7 +155,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
         enrollment!.CoursePlanId.Should().Be(planId);
         enrollment.AccessExpiresOn.Should().BeNull();
 
-        var expectedArn = $"az:course:{tenantId}:course/{courseId}";
+        var expectedArn = $"az:course:{tenantId}:courses/course/{courseId}";
         var grantRows = await WaitForAsync(async () =>
         {
             var rows = await ExecuteIdentityDbAsync(db =>

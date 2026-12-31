@@ -183,4 +183,32 @@ public class PermissionEvaluatorTests
         result.IsError.Should().BeTrue();
         result.FirstError.Type.Should().Be(ErrorType.Forbidden);
     }
+
+    [Fact]
+    public void ManagePrincipalsEvaluator_ModulePrefixedScope_AllowsChildAndRejectsSiblingOrUnprefixed()
+    {
+        var evaluator = new ManagePrincipalsPermissionEvaluator();
+        var callerScope = ResourcePattern.Create($"az:*:{TenantA}:courses/course/{CourseId}/*").Value;
+
+        var child = evaluator.Evaluate(new PermissionEvaluationRequest(
+            Permission: Permissions.Identity.ManagePrincipals.Name,
+            CallerScope: callerScope,
+            CallerTenantId: TenantA,
+            TargetScope: ResourcePattern.Create(ResourceArn.ForSection(TenantA, CourseId, Guid.NewGuid()).Value).Value));
+        child.IsError.Should().BeFalse();
+
+        var sibling = evaluator.Evaluate(new PermissionEvaluationRequest(
+            Permission: Permissions.Identity.ManagePrincipals.Name,
+            CallerScope: callerScope,
+            CallerTenantId: TenantA,
+            TargetScope: ResourcePattern.Create(ResourceArn.ForCourse(TenantA, Guid.NewGuid()).Value).Value));
+        sibling.IsError.Should().BeTrue();
+
+        var unprefixed = evaluator.Evaluate(new PermissionEvaluationRequest(
+            Permission: Permissions.Identity.ManagePrincipals.Name,
+            CallerScope: callerScope,
+            CallerTenantId: TenantA,
+            TargetScope: ResourcePattern.Create($"az:course:{TenantA}:course/{CourseId}/*").Value));
+        unprefixed.IsError.Should().BeTrue();
+    }
 }

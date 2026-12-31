@@ -48,7 +48,7 @@ public class DocumentTests
         doc.CreatedOn.Should().Be(_now);
         doc.IsDeleted.Should().BeFalse();
         doc.OnDeleted.Should().BeNull();
-        doc.Arn.Value.Should().Be($"az:document:{tenantId}:document/{id}");
+        doc.Arn.Value.Should().Be($"az:document:{tenantId}:documents/document/{id}");
     }
 
     [Theory]

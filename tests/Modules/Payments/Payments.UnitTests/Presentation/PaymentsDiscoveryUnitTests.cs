@@ -130,7 +130,7 @@ public sealed class PaymentsDiscoveryUnitTests
         ctx.ResourceTenantId.Should().Be("global");
         var tenantSegment = PolicyTargetArnHelper.ResolveTenantSegment(ctx);
         ResourceArn.Create(ctx.ResourceType, tenantSegment, ctx.ResourcePath).Value.Value
-            .Should().Be("az:platform:global:root");
+            .Should().Be("az:platform:global:platform/root");
     }
 
     [Fact]

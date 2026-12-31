@@ -1,6 +1,7 @@
 using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Database;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using Microsoft.EntityFrameworkCore;
@@ -181,4 +182,40 @@ public class CourseResourceQueryService : ICourseResourceQueryService
                    asset.ResourceArn,
                    resource.ResourceType);
     }
+
+    public Task<bool> CourseExistsInTenantAsync(
+        Guid tenantId,
+        Guid courseId,
+        CancellationToken cancellationToken = default) =>
+        _context.Courses
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AnyAsync(c => c.TenantId == tenantId && c.Id == courseId, cancellationToken);
+
+    public Task<bool> HasActiveCourseAssetAsync(
+        Guid tenantId,
+        Guid courseId,
+        ResourceArn resourceArn,
+        CancellationToken cancellationToken = default) =>
+        _context.CourseAssets
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .AnyAsync(a =>
+                a.TenantId == tenantId &&
+                a.CourseId == courseId &&
+                a.ResourceArn == resourceArn &&
+                a.State != CourseAssetState.Archived,
+                cancellationToken);
+
+    public async Task<bool> IsAssetSharedAcrossCoursesAsync(
+        Guid tenantId,
+        ResourceArn resourceArn,
+        CancellationToken cancellationToken = default) =>
+        await _context.CourseAssets
+            .IgnoreQueryFilters([DbContstants.TenantFilter])
+            .Where(a =>
+                a.TenantId == tenantId &&
+                a.ResourceArn == resourceArn &&
+                a.State != CourseAssetState.Archived)
+            .Select(a => a.CourseId)
+            .Distinct()
+            .CountAsync(cancellationToken) > 1;
 }

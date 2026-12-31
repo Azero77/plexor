@@ -15,10 +15,12 @@ public class InlinePolicy : Entity, IPolicy, IDomainTenantOwned
 
     private InlinePolicy() { } // EF and JSON
 
-    public InlinePolicy(Guid id, string name, Guid tenantId) : base(id)
+    [System.Text.Json.Serialization.JsonConstructor]
+    public InlinePolicy(Guid id, string name, Guid tenantId, IReadOnlyCollection<PolicyStatement>? statements = null) : base(id)
     {
         Name = name;
         TenantId = tenantId;
+        _statements = statements?.ToList() ?? new List<PolicyStatement>();
     }
 
     public ErrorOr<IReadOnlyCollection<PolicyStatement>> GetPolicyStatements(string? scope, Guid tenantId)

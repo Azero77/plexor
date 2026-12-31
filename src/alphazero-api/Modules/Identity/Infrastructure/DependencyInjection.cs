@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<IManagedPolicyRepository, ManagedPolicyRepository>();
         services.AddScoped<IPrincipalRepository, PrincipalRepository>();
         services.AddScoped<AlphaZero.Modules.Identity.Application.Principals.Queries.ListPrincipals.IPrincipalQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.PrincipalQueryService>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Policies.Queries.ListManagedPolicies.IManagedPolicyQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.ManagedPolicyQueryService>();
         services.AddScoped<AlphaZero.Modules.Identity.Application.Users.Queries.GetUserDevices.IUserDeviceQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.UserDeviceQueryService>();
         services.AddScoped<IRepository<TenantUser>,TenantUserRepository>(); 
         services.AddScoped<ITenantUserPrincipalAssignmentRepository, TenantUserPrincipalAssignmentRepository>();
@@ -65,6 +66,7 @@ public static class DependencyInjection
         services.AddScoped<ICurrentTenantUserRepository, Auth.CurrentTenantUserRepository>();
         services.AddScoped<IAuthorizationContextProvider, AuthorizationContextProvider>();
         services.AddScoped<ResourceAuthorizationService>();
+        services.AddScoped<IContextualAuthorizationRouter, ContextualAuthorizationRouter>();
         services.AddScoped<IDeviceSignatureVerifier, DeviceSignatureVerifier>();
         services.AddScoped<IPublicKeyProvider, PublicKeyProvider>();
         services.AddSingleton<PrincipalLoginService>();

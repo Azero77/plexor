@@ -19,7 +19,7 @@ public class RedemptionAuditLogTests(ApiFactory factory) : BaseIntegrationTest(f
         // 1. Arrange: Setup Tenant & Library
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/audit-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/audit-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest { Name = "Audit Lib", Address = "Add", ContactNumber = "123" });
         var libraryId = (await libRes.Content.ReadFromJsonAsync<CreateLibraryResponse>())!.Id;
@@ -57,7 +57,7 @@ public class RedemptionAuditLogTests(ApiFactory factory) : BaseIntegrationTest(f
         // 1. Arrange: Setup Tenant, Library and a Redeemed Code
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/query-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/query-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest { Name = "Query Lib", Address = "Add", ContactNumber = "123" });
         var libraryId = (await libRes.Content.ReadFromJsonAsync<CreateLibraryResponse>())!.Id;

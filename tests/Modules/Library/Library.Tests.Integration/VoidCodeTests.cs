@@ -15,7 +15,7 @@ public class VoidCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
         // 1. Arrange: mint an admin code (no library needed to void)
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/void-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-test";
 
         var genRes = await Client.PostAsJsonAsync("/library/admin/access-codes/generate-single",
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
@@ -43,7 +43,7 @@ public class VoidCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
         // 1. Arrange: mint an admin code
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/void-empty-reason-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-empty-reason-test";
 
         var genRes = await Client.PostAsJsonAsync("/library/admin/access-codes/generate-single",
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
@@ -71,7 +71,7 @@ public class VoidCodeTests(ApiFactory factory) : BaseIntegrationTest(factory)
         // 1. Arrange: mint in tenant A
         var tenantA = Guid.NewGuid();
         SetTenant(tenantA);
-        var courseArn = $"az:course:{tenantA}:course/void-tenant-a";
+        var courseArn = $"az:course:{tenantA}:courses/course/void-tenant-a";
 
         var genRes = await Client.PostAsJsonAsync("/library/admin/access-codes/generate-single",
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });

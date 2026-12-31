@@ -47,7 +47,7 @@ public class LibrarySearchAndAuditTests
         int quantity = 2,
         bool distribute = true)
     {
-        var courseArn = $"az:course:{tenantId}:course/t15-{Guid.NewGuid():N}";
+        var courseArn = $"az:course:{tenantId}:courses/course/t15-{Guid.NewGuid():N}";
 
         var libRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, "/library/libraries", "Manager", tenantId,
             new { Name = name, Address = "Main St", ContactNumber = "123" }));

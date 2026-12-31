@@ -44,7 +44,7 @@ public sealed class CreateDocumentCourseAssetCommandHandler
         var docArn = ResourceArn.ForDocument(request.TenantId, request.DocumentId);
 
         var existing = await _assetRepository.GetFirst(
-            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn == docArn,
+            a => a.TenantId == request.TenantId && a.CourseId == request.CourseId && a.ResourceArn.Equals(docArn),
             ct);
         if (existing is not null)
             return Result.Success;

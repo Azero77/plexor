@@ -34,7 +34,10 @@
           "enrollments:View",
           "video:List",
           "video:View",
+          "video:Stream",
+          "video:Upload",
           "documents:View",
+          "documents:Upload",
           "content:read"
         ],
         "Effect": true
@@ -171,6 +174,7 @@
           "video:Edit",
           "video:List",
           "video:View",
+          "video:Stream",
           "assessments:Create",
           "assessments:Edit",
           "assessments:View",

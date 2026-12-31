@@ -348,7 +348,22 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
         var adminAClient = CreateAuthedClient(_factory, adminAToken);
 
         var localUserId = await CreatePrincipalAsync(adminAClient, "reset-user-a", "OldPassword123!", "User", $"az:course:{tenantA}:*", "Reset User A");
-        var managedUserId = await CreatePrincipalAsync(adminAClient, "reset-managed-a", "ManagedPass123!", "User", null, "Managed User A");
+        var managedUserId = Guid.NewGuid();
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
+            db.Principals.Add(new AlphaZero.Modules.Identity.Infrastructure.Models.PrincipalDataModel
+            {
+                Id = managedUserId,
+                Username = "reset-managed-a",
+                PasswordHash = "hashed",
+                Name = "Managed User A",
+                PrincipalType = PrincipalType.User,
+                PrincipalScopePattern = null,
+                TenantId = tenantA
+            });
+            await db.SaveChangesAsync();
+        }
         var roleId = await CreatePrincipalAsync(adminAClient, "reset-role-a", "RolePass123!", "Role", $"az:*:{tenantA}:*", "Role A");
         var teacherId = await CreatePrincipalAsync(adminAClient, "reset-teacher-a", "TeacherPass123!", "User", $"az:*:{tenantA}:*", "Teacher A");
         (await adminAClient.PostAsJsonAsync($"/identity/principals/{teacherId}/policies/managed/{RealIamPrincipalApiFactory.TeacherAccessPolicyId}", new { }))
@@ -426,5 +441,206 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
         (await opsClientA.PostAsJsonAsync($"/identity/users/{localUserId}/reset-password", new { newPassword = "OpsResetPassword123!" }))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
         await LoginPrincipalAsync(anonClient, tenantA, "reset-user-a", "OpsResetPassword123!");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task CreatePrincipal_UserWithNullOrEmptyScope_IsRejected(string? scope)
+    {
+        var tenantA = Guid.NewGuid();
+        var anonClient = _factory.CreateClient();
+        var opsToken = await LoginPrincipalAsync(
+            anonClient,
+            Guid.Empty,
+            RealIamPrincipalApiFactory.BootstrapUsername,
+            RealIamPrincipalApiFactory.BootstrapPassword);
+        var opsClientA = CreateAuthedClient(_factory, opsToken, tenantA);
+
+        var resp = await opsClientA.PostAsJsonAsync("/identity/principals", new
+        {
+            username = "no-scope-" + Guid.NewGuid().ToString("N")[..6],
+            password = "Password123!",
+            principalType = "User",
+            principalScope = scope,
+            name = "No Scope User"
+        });
+
+        resp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task CreatePrincipal_WithManagedAndInlinePolicies_CommitsAtomically_AndAllowsImmediateLoginAndAuth()
+    {
+        var tenantA = Guid.NewGuid();
+        var anonClient = _factory.CreateClient();
+        var opsToken = await LoginPrincipalAsync(
+            anonClient,
+            Guid.Empty,
+            RealIamPrincipalApiFactory.BootstrapUsername,
+            RealIamPrincipalApiFactory.BootstrapPassword);
+        var opsClientA = CreateAuthedClient(_factory, opsToken, tenantA);
+
+        var adminAId = await CreatePrincipalAsync(opsClientA, "onestep-admin-a", "AdminPass123!", "User", $"az:*:{tenantA}:*", "OneStep Admin A");
+        (await opsClientA.PostAsJsonAsync($"/identity/principals/{adminAId}/policies/managed/{RealIamPrincipalApiFactory.TenantAdminAccessPolicyId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var adminAToken = await LoginPrincipalAsync(anonClient, tenantA, "onestep-admin-a", "AdminPass123!");
+        var adminAClient = CreateAuthedClient(_factory, adminAToken);
+
+        var createResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
+        {
+            username = "onestep-user-a",
+            password = "OneStepPassword123!",
+            principalType = "User",
+            principalScope = $"az:*:{tenantA}:*",
+            name = "OneStep User A",
+            managedPolicyIds = new[] { RealIamPrincipalApiFactory.TeacherAccessPolicyId },
+            inlinePolicies = new[]
+            {
+                new
+                {
+                    name = "InlineManagePrincipals",
+                    statements = new[]
+                    {
+                        new
+                        {
+                            sid = "AllowManage",
+                            effect = true,
+                            actions = new[] { "identity:ManagePrincipals" },
+                            resources = new[] { $"az:tenant:{tenantA}:tenants/tenant/{tenantA}" }
+                        }
+                    }
+                }
+            }
+        });
+        createResp.StatusCode.Should().Be(HttpStatusCode.Created, await createResp.Content.ReadAsStringAsync());
+        using var doc = JsonDocument.Parse(await createResp.Content.ReadAsStringAsync());
+        var newId = doc.RootElement.GetProperty("id").GetGuid();
+
+        var policiesResp = await adminAClient.GetAsync($"/identity/principals/{newId}/policies");
+        policiesResp.StatusCode.Should().Be(HttpStatusCode.OK);
+        var policiesBody = await policiesResp.Content.ReadAsStringAsync();
+        policiesBody.Should().Contain("TeacherAccess");
+        policiesBody.Should().Contain("InlineManagePrincipals");
+        policiesBody.Should().Contain("AllowManage");
+
+        var newUserToken = await LoginPrincipalAsync(anonClient, tenantA, "onestep-user-a", "OneStepPassword123!");
+        var newUserClient = CreateAuthedClient(_factory, newUserToken);
+        var listResp = await newUserClient.GetAsync("/identity/principals");
+        listResp.StatusCode.Should().Be(HttpStatusCode.OK, await listResp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task CreatePrincipal_WithInvalidOrEscalatingPolicies_RollsBackAtomically_LeavingNoOrphanPrincipal()
+    {
+        var tenantA = Guid.NewGuid();
+        var anonClient = _factory.CreateClient();
+        var opsToken = await LoginPrincipalAsync(
+            anonClient,
+            Guid.Empty,
+            RealIamPrincipalApiFactory.BootstrapUsername,
+            RealIamPrincipalApiFactory.BootstrapPassword);
+        var opsClientA = CreateAuthedClient(_factory, opsToken, tenantA);
+
+        var adminAId = await CreatePrincipalAsync(opsClientA, "atomic-admin-a", "AdminPass123!", "User", $"az:*:{tenantA}:*", "Atomic Admin A");
+        (await opsClientA.PostAsJsonAsync($"/identity/principals/{adminAId}/policies/managed/{RealIamPrincipalApiFactory.TenantAdminAccessPolicyId}", new { }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var adminAToken = await LoginPrincipalAsync(anonClient, tenantA, "atomic-admin-a", "AdminPass123!");
+        var adminAClient = CreateAuthedClient(_factory, adminAToken);
+
+        // 1. Missing managed policy ID -> 404, no principal created
+        var missingUser = "orphan-missing-" + Guid.NewGuid().ToString("N")[..6];
+        var missingResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
+        {
+            username = missingUser,
+            password = "Password123!",
+            principalType = "User",
+            principalScope = $"az:*:{tenantA}:*",
+            name = "Orphan Missing",
+            managedPolicyIds = new[] { RealIamPrincipalApiFactory.TeacherAccessPolicyId, Guid.NewGuid() }
+        });
+        missingResp.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // 2. Platform managed policy attached by tenant admin -> 403, no principal created
+        var platformUser = "orphan-platform-" + Guid.NewGuid().ToString("N")[..6];
+        var platformResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
+        {
+            username = platformUser,
+            password = "Password123!",
+            principalType = "User",
+            principalScope = $"az:*:{tenantA}:*",
+            name = "Orphan Platform",
+            managedPolicyIds = new[] { RealIamPrincipalApiFactory.TeacherAccessPolicyId, RealIamPrincipalApiFactory.SuperAdminAccessPolicyId }
+        });
+        platformResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 3. Valid managed policy + out-of-scope inline policy -> 403, no principal created
+        var inlineScopeUser = "orphan-scope-" + Guid.NewGuid().ToString("N")[..6];
+        var inlineScopeResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
+        {
+            username = inlineScopeUser,
+            password = "Password123!",
+            principalType = "User",
+            principalScope = $"az:*:{tenantA}:*",
+            name = "Orphan Scope",
+            managedPolicyIds = new[] { RealIamPrincipalApiFactory.TeacherAccessPolicyId },
+            inlinePolicies = new[]
+            {
+                new
+                {
+                    name = "BadScope",
+                    statements = new[]
+                    {
+                        new
+                        {
+                            sid = "Escalate",
+                            effect = true,
+                            actions = new[] { "courses:View" },
+                            resources = new[] { "az:*:*:*" }
+                        }
+                    }
+                }
+            }
+        });
+        inlineScopeResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // 4. Valid managed policy + platform-scoped action in inline policy -> 403, no principal created
+        var inlineActionUser = "orphan-action-" + Guid.NewGuid().ToString("N")[..6];
+        var inlineActionResp = await adminAClient.PostAsJsonAsync("/identity/principals", new
+        {
+            username = inlineActionUser,
+            password = "Password123!",
+            principalType = "User",
+            principalScope = $"az:*:{tenantA}:*",
+            name = "Orphan Action",
+            managedPolicyIds = new[] { RealIamPrincipalApiFactory.TeacherAccessPolicyId },
+            inlinePolicies = new[]
+            {
+                new
+                {
+                    name = "BadAction",
+                    statements = new[]
+                    {
+                        new
+                        {
+                            sid = "PlatformAction",
+                            effect = true,
+                            actions = new[] { "identity:ManagePolicies" },
+                            resources = new[] { $"az:*:{tenantA}:*" }
+                        }
+                    }
+                }
+            }
+        });
+        inlineActionResp.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // Confirm zero orphaned principals exist in DB
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
+        var usernames = new[] { missingUser, platformUser, inlineScopeUser, inlineActionUser };
+        (await db.Principals.AnyAsync(p => p.TenantId == tenantA && usernames.Contains(p.Username))).Should().BeFalse();
     }
 }

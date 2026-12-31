@@ -21,7 +21,7 @@ public class GetLibraryQueryTests
     {
         // Arrange
         var libraryId = Guid.NewGuid();
-        var dto = new LibraryDto(libraryId, "Test Lib", "Damascus", "12345", ["az:course:tenant:course/c1"]);
+        var dto = new LibraryDto(libraryId, "Test Lib", "Damascus", "12345", ["az:course:tenant:courses/course/c1"]);
         _queryService.GetLibraryByIdAsync(libraryId, Arg.Any<CancellationToken>()).Returns(dto);
 
         var query = new GetLibraryQuery(libraryId);

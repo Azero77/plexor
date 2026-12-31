@@ -57,7 +57,7 @@ public class PolicyEvaluatorServiceTests
         
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
@@ -69,7 +69,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
         // Assert
@@ -93,7 +93,7 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         };
         // Act
@@ -117,7 +117,7 @@ public class PolicyEvaluatorServiceTests
         });
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
 
@@ -128,7 +128,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
 
@@ -152,7 +152,7 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         });
 
@@ -188,7 +188,7 @@ public class PolicyEvaluatorServiceTests
     [Fact]
     public async Task Authorize_Principal_Should_DenyAppUrn_ForTenantScopedPrincipal()
     {
-        // Tenant-scoped principal MUST NOT match az:platform:global:root even though caller TenantId is T.
+        // Tenant-scoped principal MUST NOT match az:platform:global:platform/root even though caller TenantId is T.
         var tenantPrincipal = Principal.Create(
             Guid.NewGuid(), "tenant-admin", "hash", "TenantAdmin", PrincipalType.User, $"az:*:{TenantId}:*", TenantId).Value;
         var policy = new ManagedPolicy(Guid.NewGuid(), "WildcardTenant", new()
@@ -319,7 +319,7 @@ public class PolicyEvaluatorServiceTests
 
         var expiredAt = new DateTimeOffset(now.AddMinutes(-1), TimeSpan.Zero);
         var assignment = TenantUserPrincipalAssignment.Create(
-            TenantId, user, principal, $"az:course:{TenantId}:course/101", now.AddDays(-1), expiredAt).Value;
+            TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", now.AddDays(-1), expiredAt).Value;
 
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
@@ -331,7 +331,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
 

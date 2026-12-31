@@ -23,7 +23,7 @@ public class VoidBatchTests(ApiFactory factory) : BaseIntegrationTest(factory)
         // 1. Arrange: Setup Tenant & Library
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/void-batch-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-batch-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest
         {

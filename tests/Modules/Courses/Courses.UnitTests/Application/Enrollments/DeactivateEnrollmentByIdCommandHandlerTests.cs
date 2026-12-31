@@ -39,7 +39,7 @@ public class DeactivateEnrollmentByIdCommandHandlerTests
             TenantId = TenantId,
             AuthenticationMethod = nameof(AuthenticationMethod.Principal),
             RequiredPermission = EnrollmentPermissions.Manage,
-            ResourcePath = $"az:course:{TenantId}:course/{Guid.NewGuid()}"
+            ResourcePath = $"az:course:{TenantId}:courses/course/{Guid.NewGuid()}"
         };
         _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(context);
         _authContextProvider.CurrentAuthorizationContext.Returns(context);

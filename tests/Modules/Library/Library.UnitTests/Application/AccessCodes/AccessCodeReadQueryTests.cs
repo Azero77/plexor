@@ -133,7 +133,7 @@ public class AccessCodeReadQueryTests
         var batchId = Guid.NewGuid();
         _tenantProvider.GetTenant().Returns(tenantId);
 
-        var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
+        var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:courses/course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
             .Returns(Error.Forbidden("Access.Denied", "Forbidden"));
@@ -146,7 +146,7 @@ public class AccessCodeReadQueryTests
         await _policyEvaluator.Received(1).Authorize(Arg.Is<AuthorizationContext>(c =>
             c.RequiredPermission == Permissions.Library.Audit.Name
             && c.ResourceType == "library"
-            && c.ResourcePath == $"library/{libraryId}"));
+            && c.ResourcePath == $"libraries/library/{libraryId}"));
     }
 
     [Fact]
@@ -157,12 +157,12 @@ public class AccessCodeReadQueryTests
         var batchId = Guid.NewGuid();
         _tenantProvider.GetTenant().Returns(tenantId);
 
-        var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
+        var dto = new BatchStatusDto(batchId, libraryId, $"az:course:{tenantId}:courses/course/1", 2, 1, 1, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
                 c.RequiredPermission == Permissions.Library.Audit.Name
                 && c.ResourceType == "library"
-                && c.ResourcePath == $"library/{libraryId}"))
+                && c.ResourcePath == $"libraries/library/{libraryId}"))
             .Returns(Result.Success);
 
         var handler = new GetBatchStatusQueryHandler(_queryService, _tenantProvider, _resourceAuth);
@@ -182,7 +182,7 @@ public class AccessCodeReadQueryTests
         var expectedTenantArn = ResourceArn.ForTenant(tenantId);
         _tenantProvider.GetTenant().Returns(tenantId);
 
-        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
+        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:courses/course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
                 c.RequiredPermission == Permissions.Library.Audit.Name
@@ -206,7 +206,7 @@ public class AccessCodeReadQueryTests
         var expectedTenantArn = ResourceArn.ForTenant(tenantId);
         _tenantProvider.GetTenant().Returns(tenantId);
 
-        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
+        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:courses/course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
         _policyEvaluator.Authorize(Arg.Is<AuthorizationContext>(c =>
                 c.RequiredPermission == Permissions.Library.Audit.Name
@@ -228,7 +228,7 @@ public class AccessCodeReadQueryTests
         var batchId = Guid.NewGuid();
         _tenantProvider.GetTenant().Returns(tenantId);
 
-        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
+        var dto = new BatchStatusDto(batchId, null, $"az:course:{tenantId}:courses/course/1", 5, 5, 0, 0, 0, 0, 0, DateTime.UtcNow);
         _queryService.GetBatchStatusAsync(batchId, Arg.Any<CancellationToken>()).Returns(dto);
 
         var missingContextProvider = Substitute.For<IAuthorizationContextProvider>();

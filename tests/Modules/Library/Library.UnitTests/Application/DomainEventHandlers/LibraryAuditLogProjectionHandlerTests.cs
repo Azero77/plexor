@@ -19,7 +19,7 @@ public class LibraryAuditLogProjectionHandlerTests
     private static readonly Guid LibraryId = Guid.NewGuid();
     private static readonly Guid ActorUserId = Guid.NewGuid();
     private static readonly Guid CodeId = Guid.NewGuid();
-    private static readonly ResourceArn Resource = ResourceArn.Create("az:course:tenant:course/101").Value;
+    private static readonly ResourceArn Resource = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
 
     public LibraryAuditLogProjectionHandlerTests()
     {

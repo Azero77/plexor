@@ -26,7 +26,7 @@ public class RevokeCourseAccessCommandHandlerTests
     }
 
     private static RevokeCourseAccessCommand Command(string sourceType, string causeType) =>
-        new(SourceId, sourceType, UserId, TenantId, $"az:course:{TenantId}:course/{Guid.NewGuid()}",
+        new(SourceId, sourceType, UserId, TenantId, $"az:course:{TenantId}:courses/course/{Guid.NewGuid()}",
             new AccessRevocationCause(causeType, Guid.NewGuid(), AuditReference));
 
     [Fact]

@@ -205,7 +205,7 @@ public class PrincipalSecurityAndEscalationTests
 
     [Theory]
     [InlineData("az:*:*:*")]
-    [InlineData("az:platform:global:root")]
+    [InlineData("az:platform:global:platform/root")]
     public async Task AttachInlinePolicy_Should_ForbidOutOfScopeResource(string resource)
     {
         var target = MakePrincipal(TenantA, $"az:*:{TenantA}:*");
@@ -247,7 +247,7 @@ public class PrincipalSecurityAndEscalationTests
             _principalRepository, _tenantProvider, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<AttachInlinePolicyCommandHandler>>());
 
-        var cmd = new AttachInlinePolicyCommand(target.Id, "Valid", [MakeInlineStatement($"az:course:{TenantA}:course/123")]);
+        var cmd = new AttachInlinePolicyCommand(target.Id, "Valid", [MakeInlineStatement($"az:course:{TenantA}:courses/course/123")]);
         var result = await handler.Handle(cmd, CancellationToken.None);
 
         result.IsError.Should().BeFalse();
@@ -300,7 +300,7 @@ public class PrincipalSecurityAndEscalationTests
             "Sid1",
             [Permissions.Identity.ManagePolicies.Name],
             true,
-            [ResourcePattern.Create("az:platform:global:root").Value]).Value;
+            [ResourcePattern.Create("az:platform:global:platform/root").Value]).Value;
 
         var result = await handler.Handle(
             new AttachInlinePolicyCommand(target.Id, "PlatformAllow", [statement]),
@@ -503,11 +503,11 @@ public class PrincipalSecurityAndEscalationTests
 
     [Theory]
     [InlineData("az:*:*:*")]
-    [InlineData("az:platform:global:root")]
+    [InlineData("az:platform:global:platform/root")]
     public async Task CreatePrincipal_Should_ForbidGlobalOrWildcardScope_ForTenantCaller(string targetScope)
     {
         var handler = new CreatePrincipalCommandHandler(
-            _principalRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
 
         var cmd = new CreatePrincipalCommand("escalated", "Password123!", "User", targetScope, "Escalated");
@@ -522,7 +522,7 @@ public class PrincipalSecurityAndEscalationTests
     public async Task CreatePrincipal_Should_ForbidCrossTenantScope_ForTenantCaller()
     {
         var handler = new CreatePrincipalCommandHandler(
-            _principalRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
 
         var cmd = new CreatePrincipalCommand("cross", "Password123!", "User", $"az:*:{TenantB}:*", "Cross Tenant");
@@ -540,7 +540,7 @@ public class PrincipalSecurityAndEscalationTests
             .Returns(false);
 
         var handler = new CreatePrincipalCommandHandler(
-            _principalRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
 
         var cmd = new CreatePrincipalCommand("teacher1", "Password123!", "User", $"az:*:{TenantA}:*", "Teacher One");
@@ -558,7 +558,7 @@ public class PrincipalSecurityAndEscalationTests
             .Returns(false);
 
         var handler = new CreatePrincipalCommandHandler(
-            _principalRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
             Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
 
         var cmd = new CreatePrincipalCommand("ops", "Password123!", "User", ResourcePattern.All.Value, "Ops");
@@ -566,5 +566,62 @@ public class PrincipalSecurityAndEscalationTests
 
         result.IsError.Should().BeFalse();
         _principalRepository.Received(1).Add(Arg.Any<Principal>());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task CreatePrincipal_Should_RejectUserWithNullOrEmptyScope(string? scope)
+    {
+        var handler = new CreatePrincipalCommandHandler(
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
+
+        var cmd = new CreatePrincipalCommand("noscope", "Password123!", "User", scope, "No Scope");
+        var result = await handler.Handle(cmd, CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Validation);
+        _principalRepository.DidNotReceive().Add(Arg.Any<Principal>());
+    }
+
+    [Fact]
+    public async Task CreatePrincipal_Should_RejectWithoutAdding_WhenManagedPolicyMissingOrPlatformOrInlineEscalates()
+    {
+        var missingId = Guid.NewGuid();
+        var platformPolicy = MakePolicy("SuperAdminAccess", ManagedPolicyClassification.Platform);
+        var tenantPolicy = MakePolicy("TeacherAccess", ManagedPolicyClassification.TenantAssignable);
+        _managedPolicyRepository.GetById(missingId, Arg.Any<CancellationToken>()).Returns((ManagedPolicy?)null);
+        _managedPolicyRepository.GetById(platformPolicy.Id, Arg.Any<CancellationToken>()).Returns(platformPolicy);
+        _managedPolicyRepository.GetById(tenantPolicy.Id, Arg.Any<CancellationToken>()).Returns(tenantPolicy);
+
+        var handler = new CreatePrincipalCommandHandler(
+            _principalRepository, _managedPolicyRepository, _tenantProvider, _passwordHasher, _authContextProvider, _evaluatorResolver,
+            Substitute.For<ILogger<CreatePrincipalCommandHandler>>());
+
+        var missingResult = await handler.Handle(
+            new CreatePrincipalCommand("u1", "Password123!", "User", $"az:*:{TenantA}:*", "U1", [tenantPolicy.Id, missingId]),
+            CancellationToken.None);
+        missingResult.FirstError.Type.Should().Be(ErrorType.NotFound);
+
+        var platformResult = await handler.Handle(
+            new CreatePrincipalCommand("u2", "Password123!", "User", $"az:*:{TenantA}:*", "U2", [tenantPolicy.Id, platformPolicy.Id]),
+            CancellationToken.None);
+        platformResult.FirstError.Type.Should().Be(ErrorType.Forbidden);
+
+        var inlineEscalateResult = await handler.Handle(
+            new CreatePrincipalCommand(
+                "u3",
+                "Password123!",
+                "User",
+                $"az:*:{TenantA}:*",
+                "U3",
+                [tenantPolicy.Id],
+                [new InlinePolicyInput("Bad", [MakeInlineStatement($"az:*:{TenantB}:*")])]),
+            CancellationToken.None);
+        inlineEscalateResult.FirstError.Type.Should().Be(ErrorType.Forbidden);
+
+        _principalRepository.DidNotReceive().Add(Arg.Any<Principal>());
     }
 }

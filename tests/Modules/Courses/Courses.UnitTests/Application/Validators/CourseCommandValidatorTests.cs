@@ -4,6 +4,7 @@ using AlphaZero.Modules.Courses.Application.Courses.Commands.Playback;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.State;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.SyncResourceMetadata;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.UpsertOverview;
+using AlphaZero.Shared.Domain;
 using FluentAssertions;
 using Xunit;
 

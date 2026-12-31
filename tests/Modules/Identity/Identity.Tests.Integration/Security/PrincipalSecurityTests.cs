@@ -509,7 +509,7 @@ public class PrincipalSecurityTests : IClassFixture<RealIamPrincipalApiFactory>
                             sid = "AllowManage",
                             effect = true,
                             actions = new[] { "identity:ManagePrincipals" },
-                            resources = new[] { $"az:tenant:{tenantA}:tenant/{tenantA}" }
+                            resources = new[] { $"az:tenant:{tenantA}:tenants/tenant/{tenantA}" }
                         }
                     }
                 }

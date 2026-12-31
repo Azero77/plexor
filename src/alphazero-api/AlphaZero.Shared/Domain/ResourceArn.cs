@@ -16,7 +16,7 @@ public class ResourceArn
 
     public const string Prefix = "az";
     public const string GlobalTenant = "global";
-    public static ResourceArn AppUrn => new ResourceArn("az:platform:global:root");
+    public static ResourceArn AppUrn => new ResourceArn("az:platform:global:platform/root");
     // Strict pattern for concrete ARNs
     private static readonly Regex ConcreteRegex = new(@"^az:(?<service>[a-zA-Z]+):(?<tenantId>[a-zA-Z0-9-]+):(?<resourcePath>[A-Za-z0-9\/\-]+)$", RegexOptions.Compiled);
     private static readonly Regex ServiceRegex = new(@"^[a-zA-Z]+$", RegexOptions.Compiled);
@@ -135,23 +135,23 @@ public class ResourceArn
         return new($"az:{validatedService}:{tenantSegment}:root");
     }
 
-    public static ResourceArn ForTenant(Guid tenantId) => new($"az:tenant:{EnsureNonEmptyTenantId(tenantId)}:tenant/{tenantId}");
-    public static ResourceArn ForUser(Guid userId) => new($"az:user:{GlobalTenant}:user/{userId}");
-    public static ResourceArn ForPrincipal(Guid tenantId, Guid principalId) => new($"az:principal:{EnsureNonEmptyTenantId(tenantId)}:principal/{principalId}");
-    public static ResourceArn ForPolicy(Guid tenantId, Guid policyId) => new($"az:policy:{EnsureNonEmptyTenantId(tenantId)}:policy/{policyId}");
-    public static ResourceArn ForSubject(Guid tenantId, Guid subjectId) => new($"az:subject:{EnsureNonEmptyTenantId(tenantId)}:subject/{subjectId}");
-    public static ResourceArn ForCourse(Guid tenantId, Guid courseId) => new($"az:course:{EnsureNonEmptyTenantId(tenantId)}:course/{courseId}");
-    public static ResourceArn ForSection(Guid tenantId, Guid courseId, Guid sectionId) => new($"az:section:{EnsureNonEmptyTenantId(tenantId)}:course/{courseId}/section/{sectionId}");
-    public static ResourceArn ForLesson(Guid tenantId, Guid courseId, Guid sectionId, Guid lessonId) => new($"az:lesson:{EnsureNonEmptyTenantId(tenantId)}:course/{courseId}/section/{sectionId}/lesson/{lessonId}");
-    public static ResourceArn ForAssessment(Guid tenantId, Guid courseId, Guid sectionId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:course/{courseId}/section/{sectionId}/assessment/{assessmentId}");
-    public static ResourceArn ForEnrollment(Guid tenantId, Guid enrollmentId) => new($"az:enrollment:{EnsureNonEmptyTenantId(tenantId)}:enrollment/{enrollmentId}");
-    public static ResourceArn ForVideo(Guid tenantId, Guid videoId) => new($"az:video:{EnsureNonEmptyTenantId(tenantId)}:video/{videoId}");
-    public static ResourceArn ForCourseVideo(Guid tenantId, Guid videoId, Guid courseId) => new($"az:coursevideo:{EnsureNonEmptyTenantId(tenantId)}:course/{courseId}/video/{videoId}");
-    public static ResourceArn ForLibrary(Guid tenantId, Guid libraryId) => new($"az:library:{EnsureNonEmptyTenantId(tenantId)}:library/{libraryId}");
-    public static ResourceArn ForAccessCode(Guid tenantId, Guid codeId) => new($"az:accesscode:{EnsureNonEmptyTenantId(tenantId)}:code/{codeId}");
-    public static ResourceArn ForAssessment(Guid tenantId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:assessment/{assessmentId}");
-    public static ResourceArn ForAssessmentSubmission(Guid tenantId, Guid submissionId) => new($"az:submission:{EnsureNonEmptyTenantId(tenantId)}:submission/{submissionId}");
-    public static ResourceArn ForDocument(Guid tenantId, Guid documentId) => new($"az:document:{EnsureNonEmptyTenantId(tenantId)}:document/{documentId}");
+    public static ResourceArn ForTenant(Guid tenantId) => new($"az:tenant:{EnsureNonEmptyTenantId(tenantId)}:tenants/tenant/{tenantId}");
+    public static ResourceArn ForUser(Guid userId) => new($"az:user:{GlobalTenant}:identity/user/{userId}");
+    public static ResourceArn ForPrincipal(Guid tenantId, Guid principalId) => new($"az:principal:{EnsureNonEmptyTenantId(tenantId)}:identity/principal/{principalId}");
+    public static ResourceArn ForPolicy(Guid tenantId, Guid policyId) => new($"az:policy:{EnsureNonEmptyTenantId(tenantId)}:identity/policy/{policyId}");
+    public static ResourceArn ForSubject(Guid tenantId, Guid subjectId) => new($"az:subject:{EnsureNonEmptyTenantId(tenantId)}:courses/subject/{subjectId}");
+    public static ResourceArn ForCourse(Guid tenantId, Guid courseId) => new($"az:course:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}");
+    public static ResourceArn ForSection(Guid tenantId, Guid courseId, Guid sectionId) => new($"az:section:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}");
+    public static ResourceArn ForLesson(Guid tenantId, Guid courseId, Guid sectionId, Guid lessonId) => new($"az:lesson:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}/lesson/{lessonId}");
+    public static ResourceArn ForAssessment(Guid tenantId, Guid courseId, Guid sectionId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}/assessment/{assessmentId}");
+    public static ResourceArn ForEnrollment(Guid tenantId, Guid enrollmentId) => new($"az:enrollment:{EnsureNonEmptyTenantId(tenantId)}:courses/enrollment/{enrollmentId}");
+    public static ResourceArn ForVideo(Guid tenantId, Guid videoId) => new($"az:video:{EnsureNonEmptyTenantId(tenantId)}:videos/video/{videoId}");
+    public static ResourceArn ForCourseVideo(Guid tenantId, Guid videoId, Guid courseId) => new($"az:coursevideo:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/video/{videoId}");
+    public static ResourceArn ForLibrary(Guid tenantId, Guid libraryId) => new($"az:library:{EnsureNonEmptyTenantId(tenantId)}:libraries/library/{libraryId}");
+    public static ResourceArn ForAccessCode(Guid tenantId, Guid codeId) => new($"az:accesscode:{EnsureNonEmptyTenantId(tenantId)}:libraries/code/{codeId}");
+    public static ResourceArn ForAssessment(Guid tenantId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:assessments/assessment/{assessmentId}");
+    public static ResourceArn ForAssessmentSubmission(Guid tenantId, Guid submissionId) => new($"az:submission:{EnsureNonEmptyTenantId(tenantId)}:assessments/submission/{submissionId}");
+    public static ResourceArn ForDocument(Guid tenantId, Guid documentId) => new($"az:document:{EnsureNonEmptyTenantId(tenantId)}:documents/document/{documentId}");
     public static ResourceArn ForInlineResource(Guid tenantId, Guid resourceId) => new($"az:inline:{EnsureNonEmptyTenantId(tenantId)}:inline/{resourceId}");
 }
 /// <summary>

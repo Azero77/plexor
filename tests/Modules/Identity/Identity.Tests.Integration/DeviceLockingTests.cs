@@ -71,13 +71,13 @@ public class DeviceLockingTests : BaseIntegrationTest
         principalRepo.Add(principal);
         await DbContext.SaveChangesAsync();
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:course/locked-101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:courses/course/locked-101", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
         var evaluator = Resolve<IPolicyEvaluatorService>();
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-        var path = "course/locked-101";
+        var path = "courses/course/locked-101";
         var signature = GenerateSignature(path, timestamp);
 
         // We need to ensure the IDeviceProvider and IHttpContextAccessor are set up for the OperationEvaluator
@@ -141,7 +141,7 @@ public class DeviceLockingTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
         
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:course/locked-202", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:courses/course/locked-202", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -151,7 +151,7 @@ public class DeviceLockingTests : BaseIntegrationTest
         {
             Id = user.Id,
             TenantId = tenantId,
-            ResourcePath = "course/locked-202",
+            ResourcePath = "courses/course/locked-202",
             ResourceType = "course",
             RequiredPermission = "courses:View",
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),
@@ -236,7 +236,7 @@ public class DeviceLockingTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
         
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:course/locked-303", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:courses/course/locked-303", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -245,7 +245,7 @@ public class DeviceLockingTests : BaseIntegrationTest
         // Setup HttpContext with INVALID signature
         var httpContextAccessor = Resolve<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
         var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-        var path = "course/locked-303";
+        var path = "courses/course/locked-303";
         httpContext.Request.Path = "/" + path;
         httpContext.Request.Headers["X-Device-Id"] = registeredDevice.Id.ToString();
         httpContext.Request.Headers["X-Timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
@@ -256,7 +256,7 @@ public class DeviceLockingTests : BaseIntegrationTest
         {
             Id = user.Id,
             TenantId = tenantId,
-            ResourcePath = "course/locked-303",
+            ResourcePath = "courses/course/locked-303",
             ResourceType = "course",
             RequiredPermission = "courses:View",
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),

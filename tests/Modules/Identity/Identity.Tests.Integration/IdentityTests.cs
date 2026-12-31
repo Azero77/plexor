@@ -53,7 +53,7 @@ public class IdentityTests : BaseIntegrationTest
         await DbContext.SaveChangesAsync();
 
         // Create Assignment (Enrollment)
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:course/math-101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:courses/course/math-101", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -64,7 +64,7 @@ public class IdentityTests : BaseIntegrationTest
             Id = user.Id,
             TenantId = tenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = $"course/math-101",
+            ResourcePath = $"courses/course/math-101",
             ResourceType = "course",
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };
@@ -103,7 +103,7 @@ public class IdentityTests : BaseIntegrationTest
             Id = principal.Id,
             TenantId = tenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/1",
+            ResourcePath = "videos/video/1",
             ResourceType = "video",
             AuthenticationMethod = AuthenticationMethod.Principal.ToString()
         };
@@ -135,13 +135,13 @@ public class IdentityTests : BaseIntegrationTest
         await DbContext.SaveChangesAsync();
 
         var evaluator = Resolve<IPolicyEvaluatorService>();
-        var courseArn = $"az:course:{tenantId}:course/exp-101";
+        var courseArn = $"az:course:{tenantId}:courses/course/exp-101";
         AuthorizationContext BuildCtx() => new()
         {
             Id = user.Id,
             TenantId = tenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/exp-101",
+            ResourcePath = "courses/course/exp-101",
             ResourceType = "course",
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };

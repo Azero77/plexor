@@ -61,7 +61,7 @@ public class AuthorizationContextProviderTests
         result.IsError.Should().BeFalse();
         result.Value.Should().NotBeNull();
         result.Value!.ResourceType.Should().Be("platform");
-        result.Value.ResourcePath.Should().Be("root");
+        result.Value.ResourcePath.Should().Be("platform/root");
         result.Value.ResourceTenantId.Should().Be("global");
     }
 
@@ -76,7 +76,7 @@ public class AuthorizationContextProviderTests
         result.IsError.Should().BeFalse();
         result.Value.Should().NotBeNull();
         result.Value!.ResourceType.Should().Be("tenant");
-        result.Value.ResourcePath.Should().Be($"tenant/{routeTenantId:D}");
+        result.Value.ResourcePath.Should().Be($"tenants/tenant/{routeTenantId:D}");
         result.Value.ResourceTenantId.Should().Be(routeTenantId.ToString("D"));
         result.Value.TenantId.Should().Be(routeTenantId);
     }

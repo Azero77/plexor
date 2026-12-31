@@ -148,7 +148,7 @@ public class TenantUserAssignmentFallbackTests : IDisposable
         });
 
         result.IsError.Should().BeTrue();
-        result.FirstError.Code.Should().Be("Access.Denied");
+        result.FirstError.Code.Should().Be("Access.ExplicitDeny");
     }
 
     [Fact]

@@ -66,10 +66,10 @@ public class ResourceArnTests
     [Fact]
     public void AppUrn_Should_EmitCanonicalPlatformRoot()
     {
-        ResourceArn.AppUrn.Value.Should().Be("az:platform:global:root");
+        ResourceArn.AppUrn.Value.Should().Be("az:platform:global:platform/root");
         ResourceArn.AppUrn.Service.Should().Be("platform");
         ResourceArn.AppUrn.TenantIdString.Should().Be("global");
-        ResourceArn.AppUrn.ResourcePath.Should().Be("root");
+        ResourceArn.AppUrn.ResourcePath.Should().Be("platform/root");
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class ResourceArnTests
         var tid = TenantId;
         var arn = ResourceArn.ForTenant(tid);
 
-        arn.Value.Should().Be($"az:tenant:{tid}:tenant/{tid}");
+        arn.Value.Should().Be($"az:tenant:{tid}:tenants/tenant/{tid}");
         arn.Service.Should().Be("tenant");
         arn.TenantIdString.Should().Be(tid.ToString().ToLowerInvariant());
         arn.ExtractResourceId().Should().Be(tid);
@@ -90,10 +90,34 @@ public class ResourceArnTests
         var uid = Guid.NewGuid();
         var arn = ResourceArn.ForUser(uid);
 
-        arn.Value.Should().Be($"az:user:global:user/{uid}");
+        arn.Value.Should().Be($"az:user:global:identity/user/{uid}");
         arn.Service.Should().Be("user");
         arn.TenantIdString.Should().Be("global");
         arn.ExtractResourceId().Should().Be(uid);
+    }
+
+    [Fact]
+    public void AllStaticFactories_Should_EmitModulePrefixedResourcePaths()
+    {
+        var id = Guid.NewGuid();
+        var sectionId = Guid.NewGuid();
+        var lessonId = Guid.NewGuid();
+
+        ResourceArn.ForPrincipal(TenantId, id).Value.Should().Be($"az:principal:{TenantId}:identity/principal/{id}");
+        ResourceArn.ForPolicy(TenantId, id).Value.Should().Be($"az:policy:{TenantId}:identity/policy/{id}");
+        ResourceArn.ForSubject(TenantId, id).Value.Should().Be($"az:subject:{TenantId}:courses/subject/{id}");
+        ResourceArn.ForCourse(TenantId, CourseId).Value.Should().Be($"az:course:{TenantId}:courses/course/{CourseId}");
+        ResourceArn.ForSection(TenantId, CourseId, sectionId).Value.Should().Be($"az:section:{TenantId}:courses/course/{CourseId}/section/{sectionId}");
+        ResourceArn.ForLesson(TenantId, CourseId, sectionId, lessonId).Value.Should().Be($"az:lesson:{TenantId}:courses/course/{CourseId}/section/{sectionId}/lesson/{lessonId}");
+        ResourceArn.ForAssessment(TenantId, CourseId, sectionId, id).Value.Should().Be($"az:assessment:{TenantId}:courses/course/{CourseId}/section/{sectionId}/assessment/{id}");
+        ResourceArn.ForEnrollment(TenantId, id).Value.Should().Be($"az:enrollment:{TenantId}:courses/enrollment/{id}");
+        ResourceArn.ForVideo(TenantId, id).Value.Should().Be($"az:video:{TenantId}:videos/video/{id}");
+        ResourceArn.ForCourseVideo(TenantId, id, CourseId).Value.Should().Be($"az:coursevideo:{TenantId}:courses/course/{CourseId}/video/{id}");
+        ResourceArn.ForLibrary(TenantId, id).Value.Should().Be($"az:library:{TenantId}:libraries/library/{id}");
+        ResourceArn.ForAccessCode(TenantId, id).Value.Should().Be($"az:accesscode:{TenantId}:libraries/code/{id}");
+        ResourceArn.ForAssessment(TenantId, id).Value.Should().Be($"az:assessment:{TenantId}:assessments/assessment/{id}");
+        ResourceArn.ForAssessmentSubmission(TenantId, id).Value.Should().Be($"az:submission:{TenantId}:assessments/submission/{id}");
+        ResourceArn.ForDocument(TenantId, id).Value.Should().Be($"az:document:{TenantId}:documents/document/{id}");
     }
 
     [Fact]
@@ -196,7 +220,7 @@ public class ResourceArnTests
         var libraryArn = ResourceArn.ForLibrary(TenantId, Guid.NewGuid());
         var otherCoursePrefixArn = ResourceArn.Create("course", TenantId.ToString(), $"course-extra/{CourseId}").Value;
 
-        var pattern = ResourcePattern.Create($"az:*:{TenantId}:course/{{courseId}}/*").Value;
+        var pattern = ResourcePattern.Create($"az:*:{TenantId}:courses/course/{{courseId}}/*").Value;
 
         pattern.IsMatch(courseArn).Should().BeTrue();
         pattern.IsMatch(sectionArn).Should().BeTrue();
@@ -223,7 +247,7 @@ public class ResourceArnTests
     {
         // Arrange
         var arn = ResourceArn.ForUser(Guid.NewGuid()); // global tenant
-        var pattern = ResourcePattern.Create("az:user:global:user/*").Value;
+        var pattern = ResourcePattern.Create("az:user:global:identity/user/*").Value;
 
         // Act & Assert
         pattern.IsMatch(arn).Should().BeTrue();

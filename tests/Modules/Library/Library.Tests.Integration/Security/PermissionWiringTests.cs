@@ -44,7 +44,7 @@ public class PermissionWiringTests
     {
         // Arrange: Mint an admin code first as Admin
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/void-worker-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-worker-test";
 
         var mintReq = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Admin", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
@@ -66,7 +66,7 @@ public class PermissionWiringTests
     {
         // Arrange: Mint an admin code first as Admin
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/void-accountant-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-accountant-test";
 
         var mintReq = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Admin", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
@@ -88,7 +88,7 @@ public class PermissionWiringTests
     {
         // Arrange: Mint an admin code first as Admin
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/void-sec-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/void-sec-test";
 
         var mintReq = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Admin", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
@@ -107,7 +107,7 @@ public class PermissionWiringTests
 
     private async Task<(Guid LibraryId, Guid BatchId, List<string> RawCodes)> SetupDistributedBatchAsync(Guid tenantId, string name = "POS Library")
     {
-        var courseArn = $"az:course:{tenantId}:course/sec-{Guid.NewGuid():N}";
+        var courseArn = $"az:course:{tenantId}:courses/course/sec-{Guid.NewGuid():N}";
 
         var libRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, "/library/libraries", "Manager", tenantId,
             new { Name = name, Address = "Main St", ContactNumber = "123" }));
@@ -166,7 +166,7 @@ public class PermissionWiringTests
     public async Task DistributeBatch_WorkerAndAccountant_Should_Return403Forbidden_WhileManagerSucceeds()
     {
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/dist-rbac-{Guid.NewGuid():N}";
+        var courseArn = $"az:course:{tenantId}:courses/course/dist-rbac-{Guid.NewGuid():N}";
 
         var libRes = await _client.SendAsync(CreateRequest(HttpMethod.Post, "/library/libraries", "Manager", tenantId,
             new { Name = "Dist Lib", Address = "Main St", ContactNumber = "123" }));
@@ -194,7 +194,7 @@ public class PermissionWiringTests
         var tenantId = Guid.NewGuid();
         var libraryId = Guid.NewGuid();
         var request = CreateRequest(HttpMethod.Post, $"/library/libraries/{libraryId}/access-codes/generate", "Worker", tenantId,
-            new { LibraryId = libraryId, Quantity = 1, TargetResourceArn = $"az:course:{tenantId}:course/gen-w", FaceValue = 10m });
+            new { LibraryId = libraryId, Quantity = 1, TargetResourceArn = $"az:course:{tenantId}:courses/course/gen-w", FaceValue = 10m });
 
         var response = await _client.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -250,7 +250,7 @@ public class PermissionWiringTests
     {
         // Arrange
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/mint-worker-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/mint-worker-test";
         var request = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Worker", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
 
@@ -266,7 +266,7 @@ public class PermissionWiringTests
     {
         // Arrange: Accountant has library:Audit only, must NOT be able to mint admin codes (requires library:GenerateCodes)
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/mint-accountant-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/mint-accountant-test";
         var request = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Accountant", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
 
@@ -282,7 +282,7 @@ public class PermissionWiringTests
     {
         // Arrange: Admin has library:GenerateCodes
         var tenantId = Guid.NewGuid();
-        var courseArn = $"az:course:{tenantId}:course/mint-admin-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/mint-admin-test";
         var request = CreateRequest(HttpMethod.Post, "/library/admin/access-codes/generate-single", "Admin", tenantId,
             new GenerateAdminCodeRequest { TargetResourceArn = courseArn });
 
@@ -369,7 +369,7 @@ public class PermissionWiringTests
         var tenantId = Guid.NewGuid();
         var libraryL1 = Guid.NewGuid();
         var batchId = Guid.NewGuid();
-        var courseArn = AlphaZero.Shared.Domain.ResourceArn.Create($"az:course:{tenantId}:course/unassigned-void-{Guid.NewGuid():N}").Value;
+        var courseArn = AlphaZero.Shared.Domain.ResourceArn.Create($"az:course:{tenantId}:courses/course/unassigned-void-{Guid.NewGuid():N}").Value;
 
         using (var scope = _factory.Services.CreateScope())
         {

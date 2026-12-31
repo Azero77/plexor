@@ -77,7 +77,7 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
         var tenantIdString = assignment.TenantId.ToString();
         return assignment.Resource.Service == "tenant"
             && string.Equals(assignment.Resource.TenantIdString, tenantIdString, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(assignment.Resource.ResourcePath, $"tenant/{tenantIdString}", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(assignment.Resource.ResourcePath, $"tenants/tenant/{tenantIdString}", StringComparison.OrdinalIgnoreCase)
             && string.Equals(targetTenantSegment, tenantIdString, StringComparison.OrdinalIgnoreCase);
     }
 

@@ -57,7 +57,7 @@ public class PolicyEvaluatorServiceTests
         
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
@@ -69,7 +69,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
         // Assert
@@ -93,7 +93,7 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         };
         // Act
@@ -117,7 +117,7 @@ public class PolicyEvaluatorServiceTests
         });
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
 
@@ -128,7 +128,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
 
@@ -152,7 +152,7 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         });
 
@@ -188,7 +188,7 @@ public class PolicyEvaluatorServiceTests
     [Fact]
     public async Task Authorize_Principal_Should_DenyAppUrn_ForTenantScopedPrincipal()
     {
-        // Tenant-scoped principal MUST NOT match az:platform:global:root even though caller TenantId is T.
+        // Tenant-scoped principal MUST NOT match az:platform:global:platform/root even though caller TenantId is T.
         var tenantPrincipal = Principal.Create(
             Guid.NewGuid(), "tenant-admin", "hash", "TenantAdmin", PrincipalType.User, $"az:*:{TenantId}:*", TenantId).Value;
         var policy = new ManagedPolicy(Guid.NewGuid(), "WildcardTenant", new()
@@ -217,7 +217,7 @@ public class PolicyEvaluatorServiceTests
     {
         var userId = Guid.NewGuid();
         var globalPrincipal = Principal.Create(
-            Guid.NewGuid(), "support-admin", "hash", "Support", PrincipalType.User, "az:user:global:user/*", Guid.Empty).Value;
+            Guid.NewGuid(), "support-admin", "hash", "Support", PrincipalType.User, "az:user:global:identity/user/*", Guid.Empty).Value;
         var policy = new ManagedPolicy(Guid.NewGuid(), "UserSupport", new()
         {
             ManagedPolicyStatement.Create("AllowUser", new() { "users:View" }, true).Value
@@ -319,7 +319,7 @@ public class PolicyEvaluatorServiceTests
 
         var expiredAt = new DateTimeOffset(now.AddMinutes(-1), TimeSpan.Zero);
         var assignment = TenantUserPrincipalAssignment.Create(
-            TenantId, user, principal, $"az:course:{TenantId}:course/101", now.AddDays(-1), expiredAt).Value;
+            TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", now.AddDays(-1), expiredAt).Value;
 
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
@@ -331,13 +331,62 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
 
         // Assert
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Access.Expired");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnExplicitDeny_WhenDenyStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var statements = new[]
+        {
+            PolicyStatement.Create("AllowAll", ["video:View"], true, [ResourcePattern.All]).Value,
+            PolicyStatement.Create("DenyThis", ["video:View"], false, [ResourcePattern.Create(targetArn.Value).Value]).Value
+        };
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate(statements, context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.ExplicitDeny");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnDenied_WhenNoStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate([], context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.Denied");
     }
 }
 

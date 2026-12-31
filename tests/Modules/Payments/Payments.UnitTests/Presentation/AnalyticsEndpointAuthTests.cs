@@ -124,14 +124,14 @@ public sealed class AnalyticsEndpointAuthTests
         academyCtx.RequiredPermission.Should().Be("payments:ViewAnalytics");
         academyCtx.ResourceTenantId.Should().Be(scopedTenantId.ToString("D"));
         ResourceArn.Create(academyCtx.ResourceType, academyCtx.ResourceTenantId!, academyCtx.ResourcePath).Value.Value
-            .Should().Be($"az:tenant:{scopedTenantId:D}:tenant/{scopedTenantId:D}");
+            .Should().Be($"az:tenant:{scopedTenantId:D}:tenants/tenant/{scopedTenantId:D}");
 
         foreach (var platformCtx in evaluator.Evaluated.Skip(1))
         {
             platformCtx.ResourceTenantId.Should().Be(ResourceArn.GlobalTenant);
             var tenantSegment = PolicyTargetArnHelper.ResolveTenantSegment(platformCtx);
             ResourceArn.Create(platformCtx.ResourceType, tenantSegment, platformCtx.ResourcePath).Value.Value
-                .Should().Be("az:platform:global:root");
+                .Should().Be("az:platform:global:platform/root");
         }
 
         evaluator.Evaluated.Select(e => e.RequiredPermission)

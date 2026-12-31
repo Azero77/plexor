@@ -46,7 +46,7 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         _principalRepository.Add(p1);
         _principalRepository.Add(p2);
 
-        var courseArn = $"az:course:{_tenantId}:course/{Guid.NewGuid()}";
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
         var a1 = TenantUserPrincipalAssignment.Create(_tenantId, user, p1, courseArn, DateTime.UtcNow.AddMinutes(-5)).Value;
         var a2 = TenantUserPrincipalAssignment.Create(_tenantId, user, p2, courseArn, DateTime.UtcNow).Value;
         _assignmentRepository.Add(a1);
@@ -72,7 +72,7 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         _dbContext.TenantUsers.Add(user);
         _principalRepository.Add(retired);
 
-        var courseArn = $"az:course:{_tenantId}:course/{Guid.NewGuid()}";
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
         var assignment = TenantUserPrincipalAssignment.Create(_tenantId, user, retired, courseArn, DateTime.UtcNow).Value;
         _assignmentRepository.Add(assignment);
         await _dbContext.SaveChangesAsync();
@@ -95,7 +95,7 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         _dbContext.TenantUsers.Add(user);
         _principalRepository.Add(role);
 
-        var courseArn = $"az:course:{_tenantId}:course/{Guid.NewGuid()}";
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
         var expiresAt = new DateTimeOffset(now.AddMinutes(5), TimeSpan.Zero);
         var assignment = TenantUserPrincipalAssignment.Create(_tenantId, user, role, courseArn, now, expiresAt).Value;
         _assignmentRepository.Add(assignment);

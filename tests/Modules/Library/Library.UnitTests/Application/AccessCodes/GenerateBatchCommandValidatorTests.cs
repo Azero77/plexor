@@ -12,7 +12,7 @@ public class GenerateBatchCommandValidatorTests
             LibraryId: Guid.NewGuid(),
             Quantity: 5,
             StrategyId: "enroll-course",
-            TargetResourceArn: "az:course:tenant:course/101",
+            TargetResourceArn: "az:course:tenant:courses/course/101",
             FaceValue: 50m,
             Metadata: metadata);
 
@@ -113,7 +113,7 @@ public class GenerateBatchCommandValidatorTests
             LibraryId: Guid.NewGuid(),
             Quantity: 1,
             StrategyId: "enroll-course",
-            TargetResourceArn: "az:course:tenant:course/101",
+            TargetResourceArn: "az:course:tenant:courses/course/101",
             FaceValue: 50m,
             Metadata: null!);
 

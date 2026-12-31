@@ -42,7 +42,7 @@ public sealed class MarkCourseAssetAvailableCommandHandler
         MarkCourseAssetAvailableCommand request, CancellationToken ct)
     {
         var assets = await _assetRepository.Get(
-            a => a.TenantId == request.TenantId && a.ResourceArn == request.ResourceArn,
+            a => a.TenantId == request.TenantId && a.ResourceArn.Equals(request.ResourceArn),
             ct);
         if (assets.Count == 0)
             return Error.NotFound("CourseAsset.NotFound", "Course asset not found.");

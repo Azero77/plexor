@@ -78,7 +78,7 @@ public sealed class RegisterCoursePoolAssetCommandHandler
 
         // Idempotent on (TenantId, CourseId, ResourceArn)
         var existing = await _assetRepository.GetFirst(
-            a => a.TenantId == tenantId && a.CourseId == request.CourseId && a.ResourceArn == arn,
+            a => a.TenantId == tenantId && a.CourseId == request.CourseId && a.ResourceArn.Equals(arn),
             ct);
         if (existing is not null)
             return existing.Id;

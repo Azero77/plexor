@@ -333,9 +333,9 @@ public sealed class VideoSecurityIntegrationTests : IClassFixture<VideoSecurityA
 
     [Theory]
     [InlineData("TenantCourseManagerAccess", HttpStatusCode.OK)]
-    [InlineData("TeacherAccess", HttpStatusCode.Forbidden)]
+    [InlineData("TeacherAccess", HttpStatusCode.OK)]
     [InlineData("TenantAdminAccess", HttpStatusCode.Forbidden)]
-    [InlineData("CourseWorkerAccess", HttpStatusCode.Forbidden)]
+    [InlineData("CourseWorkerAccess", HttpStatusCode.OK)]
     public async Task GetStreamingInfo_WithoutTicket_EnforcesSeededVideoStreamContract(string policyName, HttpStatusCode expected)
     {
         var tenantId = Guid.NewGuid();

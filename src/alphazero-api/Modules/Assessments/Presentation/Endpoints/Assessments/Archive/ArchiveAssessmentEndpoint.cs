@@ -46,7 +46,7 @@ public class ArchiveAssessmentEndpoint : Endpoint<ArchiveAssessmentRequest>
         var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.Archive.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.Archive.Name,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
             contextArn,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),

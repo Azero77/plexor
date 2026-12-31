@@ -50,7 +50,7 @@ public class UpdateAssessmentContentEndpoint : Endpoint<UpdateAssessmentContentR
         var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.Edit.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.Edit.Name,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
             contextArn,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),

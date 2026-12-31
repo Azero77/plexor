@@ -47,7 +47,7 @@ public class GetAssessmentEndpoint : Endpoint<GetAssessmentRequest, AssessmentDe
         var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.View.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.View.Name,
             tenantId => ResourceArn.ForAssessment(tenantId, req.Id),
             contextArn,
             tenantId => ResourceArn.ForAssessment(tenantId, req.Id),

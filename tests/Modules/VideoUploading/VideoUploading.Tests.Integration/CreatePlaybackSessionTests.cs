@@ -68,7 +68,7 @@ public class CreatePlaybackSessionIntegrationTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -111,7 +111,7 @@ public class CreatePlaybackSessionIntegrationTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 

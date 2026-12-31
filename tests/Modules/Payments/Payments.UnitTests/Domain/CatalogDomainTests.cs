@@ -47,11 +47,11 @@ public sealed class CatalogDomainTests
     public void Product_rejects_target_identity_changes_while_unavailable()
     {
         var product = Product.Create(Guid.NewGuid(), Guid.NewGuid(), "CoursePlan", Guid.NewGuid(),
-            Guid.NewGuid(), "az:course:tenant:course/one/plan/one", "Plan", SourceAvailability.Unavailable,
+            Guid.NewGuid(), "az:course:tenant:courses/course/one/plan/one", "Plan", SourceAvailability.Unavailable,
             1, DateTime.UtcNow).Value;
 
         var result = product.ApplyMirrorUpdate(2, "Plan", SourceAvailability.Unavailable,
-            "az:course:tenant:course/two/plan/two", DateTime.UtcNow);
+            "az:course:tenant:courses/course/two/plan/two", DateTime.UtcNow);
 
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Product.IdentityChanged");

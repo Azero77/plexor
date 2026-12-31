@@ -162,8 +162,8 @@ public sealed class CoursesMigrationTests(ApiFactory factory) : BaseIntegrationT
                 sagas.Parameters.AddWithValue("codeA", codeA);
                 sagas.Parameters.AddWithValue("codeB", codeB);
                 sagas.Parameters.AddWithValue("user", Guid.NewGuid());
-                sagas.Parameters.AddWithValue("arnA", $"az:course:{tenantA}:course/{courseA}");
-                sagas.Parameters.AddWithValue("arnB", $"az:course:{tenantB}:course/{Guid.NewGuid()}");
+                sagas.Parameters.AddWithValue("arnA", $"az:course:{tenantA}:courses/course/{courseA}");
+                sagas.Parameters.AddWithValue("arnB", $"az:course:{tenantB}:courses/course/{Guid.NewGuid()}");
                 await sagas.ExecuteNonQueryAsync();
             }
 

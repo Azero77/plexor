@@ -25,7 +25,7 @@ public class VoidBatchCommandHandlerTests
     private static readonly Guid TenantId = Guid.NewGuid();
     private static readonly Guid LibraryId = Guid.NewGuid();
     private static readonly Guid ActorUserId = Guid.NewGuid();
-    private static readonly ResourceArn TargetResource = ResourceArn.Create("az:course:tenant:course/101").Value;
+    private static readonly ResourceArn TargetResource = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
     private static readonly JsonDocument EmptyMetadata = JsonDocument.Parse("{}");
 
     public VoidBatchCommandHandlerTests()
@@ -193,7 +193,7 @@ public class VoidBatchCommandHandlerTests
             ctx.RequiredPermission == Permissions.Library.ManageInventory.Name &&
             ctx.TenantId == TenantId &&
             ctx.ResourceType == "library" &&
-            ctx.ResourcePath == $"library/{LibraryId}"));
+            ctx.ResourcePath == $"libraries/library/{LibraryId}"));
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public class VoidBatchCommandHandlerTests
                 ctx.RequiredPermission == Permissions.Library.ManageInventory.Name &&
                 ctx.TenantId == TenantId &&
                 ctx.ResourceType == "tenant" &&
-                ctx.ResourcePath == $"tenant/{TenantId}"))
+                ctx.ResourcePath == $"tenants/tenant/{TenantId}"))
             .Returns(Error.Forbidden("Access.Denied", "Requires tenant-level ManageInventory"));
 
         var result = await _handler.Handle(new VoidBatchCommand(batchId, "Recall"), CancellationToken.None);

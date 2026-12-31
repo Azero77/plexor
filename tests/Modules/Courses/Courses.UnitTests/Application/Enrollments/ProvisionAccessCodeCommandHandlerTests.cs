@@ -138,7 +138,7 @@ public class ProvisionAccessCodeCommandHandlerTests : IDisposable
     [Fact]
     public async Task Handle_Should_ParkFailedProvisioning_WhenTargetResourceArnIsInvalid()
     {
-        var invalidArn = ResourceArn.Create($"az:library:{TenantId}:library/{Guid.NewGuid()}").Value;
+        var invalidArn = ResourceArn.Create($"az:library:{TenantId}:libraries/library/{Guid.NewGuid()}").Value;
 
         var result = await _handler.Handle(CreateCommand(invalidArn), CancellationToken.None);
 

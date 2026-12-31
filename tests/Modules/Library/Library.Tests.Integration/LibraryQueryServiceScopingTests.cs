@@ -130,7 +130,7 @@ public class LibraryQueryServiceScopingTests(ApiFactory factory) : BaseIntegrati
             libA1.Id,
             Guid.NewGuid(),
             "course-enrollment",
-            ResourceArn.Create($"az:course:{tenantA}:course/math-1").Value,
+            ResourceArn.Create($"az:course:{tenantA}:courses/course/math-1").Value,
             DateTime.UtcNow.AddMinutes(-10),
             "10.0.0.1",
             "device-fp-1");
@@ -141,7 +141,7 @@ public class LibraryQueryServiceScopingTests(ApiFactory factory) : BaseIntegrati
             libA2.Id,
             Guid.NewGuid(),
             "course-enrollment",
-            ResourceArn.Create($"az:course:{tenantA}:course/math-2").Value,
+            ResourceArn.Create($"az:course:{tenantA}:courses/course/math-2").Value,
             DateTime.UtcNow.AddMinutes(-5),
             "10.0.0.2",
             "device-fp-2");
@@ -152,7 +152,7 @@ public class LibraryQueryServiceScopingTests(ApiFactory factory) : BaseIntegrati
             libB1.Id,
             Guid.NewGuid(),
             "course-enrollment",
-            ResourceArn.Create($"az:course:{tenantB}:course/science-1").Value,
+            ResourceArn.Create($"az:course:{tenantB}:courses/course/science-1").Value,
             DateTime.UtcNow.AddMinutes(-1),
             "10.0.0.3",
             "device-fp-3");
@@ -236,7 +236,7 @@ public class LibraryQueryServiceScopingTests(ApiFactory factory) : BaseIntegrati
         SetTenant(tenantId);
 
         var lib = AlphaZero.Modules.Library.Domain.Library.Create("Detail Lib", "Latakia Corniche", "0944444444", tenantId);
-        lib.AuthorizeResource(ResourceArn.Create($"az:course:{tenantId}:course/physics-101").Value);
+        lib.AuthorizeResource(ResourceArn.Create($"az:course:{tenantId}:courses/course/physics-101").Value);
         DbContext.Libraries.Add(lib);
         await DbContext.SaveChangesAsync();
 

@@ -27,7 +27,7 @@ public class PurchaseActivationConsumerTests
     [Fact]
     public async Task Consume_Should_MapActivationToPurchaseGrant_WithSynthesizedPlan()
     {
-        var arn = $"az:course:{TenantId}:course/{Guid.NewGuid()}";
+        var arn = $"az:course:{TenantId}:courses/course/{Guid.NewGuid()}";
         var msg = new PurchaseActivatedIntegrationEvent(
             Guid.NewGuid(), TenantId, PurchaseId, Guid.NewGuid(), arn,
             new PurchaseActivationMetadata(PlanId, "CoursePlan", "Standard"), AuditReference);
@@ -59,7 +59,7 @@ public class PurchaseActivationConsumerTests
         var causeId = Guid.NewGuid();
         var msg = new PurchaseAccessRevocationRequestedIntegrationEvent(
             Guid.NewGuid(), TenantId, PurchaseId, Guid.NewGuid(),
-            $"az:course:{TenantId}:course/{Guid.NewGuid()}", "Dispute", causeId, AuditReference);
+            $"az:course:{TenantId}:courses/course/{Guid.NewGuid()}", "Dispute", causeId, AuditReference);
         _coursesModule.Send(Arg.Any<RevokeCourseAccessCommand>(), Arg.Any<CancellationToken>()).Returns(new Success());
 
         await new PurchaseAccessRevocationRequestedConsumer(_coursesModule, _tenantProvider, _ambientTenant,

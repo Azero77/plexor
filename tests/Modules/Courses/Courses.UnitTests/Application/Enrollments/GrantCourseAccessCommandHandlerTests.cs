@@ -94,7 +94,7 @@ public class GrantCourseAccessCommandHandlerTests : IDisposable
     [Fact]
     public async Task Handle_Should_ParkPurchaseFailure_AndAlwaysReturnSuccess()
     {
-        var invalidArn = ResourceArn.Create($"az:library:{TenantId}:library/{Guid.NewGuid()}").Value;
+        var invalidArn = ResourceArn.Create($"az:library:{TenantId}:libraries/library/{Guid.NewGuid()}").Value;
         var command = new GrantCourseAccessCommand(PurchaseId, CourseAccessSourceType.Purchase, UserId, TenantId,
             invalidArn.ToString());
 

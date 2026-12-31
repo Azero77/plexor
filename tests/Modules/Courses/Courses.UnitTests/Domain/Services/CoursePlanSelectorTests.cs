@@ -43,7 +43,7 @@ public class CoursePlanSelectorTests
     {
         var course = CreateCourseWithPlans(("Basic", null), ("Premium", 30));
         var premium = course.Plans.Single(p => p.Name == "Premium");
-        var arn = ResourceArn.Create($"az:course:{TenantId}:course/{CourseId}/plan/{premium.Id}").Value;
+        var arn = ResourceArn.Create($"az:course:{TenantId}:courses/course/{CourseId}/plan/{premium.Id}").Value;
 
         var result = _selector.SelectPlan(course, null, arn);
 
@@ -57,7 +57,7 @@ public class CoursePlanSelectorTests
         var course = CreateCourseWithPlans(("Basic", null), ("Premium", 30));
         var premium = course.Plans.Single(p => p.Name == "Premium");
         var basic = course.Plans.Single(p => p.Name == "Basic");
-        var arn = ResourceArn.Create($"az:course:{TenantId}:course/{CourseId}/plan/{basic.Id}").Value;
+        var arn = ResourceArn.Create($"az:course:{TenantId}:courses/course/{CourseId}/plan/{basic.Id}").Value;
         using var metadata = JsonDocument.Parse($"{{\"plan\":\"{premium.Id}\"}}");
 
         var result = _selector.SelectPlan(course, metadata, arn);

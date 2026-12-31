@@ -51,11 +51,11 @@ public class PermissionEvaluatorTests
 
     [Theory]
     [InlineData("az:*:*:*")]
-    [InlineData("az:platform:global:root")]
+    [InlineData("az:platform:global:platform/root")]
     [InlineData("az:tenant:global:root")]
     [InlineData("az:course:*:*")]
     [InlineData("az:*:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:*")]
-    [InlineData("az:course:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:course/*")]
+    [InlineData("az:course:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:courses/course/*")]
     public void ManagePrincipalsEvaluator_TenantScopedCreator_RejectsEscalatedOrCrossTenantScopes(string targetScopeStr)
     {
         var evaluator = new ManagePrincipalsPermissionEvaluator();
@@ -92,7 +92,7 @@ public class PermissionEvaluatorTests
     public void ManagePrincipalsEvaluator_SubResourceScopedCreator_RejectsBroaderPathAndService()
     {
         var evaluator = new ManagePrincipalsPermissionEvaluator();
-        var callerScope = ResourcePattern.Create($"az:course:{TenantA}:course/{CourseId}/*").Value;
+        var callerScope = ResourcePattern.Create($"az:course:{TenantA}:courses/course/{CourseId}/*").Value;
 
         var broaderPath = evaluator.Evaluate(new PermissionEvaluationRequest(
             Permission: Permissions.Identity.ManagePrincipals.Name,
@@ -107,7 +107,7 @@ public class PermissionEvaluatorTests
             Permission: Permissions.Identity.ManagePrincipals.Name,
             CallerScope: callerScope,
             CallerTenantId: TenantA,
-            TargetScope: ResourcePattern.Create($"az:*:{TenantA}:course/{CourseId}/*").Value));
+            TargetScope: ResourcePattern.Create($"az:*:{TenantA}:courses/course/{CourseId}/*").Value));
 
         broaderService.IsError.Should().BeTrue();
         broaderService.FirstError.Type.Should().Be(ErrorType.Forbidden);
@@ -145,7 +145,7 @@ public class PermissionEvaluatorTests
             Permission: Permissions.Identity.ManagePrincipals.Name,
             CallerScope: callerScope,
             CallerTenantId: TenantA,
-            TargetScope: ResourcePattern.Create($"az:course:{TenantA}:course/{CourseId}/*").Value));
+            TargetScope: ResourcePattern.Create($"az:course:{TenantA}:courses/course/{CourseId}/*").Value));
         narrowerScope.IsError.Should().BeFalse();
     }
 
@@ -176,8 +176,8 @@ public class PermissionEvaluatorTests
             CallerTenantId: TenantA,
             TargetResources:
             [
-                ResourcePattern.Create($"az:course:{TenantA}:course/{CourseId}").Value,
-                ResourcePattern.Create($"az:course:{TenantB}:course/{CourseId}").Value
+                ResourcePattern.Create($"az:course:{TenantA}:courses/course/{CourseId}").Value,
+                ResourcePattern.Create($"az:course:{TenantB}:courses/course/{CourseId}").Value
             ]));
 
         result.IsError.Should().BeTrue();

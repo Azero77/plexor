@@ -18,7 +18,7 @@ public class ContractConformanceTests(ApiFactory factory) : BaseIntegrationTest(
         // Arrange
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/contract-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/contract-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "Contract Lib", Address = "Add", ContactNumber = "123" });
@@ -52,7 +52,7 @@ public class ContractConformanceTests(ApiFactory factory) : BaseIntegrationTest(
         // Arrange
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/face-val-invalid";
+        var courseArn = $"az:course:{tenantId}:courses/course/face-val-invalid";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "FaceVal Lib", Address = "Add", ContactNumber = "123" });
@@ -81,7 +81,7 @@ public class ContractConformanceTests(ApiFactory factory) : BaseIntegrationTest(
         // Arrange
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/face-val-exceed";
+        var courseArn = $"az:course:{tenantId}:courses/course/face-val-exceed";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "FaceVal Exceed Lib", Address = "Add", ContactNumber = "123" });
@@ -110,7 +110,7 @@ public class ContractConformanceTests(ApiFactory factory) : BaseIntegrationTest(
         // Arrange
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/admin-contract-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/admin-contract-test";
 
         // Act
         var genRes = await Client.PostAsJsonAsync("/library/admin/access-codes/generate-single",
@@ -130,7 +130,7 @@ public class ContractConformanceTests(ApiFactory factory) : BaseIntegrationTest(
         // Arrange: mint an admin code on Tenant A
         var tenantA = Guid.NewGuid();
         SetTenant(tenantA);
-        var courseArnA = $"az:course:{tenantA}:course/probe-test";
+        var courseArnA = $"az:course:{tenantA}:courses/course/probe-test";
 
         var genRes = await Client.PostAsJsonAsync("/library/admin/access-codes/generate-single",
             new GenerateAdminCodeRequest { TargetResourceArn = courseArnA });

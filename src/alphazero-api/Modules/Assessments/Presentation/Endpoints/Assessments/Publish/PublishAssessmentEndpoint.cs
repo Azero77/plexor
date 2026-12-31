@@ -47,7 +47,7 @@ public class PublishAssessmentEndpoint : Endpoint<PublishAssessmentRequest>
         var contextArn = HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault();
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.Publish.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.Publish.Name,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),
             contextArn,
             tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId),

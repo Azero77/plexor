@@ -53,7 +53,7 @@ public class CreateAssessmentEndpoint : Endpoint<CreateAssessmentRequest, Create
     {
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.Create.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.Create.Name,
             ResourceArn.ForTenant,
             req.TargetResourceArn,
             targetArnFactory: null,

@@ -48,7 +48,7 @@ public class ListSubmissionsEndpoint(AssessmentsModule module) : Endpoint<ListSu
 
         var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
             this,
-            Permissions.Assessments.ViewSubmissions.Name,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.ViewSubmissions.Name,
             tenantId => req.AssessmentId.HasValue
                 ? ResourceArn.ForAssessment(tenantId, req.AssessmentId.Value)
                 : ResourceArn.ForTenant(tenantId),

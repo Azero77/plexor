@@ -12,7 +12,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AlphaZero.Modules.Documents.Application.Queries.GetDocumentDownloadUrl;
 
-public record GetDocumentDownloadUrlQuery(Guid DocumentId, string? VariantName = null) : IQuery<GetDocumentDownloadUrlResponse>;
+public record GetDocumentDownloadUrlQuery(
+    Guid DocumentId,
+    string? VariantName = null,
+    string? ContextResourceArn = null) : IQuery<GetDocumentDownloadUrlResponse>;
 
 public record GetDocumentDownloadUrlResponse(string Url);
 
@@ -29,6 +32,7 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
     private readonly ITenantProvider _tenantProvider;
     private readonly IAuthorizationContextProvider _authorizationContextProvider;
     private readonly ResourceAuthorizationService _resourceAuthorizationService;
+    private readonly IContextualAuthorizationRouter _contextualAuthorizationRouter;
     private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
     private readonly IDocumentStorageService _privateDocumentStorageService;
     private readonly IDocumentRepository _documentRepository;
@@ -38,6 +42,7 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
         ITenantProvider tenantProvider,
         IAuthorizationContextProvider authorizationContextProvider,
         ResourceAuthorizationService resourceAuthorizationService,
+        IContextualAuthorizationRouter contextualAuthorizationRouter,
         ITenantLifecycleGuard tenantLifecycleGuard,
         [FromKeyedServices(StorageType.OutputPrivate)]
         IDocumentStorageService outputPrivateDocumentStorageService,
@@ -47,6 +52,7 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
         _tenantProvider = tenantProvider;
         _authorizationContextProvider = authorizationContextProvider;
         _resourceAuthorizationService = resourceAuthorizationService;
+        _contextualAuthorizationRouter = contextualAuthorizationRouter;
         _tenantLifecycleGuard = tenantLifecycleGuard;
         _privateDocumentStorageService = outputPrivateDocumentStorageService;
         _documentRepository = documentRepository;
@@ -80,13 +86,51 @@ public class GetDocumentDownloadUrlQueryHandler : IRequestHandler<GetDocumentDow
             if (document.TenantId != tenantId.Value)
                 return Error.NotFound("Document.NotFound", "Document not found.");
 
+            var hasContext = !string.IsNullOrWhiteSpace(request.ContextResourceArn);
+            if (hasContext)
+            {
+                if (!ResourceArn.TryParse(request.ContextResourceArn!, out var parsedContext))
+                    return Error.Validation("Access.InvalidContextArn", "Invalid context resource ARN format.");
+
+                if (!Guid.TryParse(parsedContext.TenantIdString, out var contextTenantId) || contextTenantId != tenantId.Value)
+                    return Error.Forbidden("Access.Denied", "Context resource ARN does not belong to the caller's tenant.");
+            }
+
             var docArn = ResourceArn.ForDocument(tenantId.Value, document.Id);
             var canViewDocs = await _resourceAuthorizationService.AuthorizeAsync(
                 Permissions.Documents.View.Name,
                 docArn,
                 cancellationToken);
             if (canViewDocs.IsError)
-                return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
+            {
+                if (canViewDocs.FirstError.Code == "Access.ExplicitDeny")
+                    return Error.Forbidden("Access.ExplicitDeny", "Explicit deny.");
+
+                if (!hasContext)
+                    return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
+
+                var contextualResult = await _contextualAuthorizationRouter.AuthorizeAsync(
+                    new AuthorizeContextualActionRequest(
+                        tenantId.Value,
+                        caller.Id,
+                        caller.AuthenticationMethod,
+                        request.ContextResourceArn!,
+                        docArn.Value,
+                        Permissions.Documents.View.Name,
+                        IsMutating: false),
+                    cancellationToken);
+
+                if (contextualResult.IsError)
+                {
+                    if (contextualResult.FirstError.NumericType == 503)
+                        return contextualResult.Errors;
+
+                    return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
+                }
+
+                if (!contextualResult.Value.Allowed)
+                    return Error.Forbidden("Document.AccessDenied", "Access to this document is denied.");
+            }
         }
 
         var key = document.GetVariantDownloadKey(request.VariantName);

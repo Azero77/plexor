@@ -18,21 +18,27 @@ public static class GetDocument
         {
             app.MapGet("api/documents/{id:guid}", Handler)
                 .WithTags("Documents")
-                .AccessControl("documents:View", (ctx, tenantId) =>
-                {
-                    var idStr = ctx.Request.RouteValues["id"]?.ToString();
-                    var docId = Guid.TryParse(idStr, out var id) ? id : Guid.Empty;
-                    return ResourceArn.ForDocument(tenantId, docId);
-                })
+                .RequireAuthorization()
                 .WithSummary("Gets document details and presigned download URL")
                 .Produces<DocumentDetailsResponse>(StatusCodes.Status200OK)
                 .ProducesProblem(StatusCodes.Status404NotFound)
                 .ProducesProblem(StatusCodes.Status401Unauthorized)
-                .ProducesProblem(StatusCodes.Status403Forbidden);
+                .ProducesProblem(StatusCodes.Status403Forbidden)
+                .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         }
 
         private async Task<IResult> Handler(Guid id, DocumentsModule module, HttpContext context)
         {
+            var contextArn = context.Request.Headers[DocumentContextualAuth.ContextHeaderName].FirstOrDefault();
+            var authFailure = await DocumentContextualAuth.AuthorizeAsync(
+                context,
+                Permissions.Documents.View.Name,
+                tenantId => ResourceArn.ForDocument(tenantId, id),
+                contextArn,
+                isMutating: false);
+            if (authFailure is not null)
+                return authFailure;
+
             var query = new GetDocumentQuery(id);
             var response = await module.Send<GetDocumentQuery, ErrorOr<DocumentDetailsResponse>>(query);
 

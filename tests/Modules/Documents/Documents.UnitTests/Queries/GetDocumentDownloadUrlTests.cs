@@ -19,6 +19,7 @@ public class GetDocumentDownloadUrlTests
     private readonly ITenantProvider _tenantProvider;
     private readonly IAuthorizationContextProvider _authContextProvider;
     private readonly IPolicyEvaluatorService _policyEvaluator;
+    private readonly IContextualAuthorizationRouter _contextualAuthRouter;
     private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
     private readonly IDocumentStorageService _documentStorageService;
     private readonly IDocumentRepository _documentRepository;
@@ -30,6 +31,7 @@ public class GetDocumentDownloadUrlTests
         _tenantProvider = Substitute.For<ITenantProvider>();
         _authContextProvider = Substitute.For<IAuthorizationContextProvider>();
         _policyEvaluator = Substitute.For<IPolicyEvaluatorService>();
+        _contextualAuthRouter = Substitute.For<IContextualAuthorizationRouter>();
         _tenantLifecycleGuard = Substitute.For<ITenantLifecycleGuard>();
         _documentStorageService = Substitute.For<IDocumentStorageService>();
         _documentRepository = Substitute.For<IDocumentRepository>();
@@ -56,6 +58,7 @@ public class GetDocumentDownloadUrlTests
             _tenantProvider,
             _authContextProvider,
             resourceAuthService,
+            _contextualAuthRouter,
             _tenantLifecycleGuard,
             _documentStorageService,
             _documentRepository,
@@ -457,5 +460,108 @@ public class GetDocumentDownloadUrlTests
         result.Value.Url.Should().Be($"public-cdn.alphazero.com/{s3Key}");
         await _tenantLifecycleGuard.DidNotReceiveWithAnyArgs().EnsureActiveAsync(default, default);
         await _policyEvaluator.DidNotReceiveWithAnyArgs().Authorize(default!);
+    }
+
+    [Fact]
+    public async Task Handle_Allows_WhenFlatImplicitDenyAndContextualRouterAllows()
+    {
+        var tenantId = Guid.NewGuid();
+        var courseId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var s3Key = $"documents/{tenantId}/{documentId}/doc.pdf";
+        var contextArn = ResourceArn.ForCourse(tenantId, courseId).Value;
+        _tenantProvider.GetTenant().Returns(tenantId);
+        _authContextProvider.Get(Arg.Any<CancellationToken>()).Returns(new AuthorizationContext
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            AuthenticationMethod = nameof(AuthenticationMethod.Principal)
+        });
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
+            .Returns(Error.Forbidden("Access.Denied", "Denied"));
+        _contextualAuthRouter.AuthorizeAsync(
+                Arg.Is<AuthorizeContextualActionRequest>(r =>
+                    r.TenantId == tenantId
+                    && r.ContextResourceArn == contextArn
+                    && r.TargetResourceArn == ResourceArn.ForDocument(tenantId, documentId).Value
+                    && r.RequiredPermission == Permissions.Documents.View.Name
+                    && !r.IsMutating),
+                Arg.Any<CancellationToken>())
+            .Returns(new AuthorizeContextualActionResponse(Allowed: true));
+
+        var document = Document.Create(documentId, tenantId, "Doc", null, "pdf", s3Key, 1024, null, false, DateTime.UtcNow).Value;
+        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
+            .Returns(document);
+        _documentStorageService.GenerateDownloadPresignedUrlAsync(s3Key, "Doc.pdf", Arg.Any<TimeSpan>(), "application/pdf")
+            .Returns("https://r2.cloudflare.com/doc.pdf?sig=ctx");
+
+        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId, null, contextArn), CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.Value.Url.Should().Be("https://r2.cloudflare.com/doc.pdf?sig=ctx");
+    }
+
+    [Fact]
+    public async Task Handle_DoesNotCallContextualRouter_WhenFlatExplicitDeny()
+    {
+        var tenantId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var contextArn = ResourceArn.ForCourse(tenantId, Guid.NewGuid()).Value;
+        _tenantProvider.GetTenant().Returns(tenantId);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
+            .Returns(Error.Forbidden("Access.ExplicitDeny", "Explicit deny."));
+
+        var document = Document.Create(documentId, tenantId, "Doc", null, "pdf", "docs/doc.pdf", 1024, null, false, DateTime.UtcNow).Value;
+        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
+            .Returns(document);
+
+        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId, null, contextArn), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Access.ExplicitDeny");
+        await _contextualAuthRouter.DidNotReceiveWithAnyArgs().AuthorizeAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_Forbidden_WhenContextArnBelongsToDifferentTenant()
+    {
+        var tenantId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var wrongContextArn = ResourceArn.ForCourse(otherTenantId, Guid.NewGuid()).Value;
+        _tenantProvider.GetTenant().Returns(tenantId);
+
+        var document = Document.Create(documentId, tenantId, "Doc", null, "pdf", "docs/doc.pdf", 1024, null, false, DateTime.UtcNow).Value;
+        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
+            .Returns(document);
+
+        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId, null, wrongContextArn), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        await _policyEvaluator.DidNotReceiveWithAnyArgs().Authorize(default!);
+        await _contextualAuthRouter.DidNotReceiveWithAnyArgs().AuthorizeAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_Returns503_WhenContextualRouterUnavailable()
+    {
+        var tenantId = Guid.NewGuid();
+        var documentId = Guid.NewGuid();
+        var contextArn = ResourceArn.ForCourse(tenantId, Guid.NewGuid()).Value;
+        _tenantProvider.GetTenant().Returns(tenantId);
+        _policyEvaluator.Authorize(Arg.Any<AuthorizationContext>())
+            .Returns(Error.Forbidden("Access.Denied", "Denied"));
+        _contextualAuthRouter.AuthorizeAsync(Arg.Any<AuthorizeContextualActionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Error.Custom(503, "ContextualAuthorization.Unavailable", "Unavailable"));
+
+        var document = Document.Create(documentId, tenantId, "Doc", null, "pdf", "docs/doc.pdf", 1024, null, false, DateTime.UtcNow).Value;
+        _documentRepository.GetByIdIgnoringTenantAsync(documentId, Arg.Any<CancellationToken>())
+            .Returns(document);
+
+        var result = await _handler.Handle(new GetDocumentDownloadUrlQuery(documentId, null, contextArn), CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.NumericType.Should().Be(503);
     }
 }

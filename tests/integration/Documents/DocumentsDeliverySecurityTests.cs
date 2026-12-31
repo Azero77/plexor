@@ -165,6 +165,8 @@ public sealed class DocumentsDeliveryApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<AWSResources>();
             services.AddSingleton(new AWSResources
             {
+                DocumentInputS3Private = new S3Settings { BucketName = "test-doc-input-private" },
+                DocumentInputS3Public = new S3Settings { BucketName = "test-doc-input-public" },
                 DocumentPublicCdnDomain = "https://public-cdn.test.local",
                 DocumentPrivateCdnDomain = "https://private-cdn.test.local",
                 VideoCdnDomain = "cdn.test.local",

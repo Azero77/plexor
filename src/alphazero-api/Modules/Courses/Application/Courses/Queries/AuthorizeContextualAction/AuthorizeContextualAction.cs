@@ -49,10 +49,7 @@ public sealed class AuthorizeContextualActionQueryHandler(
             targetArn = parsedTarget;
         }
 
-        if (!await courseResourceQueryService.CourseExistsInTenantAsync(request.TenantId, courseId, cancellationToken))
-            return Denied;
-
-        // Evaluate container permission before probing membership or shared-asset state (uniform 403 oracle guard).
+        // Evaluate container permission before any DB probe (0 DB queries on deny; uniform 403 oracle guard).
         var courseArn = ResourceArn.ForCourse(request.TenantId, courseId);
         var authContext = new AuthorizationContext
         {
@@ -65,7 +62,12 @@ public sealed class AuthorizeContextualActionQueryHandler(
         if (decision.IsError)
             return Denied;
 
-        if (targetArn is not null)
+        if (targetArn is null)
+        {
+            if (!await courseResourceQueryService.CourseExistsInTenantAsync(request.TenantId, courseId, cancellationToken))
+                return Denied;
+        }
+        else
         {
             var isMember = await courseResourceQueryService.HasActiveCourseAssetAsync(
                 request.TenantId, courseId, targetArn, cancellationToken);

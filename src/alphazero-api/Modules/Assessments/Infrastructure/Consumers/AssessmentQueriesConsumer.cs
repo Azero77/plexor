@@ -11,7 +11,6 @@ public class AssessmentQueriesConsumer(AppDbContext dbContext) : IConsumer<Asses
     public async Task Consume(ConsumeContext<AssessmentExistsQuery> context)
     {
         var assessment = await dbContext.Assessments
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == context.Message.AssessmentId, context.CancellationToken);
 

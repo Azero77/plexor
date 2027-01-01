@@ -166,4 +166,40 @@ public class ContextualAuthorizationIntegrationTests : IClassFixture<RealIamEnro
         conflictShared.Value.ErrorCode.Should().Be("Resource.SharedAcrossContainers");
         conflictShared.Value.IsSharedAcrossContainers.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Router_ShouldDeny_WhenCourseIsSoftDeletedEvenIfAssetIsActive()
+    {
+        var tenantId = Guid.NewGuid();
+        var courseId = await SeedCourseAsync(tenantId, "Soft-deleted Course");
+        var videoId = Guid.NewGuid();
+        await SeedVideoAssetAsync(tenantId, courseId, videoId, archived: false);
+        var author = await SeedCourseScopedPrincipalAsync(tenantId, courseId, "video:View");
+
+        using (var deleteScope = _factory.Services.CreateScope())
+        {
+            var tenantProvider = deleteScope.ServiceProvider.GetRequiredService<TestTenantProvider>();
+            tenantProvider.CurrentTenantId = tenantId;
+            var db = deleteScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var course = await db.Courses.FindAsync(courseId);
+            db.Courses.Remove(course!);
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var router = scope.ServiceProvider.GetRequiredService<IContextualAuthorizationRouter>();
+        var result = await router.AuthorizeAsync(
+            new AuthorizeContextualActionRequest(
+                tenantId,
+                author,
+                "Principal",
+                ResourceArn.ForCourse(tenantId, courseId).ToString(),
+                ResourceArn.ForVideo(tenantId, videoId).ToString(),
+                "video:View",
+                IsMutating: false));
+
+        result.IsError.Should().BeFalse();
+        result.Value.Allowed.Should().BeFalse();
+        result.Value.ErrorCode.Should().Be("Access.Denied");
+    }
 }

@@ -100,6 +100,8 @@ public class AuthorizeContextualActionQueryHandlerTests
         result.Value.Allowed.Should().BeFalse();
         result.Value.ErrorCode.Should().Be("Access.Denied");
         result.Value.IsSharedAcrossContainers.Should().BeFalse();
+        await _resourceQuery.DidNotReceive().CourseExistsInTenantAsync(
+            Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _resourceQuery.DidNotReceive().HasActiveCourseAssetAsync(
             Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<ResourceArn>(), Arg.Any<CancellationToken>());
         await _resourceQuery.DidNotReceive().IsAssetSharedAcrossCoursesAsync(
@@ -152,6 +154,8 @@ public class AuthorizeContextualActionQueryHandlerTests
             CancellationToken.None);
 
         result.Value.Allowed.Should().BeTrue();
+        await _resourceQuery.DidNotReceive().CourseExistsInTenantAsync(
+            Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _resourceQuery.DidNotReceive().IsAssetSharedAcrossCoursesAsync(
             Arg.Any<Guid>(), Arg.Any<ResourceArn>(), Arg.Any<CancellationToken>());
     }

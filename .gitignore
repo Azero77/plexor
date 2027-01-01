@@ -155,3 +155,6 @@ knowledgeResources/
 
 
 #ignore env
+
+
+*security-findings.md

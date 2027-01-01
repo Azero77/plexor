@@ -210,13 +210,13 @@ public class CourseResourceQueryService : ICourseResourceQueryService
         Guid tenantId,
         ResourceArn resourceArn,
         CancellationToken cancellationToken = default) =>
-        await _context.CourseAssets
-            .IgnoreQueryFilters([DbContstants.TenantFilter])
-            .Where(a =>
-                a.TenantId == tenantId &&
-                a.ResourceArn == resourceArn &&
-                a.State != CourseAssetState.Archived)
-            .Select(a => a.CourseId)
+        await (from asset in _context.CourseAssets.IgnoreQueryFilters([DbContstants.TenantFilter])
+               join course in _context.Courses.IgnoreQueryFilters([DbContstants.TenantFilter])
+                   on new { asset.TenantId, Id = asset.CourseId } equals new { course.TenantId, course.Id }
+               where asset.TenantId == tenantId
+                   && asset.ResourceArn == resourceArn
+                   && asset.State != CourseAssetState.Archived
+               select asset.CourseId)
             .Distinct()
             .CountAsync(cancellationToken) > 1;
 }

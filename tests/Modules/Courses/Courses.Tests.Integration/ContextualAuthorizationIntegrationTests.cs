@@ -202,4 +202,43 @@ public class ContextualAuthorizationIntegrationTests : IClassFixture<RealIamEnro
         result.Value.Allowed.Should().BeFalse();
         result.Value.ErrorCode.Should().Be("Access.Denied");
     }
+
+    [Fact]
+    public async Task Router_ShouldAllowMutating_WhenOtherSharingCourseIsSoftDeleted()
+    {
+        var tenantId = Guid.NewGuid();
+        var activeCourseId = await SeedCourseAsync(tenantId, "Active Course");
+        var deletedCourseId = await SeedCourseAsync(tenantId, "Soft-deleted Sharing Course");
+        var videoId = Guid.NewGuid();
+
+        await SeedVideoAssetAsync(tenantId, activeCourseId, videoId, archived: false);
+        await SeedVideoAssetAsync(tenantId, deletedCourseId, videoId, archived: false);
+        var author = await SeedCourseScopedPrincipalAsync(tenantId, activeCourseId, "video:Edit");
+
+        using (var deleteScope = _factory.Services.CreateScope())
+        {
+            var tenantProvider = deleteScope.ServiceProvider.GetRequiredService<TestTenantProvider>();
+            tenantProvider.CurrentTenantId = tenantId;
+            var db = deleteScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var course = await db.Courses.FindAsync(deletedCourseId);
+            db.Courses.Remove(course!);
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var router = scope.ServiceProvider.GetRequiredService<IContextualAuthorizationRouter>();
+        var result = await router.AuthorizeAsync(
+            new AuthorizeContextualActionRequest(
+                tenantId,
+                author,
+                "Principal",
+                ResourceArn.ForCourse(tenantId, activeCourseId).ToString(),
+                ResourceArn.ForVideo(tenantId, videoId).ToString(),
+                "video:Edit",
+                IsMutating: true));
+
+        result.IsError.Should().BeFalse();
+        result.Value.Allowed.Should().BeTrue();
+        result.Value.IsSharedAcrossContainers.Should().BeFalse();
+    }
 }

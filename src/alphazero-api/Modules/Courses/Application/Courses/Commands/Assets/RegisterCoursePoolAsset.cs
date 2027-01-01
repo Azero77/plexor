@@ -142,10 +142,7 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     ? $"Assessment {resourceId.Value:N}"
                     : assessmentResult.Value.Title;
 
-                var assessmentType = Enum.TryParse<AssessmentType>(assessmentResult.Value.Type, ignoreCase: true, out var parsed)
-                    ? parsed
-                    : AssessmentType.Practice;
-
+                // shortcut: Assessments.Domain.Enums.AssessmentType (MCQ/Handwritten/Hybrid) is unrelated to Courses AssessmentType (Practice/Midterm/Final), default until mapped
                 ensureCommand = new EnsureCourseAssetCommand(
                     tenantId,
                     request.CourseId,
@@ -153,7 +150,7 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     title,
                     MarkAvailable: true,
                     QuestionsNumber: 0,
-                    AssessmentType: assessmentType);
+                    AssessmentType: AssessmentType.Practice);
                 break;
             }
             default:

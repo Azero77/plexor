@@ -21,7 +21,7 @@ public record UploadCommand(
     string ContentType, 
     string Title, 
     string? Description, 
-    string TargetResourceArn,
+    string? TargetResourceArn,
     string VideoTranscodingMethod, 
     string VideoEncryptionMethod,
     UploadThumbnailDto? UploadThumbnail
@@ -66,10 +66,7 @@ public class UploadCommandValidator : AbstractValidator<UploadCommand>
                 }
                 return true;
             });
-        RuleFor(x => x.TargetResourceArn)
-            .NotEmpty()
-            .NotNull()
-            .Must(y =>  ResourceArn.TryParse(y,out _));
+        RuleFor(x => x.TargetResourceArn).ValidTargetResourceArn();
     }
 }
 
@@ -97,11 +94,20 @@ public sealed class UploadCommandHandler(
         Guid? tenantId = tenantProvider.GetTenant();
         if (tenantId is null) return Error.Failure("Tenant.NotFound", "Tenant not found in context.");
 
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.TargetResourceArn.Trim(), out var targetArn))
+                return Error.Validation("Video.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
+
+            if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return Error.Forbidden("Video.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
+        }
+
         Guid videoId = Guid.NewGuid();
         
         var isDefaultThumbnail = request.UploadThumbnail is null;
         
-        var response = await uploadService.UploadFile(request.FileName,VideoConstants.GetInputVideoSourceKey(videoId.ToString(), tenantId.ToString()!) ,request.ContentType, new Dictionary<string, string>()
+        var metadataTags = new Dictionary<string, string>()
         {
             { VideoObjectStorageMetadataTags.VideoId , videoId.ToString()},
             { VideoObjectStorageMetadataTags.TenantId, tenantId.Value.ToString() },
@@ -109,10 +115,13 @@ public sealed class UploadCommandHandler(
             { VideoObjectStorageMetadataTags.Description, request.Description ?? string.Empty },
             { VideoObjectStorageMetadataTags.TranscodingMethod, request.VideoTranscodingMethod.ToString() },
             { VideoObjectStorageMetadataTags.EncryptionMethod, request.VideoEncryptionMethod.ToString() },
-            { VideoObjectStorageMetadataTags.TargetResourceArn, request.TargetResourceArn},
             { VideoObjectStorageMetadataTags.DefaultThumbnail, isDefaultThumbnail.ToString()}
             //{VideoObjectStorageMetadataTags.FileName , request.FileName} is already made inside the UploadFile method , it already add file-name metadata
-        });
+        };
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+            metadataTags[VideoObjectStorageMetadataTags.TargetResourceArn] = request.TargetResourceArn;
+
+        var response = await uploadService.UploadFile(request.FileName,VideoConstants.GetInputVideoSourceKey(videoId.ToString(), tenantId.ToString()!) ,request.ContentType, metadataTags);
         if (response.IsError) return response.Errors;
 
         string? thumbnailKey = null;

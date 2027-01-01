@@ -35,7 +35,7 @@ public class DistributeBatchTests(ApiFactory factory) : BaseIntegrationTest(fact
         // Arrange: full flow to mint a real batch of access codes
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/distribute-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/distribute-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "Distribute Lib", Address = "Add", ContactNumber = "123" });
@@ -82,7 +82,7 @@ public class DistributeBatchTests(ApiFactory factory) : BaseIntegrationTest(fact
         // Arrange: mint and distribute a batch once
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/distribute-409-test";
+        var courseArn = $"az:course:{tenantId}:courses/course/distribute-409-test";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries",
             new CreateLibraryRequest { Name = "Distribute 409 Lib", Address = "Add", ContactNumber = "123" });

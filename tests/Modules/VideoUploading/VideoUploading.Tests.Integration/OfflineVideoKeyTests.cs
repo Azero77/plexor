@@ -57,7 +57,7 @@ public class OfflineVideoKeyTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -98,13 +98,13 @@ public class OfflineVideoKeyTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
         // Act - Valid headers
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-        var path = $"video/{videoId}";
+        var path = $"videos/video/{videoId}";
         var signature = GenerateSignature(path, timestamp);
 
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/video/keys/{videoId}");
@@ -133,10 +133,12 @@ public class OfflineVideoKeyTests : BaseIntegrationTest
         var itemId = Guid.NewGuid();
 
         var ticketSigner = Resolve<AlphaZero.Shared.Security.IPlaybackTicketSigner>();
-        var ticket = ticketSigner.GenerateTicket(tenantId, userId, courseId, itemId, videoId);
+        var ticket = ticketSigner.GenerateTicket(tenantId, userId, videoId);
 
-        // Act - Request without IAM credentials, only ticket in header
+        // Act - Request with matching tenant/user and valid ticket in header
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/video/keys/{videoId}");
+        request.Headers.Add("X-TenantId", tenantId.ToString());
+        request.Headers.Add("X-Test-User-Id", userId.ToString());
         request.Headers.Add("X-Playback-Ticket", ticket);
 
         var response = await Client.SendAsync(request);
@@ -156,10 +158,12 @@ public class OfflineVideoKeyTests : BaseIntegrationTest
         var itemId = Guid.NewGuid();
 
         var ticketSigner = Resolve<AlphaZero.Shared.Security.IPlaybackTicketSigner>();
-        var ticket = ticketSigner.GenerateTicket(tenantId, userId, courseId, itemId, videoId);
+        var ticket = ticketSigner.GenerateTicket(tenantId, userId, videoId);
 
-        // Act - Request without IAM credentials, only ticket in query param
+        // Act - Request with matching tenant/user and valid ticket in query param
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/video/keys/{videoId}?ticket={Uri.EscapeDataString(ticket)}");
+        request.Headers.Add("X-TenantId", tenantId.ToString());
+        request.Headers.Add("X-Test-User-Id", userId.ToString());
 
         var response = await Client.SendAsync(request);
 

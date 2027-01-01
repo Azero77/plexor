@@ -1,6 +1,9 @@
+using AlphaZero.Modules.Library.Application.AccessCodes.Queries;
+using AlphaZero.Modules.Library.Application.AuditLogs.GetAuditLogs;
 using AlphaZero.Modules.Library.Application.Libraries.Queries.GetLibrary;
 using AlphaZero.Modules.Library.Application.Queries;
 using AlphaZero.Modules.Library.Application.RedemptionAuditLogs.GetRedemptionLogs;
+using AlphaZero.Modules.Library.Domain;
 using AlphaZero.Shared.Infrastructure.Caching;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Queries;
@@ -37,5 +40,34 @@ public class CachedLibraryQueryService(
         CancellationToken cancellationToken = default)
     {
         return inner.GetRedemptionLogsAsync(libraryId, from, to, page, pageSize, cancellationToken);
+    }
+
+    public Task<PagedResult<AccessCodeSummaryDto>> SearchAccessCodesAsync(
+        Guid? libraryId,
+        string? codeHash,
+        Guid? batchId,
+        AccessCodeStatus? status,
+        int page,
+        int perPage,
+        CancellationToken cancellationToken = default)
+    {
+        return inner.SearchAccessCodesAsync(libraryId, codeHash, batchId, status, page, perPage, cancellationToken);
+    }
+
+    public Task<BatchStatusDto?> GetBatchStatusAsync(Guid batchId, CancellationToken cancellationToken = default)
+    {
+        return inner.GetBatchStatusAsync(batchId, cancellationToken);
+    }
+
+    public Task<PagedResult<LibraryAuditLogDto>> GetAuditLogsAsync(
+        Guid? libraryId,
+        string? action,
+        DateOnly? from,
+        DateOnly? to,
+        int page,
+        int perPage,
+        CancellationToken cancellationToken = default)
+    {
+        return inner.GetAuditLogsAsync(libraryId, action, from, to, page, perPage, cancellationToken);
     }
 }

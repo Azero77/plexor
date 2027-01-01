@@ -12,7 +12,7 @@ namespace AlphaZero.Modules.Courses.Application.Queries;
 public interface ICourseQueryService
 {
     Task<CourseDto?> GetCourseByIdAsync(Guid courseId, CancellationToken cancellationToken = default);
-    Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, CancellationToken cancellationToken = default);
+    Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, string? status = null, CancellationToken cancellationToken = default);
     Task<PagedResult<CourseCatalogItemDto>> ListCourseCatalogAsync(string? search, Guid? subjectId, string? sort, int page, int perPage, CancellationToken cancellationToken = default);
     Task<string?> GetCourseStatusAsync(Guid courseId, CancellationToken cancellationToken = default);
     Task<CourseSummaryViewDto?> GetCourseSummaryForViewAsync(Guid courseId, CancellationToken cancellationToken = default);

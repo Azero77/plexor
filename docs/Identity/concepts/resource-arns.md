@@ -20,7 +20,7 @@ A concrete Resource ARN represents a single, unique resource. It **must not** co
 - **A Specific Course**: `az:courses:T1:course/calculus-101`
 - **A Video**: `az:video:T1:video/math-intro`
 - **A User Profile**: `az:identity:global:user/U123`
-- **An Academy (Tenant)**: `az:tenant:global:tenant/{id}` (singular `tenant` service segment, matching `ResourceArn.ForTenant(tenantId)`)
+- **An Academy (Tenant)**: `az:tenant:{tenantId}:tenant/{tenantId}` (singular `tenant` service segment, matching `ResourceArn.ForTenant(tenantId)`)
 
 ---
 
@@ -55,7 +55,7 @@ var courseArn = ResourceArn.ForCourse(tenantId, courseId);
 // Returns "az:courses:3fa85...:course/..."
 
 var tenantArn = ResourceArn.ForTenant(tenantId);
-// Returns "az:tenant:global:tenant/3fa85..."
+// Returns "az:tenant:3fa85...:tenant/3fa85..."
 ```
 
 ### `ResourcePattern` Class

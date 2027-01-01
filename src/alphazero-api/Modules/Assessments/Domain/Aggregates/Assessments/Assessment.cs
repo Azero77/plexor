@@ -51,6 +51,12 @@ public class Assessment : TenantOwnedAggregate, ISoftDeletable
         if (Status == AssessmentStatus.Archived)
             return Error.Conflict("Assessment.Status", "Cannot update archived assessment.");
 
+        if (string.IsNullOrWhiteSpace(title))
+            return Error.Validation("Assessment.Title", "Title is required.");
+
+        if (passingScore < 0)
+            return Error.Validation("Assessment.PassingScore", "Passing score cannot be negative.");
+
         Title = title;
         Description = description;
         PassingScore = passingScore;
@@ -81,11 +87,18 @@ public class Assessment : TenantOwnedAggregate, ISoftDeletable
 
     public ErrorOr<Success> Publish()
     {
-        if (Status == AssessmentStatus.Published)
-            return Error.Conflict("Assessment.Status", "Assessment is already published.");
+        if (Status != AssessmentStatus.Draft)
+            return Error.Conflict("Assessment.Status", $"Cannot publish an assessment in '{Status}' status.");
 
         if (CurrentVersionId == null)
-            return Error.Validation("Assessment.Empty", "Assessment must have content before publishing.");
+            return Error.Validation("Assessment.NoContent", "Assessment must have content before publishing.");
+
+        var currentVersion = _versions.FirstOrDefault(v => v.Id == CurrentVersionId.Value);
+        if (currentVersion is null ||
+            !currentVersion.Content.Items.Any(i => i.Type == ItemType.Question))
+        {
+            return Error.Validation("Assessment.NoContent", "Assessment must have at least one question before publishing.");
+        }
 
         Status = AssessmentStatus.Published;
         AddDomainEvent(new AssessmentPublishedDomainEvent(Id));

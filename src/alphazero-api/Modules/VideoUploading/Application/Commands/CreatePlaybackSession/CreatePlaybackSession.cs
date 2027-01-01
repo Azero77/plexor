@@ -70,7 +70,7 @@ public class CreatePlaybackSessionQueryHandler : IRequestHandler<CreatePlaybackS
     private readonly ICloudflareCookieSigner _cookieSigner;
     private readonly IAuthorizationContextProvider _currentUserRepository;
     private readonly ITenantProvider _tenantProvider;
-    private readonly IPlaybackTicketSigner? _ticketSigner;
+    private readonly IPlaybackTicketSigner _ticketSigner;
     private readonly ILogger<CreatePlaybackSessionQueryHandler> _logger;
 
     public CreatePlaybackSessionQueryHandler(
@@ -78,17 +78,7 @@ public class CreatePlaybackSessionQueryHandler : IRequestHandler<CreatePlaybackS
         ICloudflareCookieSigner cookieSigner,
         IAuthorizationContextProvider currentUserRepository,
         ITenantProvider tenantProvider,
-        ILogger<CreatePlaybackSessionQueryHandler> logger)
-        : this(videoRepository, cookieSigner, currentUserRepository, tenantProvider, null, logger)
-    {
-    }
-
-    public CreatePlaybackSessionQueryHandler(
-        IVideoRepository videoRepository,
-        ICloudflareCookieSigner cookieSigner,
-        IAuthorizationContextProvider currentUserRepository,
-        ITenantProvider tenantProvider,
-        IPlaybackTicketSigner? ticketSigner,
+        IPlaybackTicketSigner ticketSigner,
         ILogger<CreatePlaybackSessionQueryHandler> logger)
     {
         _videoRepository = videoRepository;
@@ -103,27 +93,45 @@ public class CreatePlaybackSessionQueryHandler : IRequestHandler<CreatePlaybackS
         CreatePlaybackSessionQuery request,
         CancellationToken cancellationToken)
     {
-        // 1. Resolve User Context (Identity IAM or Capability Ticket)
-        ErrorOr<AuthorizationContext?> currentUser =  _currentUserRepository.Get(cancellationToken);
-        
+        // 1. Resolve User Context (Identity IAM or anonymous preview capability ticket)
+        ErrorOr<AuthorizationContext?> currentUser = _currentUserRepository.Get(cancellationToken);
 
         if (currentUser.IsError)
             return currentUser.Errors;
-        if (currentUser.Value is null)
-            return Error.Unauthorized("Identity.Unauthorized", "Playback requires an authenticated user session.");
-        var user = currentUser.Value;
-            
-        string userId = user.Id.ToString();
-        string? userName = null ;
+
+        string userId;
+        string? userName = null;
         string? userDeviceId = null;
         string? userDeviceName = null;
-        Guid? userTenantId = user.TenantId;
+        Guid? userTenantId;
 
-        if (user is TenantUserAuthorizationContext tenantUser)
+        if (currentUser.Value is null)
         {
-            userName = tenantUser.Name;
-            userDeviceId = tenantUser.DeviceId;
-            userDeviceName = tenantUser.DeviceName;
+            if (string.IsNullOrWhiteSpace(request.Ticket) ||
+                !_ticketSigner.TryVerifyTicket(request.Ticket, out var payload, out _) ||
+                payload is null ||
+                payload.UserId != Guid.Empty ||
+                payload.VideoId != request.VideoId)
+            {
+                return Error.Unauthorized("Identity.Unauthorized", "Playback requires an authenticated user session.");
+            }
+
+            userId = Guid.Empty.ToString();
+            userDeviceId = payload.Fingerprint;
+            userTenantId = payload.TenantId;
+        }
+        else
+        {
+            var user = currentUser.Value;
+            userId = user.Id.ToString();
+            userTenantId = user.TenantId;
+
+            if (user is TenantUserAuthorizationContext tenantUser)
+            {
+                userName = tenantUser.Name;
+                userDeviceId = tenantUser.DeviceId;
+                userDeviceName = tenantUser.DeviceName;
+            }
         }
 
         // 2. Verify Video Existence and Readiness in VideoUploading DB

@@ -101,6 +101,10 @@ public class PaymentsApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 services.AddScoped<IPolicyEvaluatorService, BypassPolicyEvaluatorService>();
             }
 
+            // Non-Tenants integration tests use synthetic TenantIds without seeding Tenants rows.
+            services.RemoveAll<ITenantLifecycleGuard>();
+            services.AddSingleton<ITenantLifecycleGuard, AllowAllTenantLifecycleGuard>();
+
             services.RemoveAll<IAmazonSimpleSystemsManagement>();
             services.AddSingleton<IAmazonSimpleSystemsManagement>(_ =>
                 new AmazonSimpleSystemsManagementClient(
@@ -219,6 +223,12 @@ public sealed class PaymentsTestTenantProvider(
 
         return ambientTenant.TenantId;
     }
+}
+
+public sealed class AllowAllTenantLifecycleGuard : ITenantLifecycleGuard
+{
+    public Task<ErrorOr<Success>> EnsureActiveAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ErrorOr<Success>>(Result.Success);
 }
 
 public sealed class BypassPolicyEvaluatorService : IPolicyEvaluatorService

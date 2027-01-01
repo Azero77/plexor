@@ -31,10 +31,11 @@ public class EnrollFromSagaConsumer(
             return;
         }
 
+        DateTime? accessExpiresOn = plan.AccessWindowDays is int windowDays ? DateTime.UtcNow.AddDays(windowDays) : null;
         var command = new EnrollInCourseCommand(
             context.Message.UserId,
             context.Message.CourseId,
-            plan.AccessWindowDays is int windowDays ? DateTime.UtcNow.AddDays(windowDays) : null,
+            accessExpiresOn,
             plan.PrincipalId,
             plan.Id);
         var result = await coursesModule.Send(command, context.CancellationToken);
@@ -48,6 +49,9 @@ public class EnrollFromSagaConsumer(
             return;
         }
 
-        await context.Publish(new EnrolledFromSagaEvent(context.Message.CorrelationId, plan.PrincipalId));
+        DateTimeOffset? expiresAt = accessExpiresOn is { } dt
+            ? new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc))
+            : null;
+        await context.Publish(new EnrolledFromSagaEvent(context.Message.CorrelationId, plan.PrincipalId, expiresAt));
     }
 }

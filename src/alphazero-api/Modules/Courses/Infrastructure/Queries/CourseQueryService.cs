@@ -50,17 +50,26 @@ public class CourseQueryService : ICourseQueryService
                             r.CourseAssetId != null ? r.CourseAssetId.Value.ToString() : string.Empty,
                             r.ResourceType.ToString(),
                             r.Order,
-                            EmptyJsonElement)).ToList())).ToList())).ToList()))
+                            EmptyJsonElement)).ToList())).ToList())).ToList(),
+                course.RejectionReason,
+                course.RejectedOn))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, string? status = null, CancellationToken cancellationToken = default)
     {
         var query = _context.Set<Course>().AsNoTracking();
 
         if (subjectId.HasValue)
         {
             query = query.Where(c => c.SubjectId == subjectId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(status)
+            && Enum.TryParse<CourseStatus>(status.Trim(), ignoreCase: true, out var parsedStatus)
+            && Enum.IsDefined(parsedStatus))
+        {
+            query = query.Where(c => c.Status == parsedStatus);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
@@ -74,7 +83,9 @@ public class CourseQueryService : ICourseQueryService
                 c.Title,
                 c.Description,
                 c.SubjectId,
-                c.Status.ToString()))
+                c.Status.ToString(),
+                c.RejectionReason,
+                c.RejectedOn))
             .ToListAsync(cancellationToken);
 
         return new PagedResult<CourseSummaryDto>(items, totalCount, page, perPage);
@@ -225,7 +236,9 @@ public class CourseQueryService : ICourseQueryService
                             _context.Set<CourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => a.ResourceArn.Value).FirstOrDefault(),
                             r.ResourceType.ToString(),
                             r.Order,
-                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d)).ToList())).ToList())).ToList()))
+                            _context.Set<VideoCourseAsset>().Where(a => a.Id == r.CourseAssetId).Select(a => (double?)a.Duration.TotalSeconds).FirstOrDefault() ?? 0d,
+                            r.IsPreview)).ToList())).ToList())).ToList(),
+                course.TenantId))
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -343,7 +356,8 @@ public class CourseQueryService : ICourseQueryService
                         courseOverview.TargetAudienceContent == null ? null : courseOverview.TargetAudienceContent.Value,
                         courseOverview.LearningObjectivesContent == null ? null : courseOverview.LearningObjectivesContent.Value,
                         courseOverview.CoverImageDocumentId,
-                        courseOverview.ETag);
+                        courseOverview.ETag,
+                        course.TenantId);
 
         return await query.FirstOrDefaultAsync(cancellationToken);
     }

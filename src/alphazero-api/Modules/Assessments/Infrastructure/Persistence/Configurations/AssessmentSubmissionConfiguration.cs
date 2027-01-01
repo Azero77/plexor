@@ -17,6 +17,9 @@ public class AssessmentSubmissionConfiguration : IEntityTypeConfiguration<Assess
         builder.Property(s => s.Responses)
             .HasColumnType("jsonb");
             
-        builder.HasIndex(s => new { s.StudentId, s.AssessmentId });
+        builder.Property(s => s.PassingScoreSnapshot)
+            .HasPrecision(10, 2);
+
+        builder.HasIndex(s => new { s.TenantId, s.StudentId, s.CourseId, s.CurriculumResourceId });
     }
 }

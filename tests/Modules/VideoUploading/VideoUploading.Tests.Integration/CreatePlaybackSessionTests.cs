@@ -68,7 +68,7 @@ public class CreatePlaybackSessionIntegrationTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -111,13 +111,13 @@ public class CreatePlaybackSessionIntegrationTests : BaseIntegrationTest
         Resolve<IManagedPolicyRepository>().Add(managedPolicy);
         Resolve<IPrincipalRepository>().Add(principal);
 
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:video/{videoId}", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:video:{tenantId}:videos/video/{videoId}", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
         // Act: POST /api/videos/{videoId}/playback-session with valid signature headers
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-        var path = $"video/{videoId}";
+        var path = $"videos/video/{videoId}";
         var signature = GenerateSignature(path, timestamp);
 
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/videos/{videoId}/playback-session")

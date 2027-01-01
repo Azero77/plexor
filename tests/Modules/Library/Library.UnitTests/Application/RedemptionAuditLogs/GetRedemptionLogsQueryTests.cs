@@ -46,7 +46,7 @@ public class GetRedemptionLogsQueryTests
         var libraryId = Guid.NewGuid();
         var accessCodeId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var resourceArn = "az:course:tenant:course/math-101";
+        var resourceArn = "az:course:tenant:courses/course/math-101";
 
         var dto = new RedemptionAuditLogDto(
             Guid.NewGuid(),

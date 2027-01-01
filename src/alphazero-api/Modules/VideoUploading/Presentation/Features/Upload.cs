@@ -21,7 +21,7 @@ public static class Upload
         string? description,
         string? transcodingMethod,
         string? encryptionMethod,
-        string targetResourceArn,
+        string? targetResourceArn = null,
         string? ThumbnailFileName = null,
         string? ThumbnailContentType = null);
     public record Response(
@@ -42,7 +42,7 @@ public static class Upload
         {
             app.MapPost("api/video-uploading/upload", Handler)
                .WithTags("Video Uploading")
-               .AccessControl("video:Upload", (req, tenantId) => ResourceArn.ForTenant(tenantId))
+               .WithMetadata(new AccessControlWithTenantRequirement("video:Upload", (_, tenantId) => ResourceArn.ForTenant(tenantId)))
                .WithSummary("Requests pre-signed URL for video upload")
                .WithDescription("Initializes a video upload session and returns S3 pre-signed upload URLs.")
                .Produces<Response>(StatusCodes.Status200OK)
@@ -53,6 +53,13 @@ public static class Upload
 
         private async Task<IResult> Handler(Request request, VideoUploadingModule module, HttpContext context)
         {
+            var authFailure = await VideoContextualAuth.AuthorizeUploadAsync(
+                context,
+                request.targetResourceArn,
+                context.RequestAborted);
+            if (authFailure is not null)
+                return authFailure;
+
             var command = new UploadCommand(
                 FileName: request.fileName,
                 ContentType: request.contentType,

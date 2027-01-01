@@ -1,10 +1,9 @@
 using AlphaZero.Modules.Courses.Application.Enrollments.Commands.CompleteItem;
-using AlphaZero.Modules.Courses.Presentation;
+using AlphaZero.Modules.Courses.Presentation.Enrollments;
 using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Courses.Presentation.Enrollments.CompleteItem;
@@ -20,10 +19,10 @@ public class CompleteItemSummary : Summary<CompleteItemEndpoint>
     public CompleteItemSummary()
     {
         Summary = "Marks a course item as completed";
-        Description = "Updates the student's progress bitmask for the specified item bit index.";
+        Description = "Updates the student's progress bitmask for the specified item bit index. Authorized for the owning TenantUser or staff holding enrollments:Complete on the parent course.";
         Response(204, "Item marked as completed successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:Complete permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing ownership or enrollments:Complete permission on parent course)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Not found (Enrollment.NotFound, Course.Item)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict (Enrollment.Status - cannot complete items in inactive enrollment)");
     }
@@ -32,24 +31,34 @@ public class CompleteItemSummary : Summary<CompleteItemEndpoint>
 public class CompleteItemEndpoint : Endpoint<CompleteItemRequest>
 {
     private readonly CoursesModule _module;
+    private readonly IAuthorizationContextProvider _authorizationContextProvider;
+    private readonly ITenantProvider _tenantProvider;
 
-    public CompleteItemEndpoint(CoursesModule module)
+    public CompleteItemEndpoint(
+        CoursesModule module,
+        IAuthorizationContextProvider authorizationContextProvider,
+        ITenantProvider tenantProvider)
     {
         _module = module;
+        _authorizationContextProvider = authorizationContextProvider;
+        _tenantProvider = tenantProvider;
     }
 
     public override void Configure()
     {
         Post("/courses/enrollments/{EnrollmentId}/complete");
-        this.AccessControl("enrollments:Complete", (req, tenantId) => ResourceArn.ForEnrollment(tenantId, req.EnrollmentId));
         Description(d => d.WithTags("Enrollment"));
         Summary(new CompleteItemSummary());
     }
 
     public override async Task HandleAsync(CompleteItemRequest req, CancellationToken ct)
     {
-        var command = new CompleteItemCommand(req.EnrollmentId, req.BitIndex);
-        var result = await _module.Send(command, ct);
+        var context = await EnrollmentEndpointAuth.ResolveCallerAndTenantAsync(
+            this, _authorizationContextProvider, _tenantProvider, ct);
+        if (context is null)
+            return;
+
+        var result = await _module.Send(new CompleteItemCommand(req.EnrollmentId, req.BitIndex), context.Value.Caller, ct);
 
         if (result.IsError)
         {

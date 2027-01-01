@@ -39,19 +39,21 @@ public class EnrollmentCreatedIntegrationEventConsumerTests
     public async Task Consume_ShouldAssignPlanPrincipal_WhenEventCarriesIt()
     {
         var planPrincipalId = Guid.NewGuid();
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(30);
         var context = Substitute.For<ConsumeContext<EnrollmentCreatedIntegrationEvent>>();
-        context.Message.Returns(new EnrollmentCreatedIntegrationEvent(EnrollmentId, StudentId, CourseId, TenantId, CoursePlanPrincipalId: planPrincipalId));
+        context.Message.Returns(new EnrollmentCreatedIntegrationEvent(EnrollmentId, StudentId, CourseId, TenantId, CoursePlanPrincipalId: planPrincipalId, ExpiresAt: expiresAt));
 
         _identityModule.Send(Arg.Any<AssignPrincipalToUserCommand>(), Arg.Any<CancellationToken>())
             .Returns(Guid.NewGuid());
 
         await _consumer.Consume(context);
 
-        var expectedArn = $"az:course:{TenantId}:course/{CourseId}";
+        var expectedArn = $"az:course:{TenantId}:courses/course/{CourseId}";
         await _identityModule.Received(1).Send(Arg.Is<AssignPrincipalToUserCommand>(c =>
             c.TenantUserId == StudentId &&
             c.PrincipalId == planPrincipalId &&
-            c.ResourceArn == expectedArn), Arg.Any<CancellationToken>());
+            c.ResourceArn == expectedArn &&
+            c.ExpiresAt == expiresAt), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -66,7 +68,7 @@ public class EnrollmentCreatedIntegrationEventConsumerTests
 
         await _consumer.Consume(context);
 
-        var expectedArn = $"az:course:{TenantId}:course/{CourseId}";
+        var expectedArn = $"az:course:{TenantId}:courses/course/{CourseId}";
         await _identityModule.Received(1).Send(Arg.Is<AssignPrincipalToUserCommand>(c =>
             c.TenantUserId == StudentId &&
             c.PrincipalId == planPrincipalId &&

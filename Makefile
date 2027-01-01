@@ -89,3 +89,20 @@ test-payments-integration:
 
 test-payments-stripe-smoke:
 	dotnet test tests/Modules/Payments/Payments.Tests.Integration/Payments.Tests.Integration.csproj --configuration Release --filter "FullyQualifiedName~StripeTestSmokeTests" --verbosity normal
+
+#-------------------------
+# Module Tests (compact sequential runner; use MODULE=Name to filter)
+#-------------------------
+.PHONY: test-modules test-modules-build test-unit test-integration
+
+test-modules:
+	./scripts/run-tests.sh $(if $(MODULE),--module $(MODULE))
+
+test-modules-build:
+	./scripts/run-tests.sh --build $(if $(MODULE),--module $(MODULE))
+
+test-unit:
+	./scripts/run-tests.sh --unit $(if $(MODULE),--module $(MODULE))
+
+test-integration:
+	./scripts/run-tests.sh --integration $(if $(MODULE),--module $(MODULE))

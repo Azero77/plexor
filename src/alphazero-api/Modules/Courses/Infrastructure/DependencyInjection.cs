@@ -4,7 +4,6 @@ using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Application.Services;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
-using AlphaZero.Modules.Courses.Infrastructure.Authorization;
 using AlphaZero.Modules.Courses.Infrastructure.Expiry;
 using AlphaZero.Modules.Courses.Infrastructure.Behaviors;
 using AlphaZero.Modules.Courses.Infrastructure.Caching;
@@ -43,11 +42,8 @@ public static class DependencyInjection
                 sp.GetRequiredService<EvictionTransactionInterceptor>());
         });
 
-        // Enrollment expiry scan (issue #34): in-process hosted service (non-HTTP trigger). The
-        // scan work lives in the module's own container (IEnrollmentExpiryService registered in
-        // AddCoursesPrivateInfrastructure so its IUnitOfWork is unambiguously the Courses one);
-        // the worker only bridges host lifecycle → module scope per pass.
-        services.AddHostedService<EnrollmentExpiryWorker>();
+        // EnrollmentExpiryWorker retired per ADR-0021 (Identity enforces assignment ExpiresAt directly).
+        // shortcut: IEnrollmentExpiryService registration stays until EnrollmentLifecycleEndpointTests & EnrollmentExpirySweepTests are retired.
 
         // Scheduled daily derived-from-source analytics refresh (issue #34 rework §3.6, step 12).
         services.AddHostedService<AlphaZero.Modules.Courses.Infrastructure.Analytics.CourseAnalyticsRefreshWorker>();
@@ -73,7 +69,12 @@ public static class DependencyInjection
         moduleServices.AddScoped<IEnrollmentAuditRepository, EnrollmentAuditRepository>();
         moduleServices.AddScoped<IFailedProvisioningRecordRepository, FailedProvisioningRecordRepository>();
         moduleServices.AddScoped<IAssessmentService, AssessmentService>();
+        moduleServices.AddScoped<IAssessmentLookupService, AssessmentLookupService>();
+        moduleServices.AddScoped<IVideoLookupService, VideoLookupService>();
         moduleServices.AddScoped<IPrincipalLookupService, PrincipalLookupService>();
+        moduleServices.AddScoped<IDocumentLookupService, DocumentLookupService>();
+        moduleServices.AddScoped<ILearnResourceDeliveryClient, LearnResourceDeliveryClient>();
+        moduleServices.AddScoped<ICourseAssetAttachValidator, CourseAssetAttachValidator>();
         moduleServices.AddScoped<IUnitOfWork, UnitOfWork<AppDbContext>>();
         moduleServices.AddTransient<ICourseQueryBuilder, CourseQueryBuilder>();
 
@@ -110,6 +111,7 @@ public static class DependencyInjection
 
         moduleServices.AddValidatorsFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
         moduleServices.AddPreRequestHandlersFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
+        moduleServices.AddQueryAuthorizersFromAssembly(typeof(ICoursesApplicationMarker).Assembly);
 
         moduleServices.AddMediatR(opts =>
         {
@@ -117,6 +119,7 @@ public static class DependencyInjection
             // Eviction flushing happens in the EF interceptors (EvictionSaveChangesInterceptor /
             // EvictionTransactionInterceptor) at DB commit points — not in a MediatR behavior.
             opts.AddOpenBehavior(typeof(ValidationBehavior<,>));
+            opts.AddOpenBehavior(typeof(QueryAuthorizationBehavior<,>));
             opts.AddOpenBehavior(typeof(PreRequestBehavior<,>));
             opts.AddOpenBehavior(typeof(TransactionalBehavior<,>));
             opts.AddOpenBehavior(typeof(UnitOfWorkDecoratorCommandHandler<,>));

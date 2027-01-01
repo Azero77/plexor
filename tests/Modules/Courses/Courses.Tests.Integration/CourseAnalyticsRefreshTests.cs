@@ -124,6 +124,12 @@ public class CourseAnalyticsRefreshTests : BaseIntegrationTest
         var e4 = await DbContext.Enrollments.FirstAsync(e => e.Id == e4Id);
         e4.MarkExpired().IsError.Should().BeFalse();
 
+        // Student 5: Status still Active but AccessExpiresOn in the past (must be EXCLUDED per ADR-0021)
+        var student5 = Guid.NewGuid();
+        var e5Id = await EnrollAndComplete(tenantId, courseId, student5, 0);
+        var e5 = await DbContext.Enrollments.FirstAsync(e => e.Id == e5Id);
+        typeof(Enrollment).GetProperty(nameof(Enrollment.AccessExpiresOn))!.SetValue(e5, DateTime.UtcNow.AddMinutes(-5));
+
         await DbContext.SaveChangesAsync();
 
         // Act: Execute set-based derived analytics refresh

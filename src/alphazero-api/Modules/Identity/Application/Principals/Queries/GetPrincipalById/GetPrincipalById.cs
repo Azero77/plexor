@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Repositories;
+using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using MediatR;
@@ -21,13 +22,16 @@ public sealed class GetPrincipalByIdQueryHandler : IRequestHandler<GetPrincipalB
 {
     private readonly IPrincipalRepository _principalRepository;
     private readonly ITenantProvider _tenantProvider;
+    private readonly IAuthorizationContextProvider _authorizationContextProvider;
 
     public GetPrincipalByIdQueryHandler(
         IPrincipalRepository principalRepository,
-        ITenantProvider tenantProvider)
+        ITenantProvider tenantProvider,
+        IAuthorizationContextProvider authorizationContextProvider)
     {
         _principalRepository = principalRepository;
         _tenantProvider = tenantProvider;
+        _authorizationContextProvider = authorizationContextProvider;
     }
 
     public async Task<ErrorOr<PrincipalDetailsDto>> Handle(GetPrincipalByIdQuery request, CancellationToken cancellationToken)
@@ -40,6 +44,12 @@ public sealed class GetPrincipalByIdQueryHandler : IRequestHandler<GetPrincipalB
 
         var principal = await _principalRepository.GetById(request.PrincipalId, cancellationToken);
         if (principal is null)
+        {
+            return Error.NotFound("Principal.NotFound", "Principal not found.");
+        }
+
+        var callerScope = PrincipalAuthorizationHelper.GetCallerScope(_authorizationContextProvider, cancellationToken);
+        if (principal.IsGlobal && !PrincipalAuthorizationHelper.IsPlatformCaller(callerScope))
         {
             return Error.NotFound("Principal.NotFound", "Principal not found.");
         }

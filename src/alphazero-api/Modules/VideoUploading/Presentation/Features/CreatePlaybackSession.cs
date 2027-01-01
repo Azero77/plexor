@@ -41,6 +41,7 @@ public class CreatePlaybackSessionEndpoint : Endpoint<CreatePlaybackSessionReque
     public override void Configure()
     {
         Post("api/videos/{VideoId:guid}/playback-session");
+        AllowAnonymous();
         Description(d => d.WithTags("Video Streaming"));
         Summary(new CreatePlaybackSessionSummary());
     }

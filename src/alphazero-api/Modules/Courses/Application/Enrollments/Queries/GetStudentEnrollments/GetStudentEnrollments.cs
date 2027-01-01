@@ -7,7 +7,7 @@ using MediatR;
 
 namespace AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetStudentEnrollments;
 
-public record GetStudentEnrollmentsQuery(Guid StudentId, int Page = 1, int PerPage = 10) : IRequest<ErrorOr<PagedResult<EnrollmentDto>>>;
+public record GetStudentEnrollmentsQuery(Guid StudentId, int Page = 1, int PerPage = 10, Guid? TenantId = null) : IRequest<ErrorOr<PagedResult<EnrollmentDto>>>;
 
 public class GetStudentEnrollmentsQueryValidator : AbstractValidator<GetStudentEnrollmentsQuery>
 {
@@ -30,7 +30,7 @@ public sealed class GetStudentEnrollmentsQueryHandler : IRequestHandler<GetStude
 
     public async Task<ErrorOr<PagedResult<EnrollmentDto>>> Handle(GetStudentEnrollmentsQuery request, CancellationToken cancellationToken)
     {
-        return await _enrollmentQueryService.ListStudentEnrollmentsAsync(request.StudentId, request.Page, request.PerPage, cancellationToken);
+        return await _enrollmentQueryService.ListStudentEnrollmentsAsync(request.StudentId, request.Page, request.PerPage, cancellationToken, request.TenantId);
     }
 }
 

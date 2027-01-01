@@ -8,16 +8,26 @@ public record DocumentExistsResponse(
     bool Exists,
     string? Title = null,
     string? FileType = null,
-    long FileSizeBytes = 0);
+    long FileSizeBytes = 0,
+    bool IsPublic = false);
 
 public record DocumentNotFoundResponse(Guid DocumentId);
 
-public record GetDocumentDownloadUrlQuery(Guid DocumentId, Guid TenantId) : IRequest<DocumentDownloadUrlResponse>;
+public sealed record GetCourseDocumentDeliveryRequest(
+    Guid TenantId,
+    Guid DocumentId,
+    string? VariantName,
+    int UrlTtlSeconds);
 
-public record DocumentDownloadUrlResponse(
-    string DownloadUrl,
-    string FileName,
-    TimeSpan ExpiresIn);
+public sealed record GetCourseDocumentDeliveryResponse(
+    bool Found,
+    bool IsPublic,
+    string? FileName,
+    string? ContentType,
+    long? FileSizeBytes,
+    string? DownloadUrl,
+    DateTimeOffset? ExpiresAt,
+    string? ErrorCode);
 
 /// <summary>
 /// Fact: Document metadata has changed.
@@ -25,6 +35,7 @@ public record DocumentDownloadUrlResponse(
 /// </summary>
 public record DocumentMetadataChangedIntegrationEvent(
     Guid DocumentId,
+    Guid TenantId,
     string Title,
     string? Description,
     string FileType,
@@ -33,7 +44,12 @@ public record DocumentMetadataChangedIntegrationEvent(
 
 public record DocumentUploadInitiatedEvent(
     Guid DocumentId,
-    Guid TenantId);
+    Guid TenantId,
+    string Title = "",
+    string FileName = "",
+    string ContentType = "",
+    long FileSizeBytes = 0,
+    string? TargetResourceArn = null);
 
 public record DocumentProcessingRequestedEvent(
     Guid DocumentId,

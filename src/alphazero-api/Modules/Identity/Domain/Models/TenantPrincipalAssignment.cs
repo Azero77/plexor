@@ -7,7 +7,7 @@ namespace AlphaZero.Modules.Identity.Domain.Models;
 
 public class TenantUserPrincipalAssignment : AggregateRoot, IDomainTenantOwned
 {
-    private TenantUserPrincipalAssignment(Guid id, Guid tenantId, TenantUser tenantUser, Principal principal, ResourceArn arn, DateTime createdAt)
+    private TenantUserPrincipalAssignment(Guid id, Guid tenantId, TenantUser tenantUser, Principal principal, ResourceArn arn, DateTime createdAt, DateTimeOffset? expiresAt = null)
         : base(id)
     {
         TenantId = tenantId;
@@ -17,6 +17,7 @@ public class TenantUserPrincipalAssignment : AggregateRoot, IDomainTenantOwned
         PrincipalId = principal.Id;
         Resource = arn;
         TimeCreated = createdAt;
+        ExpiresAt = expiresAt;
     }
     private TenantUserPrincipalAssignment() // ef core
     {
@@ -41,15 +42,16 @@ public class TenantUserPrincipalAssignment : AggregateRoot, IDomainTenantOwned
     public Guid PrincipalId { get; private set; }
     public ResourceArn Resource { get; private set; } = null!;
     public DateTime TimeCreated { get; private set; }
+    public DateTimeOffset? ExpiresAt { get; private set; }
     public IReadOnlyCollection<IPolicy> Policies => Principal.Policies;
 
     /// <summary>
     /// For persistence and cache rehydration only.
     /// </summary>
-    public static TenantUserPrincipalAssignment Hydrate(Guid id, Guid tenantId, TenantUser tenantUser, Principal principal, ResourceArn resource, DateTime timeCreated)
-        => new(id, tenantId, tenantUser, principal, resource, timeCreated);
+    public static TenantUserPrincipalAssignment Hydrate(Guid id, Guid tenantId, TenantUser tenantUser, Principal principal, ResourceArn resource, DateTime timeCreated, DateTimeOffset? expiresAt = null)
+        => new(id, tenantId, tenantUser, principal, resource, timeCreated, expiresAt);
 
-    public static ErrorOr<TenantUserPrincipalAssignment> Create(Guid tenantId, TenantUser tenantUser, Principal principal, string resourceArn, DateTime createdAt)
+    public static ErrorOr<TenantUserPrincipalAssignment> Create(Guid tenantId, TenantUser tenantUser, Principal principal, string resourceArn, DateTime createdAt, DateTimeOffset? expiresAt = null)
     {
         if (principal.PrincipalScope is not null)
         {
@@ -61,7 +63,7 @@ public class TenantUserPrincipalAssignment : AggregateRoot, IDomainTenantOwned
         {
             return resource.Errors;
         }
-        return new TenantUserPrincipalAssignment(Guid.NewGuid(), tenantId, tenantUser, principal, resource.Value, createdAt);
+        return new TenantUserPrincipalAssignment(Guid.NewGuid(), tenantId, tenantUser, principal, resource.Value, createdAt, expiresAt);
     }
 
     public ErrorOr<Success> AttachPrincipal(Principal principal)

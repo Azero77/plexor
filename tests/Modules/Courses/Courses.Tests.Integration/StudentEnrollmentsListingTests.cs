@@ -119,13 +119,25 @@ public class StudentEnrollmentsListingTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task ListStudentEnrollments_Should_Return400_WhenStudentIdMissing()
+    public async Task ListStudentEnrollments_Should_Return400_WhenStudentIdMissing_ForStaff()
     {
-        // Act
-        var response = await Client.GetAsync("/courses/enrollments");
+        // Arrange: staff principal must specify StudentId
+        SetTenant(Guid.NewGuid());
+        Client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
+        Client.DefaultRequestHeaders.Add("X-Test-Auth-Method", "Principal");
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        try
+        {
+            // Act
+            var response = await Client.GetAsync("/courses/enrollments");
+
+            // Assert
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+        finally
+        {
+            Client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
+        }
     }
 
     [Fact]

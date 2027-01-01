@@ -4,6 +4,7 @@ using AlphaZero.Modules.Courses.Application.Courses.Commands.Playback;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.State;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.SyncResourceMetadata;
 using AlphaZero.Modules.Courses.Application.Courses.Commands.UpsertOverview;
+using AlphaZero.Shared.Domain;
 using FluentAssertions;
 using Xunit;
 
@@ -105,16 +106,24 @@ public class AssetCommandValidatorTests : ValidatorTestBase
     }
 
     [Fact]
-    public async Task MarkAvailable_Should_Fail_WhenAssetIdEmpty()
-        => (await Validate(new MarkCourseAssetAvailableCommandValidator(), new MarkCourseAssetAvailableCommand(Guid.Empty)))
+    public async Task MarkAvailable_Should_Fail_WhenTenantIdOrArnMissing()
+    {
+        (await Validate(new MarkCourseAssetAvailableCommandValidator(),
+                new MarkCourseAssetAvailableCommand(Guid.Empty, ResourceArn.ForVideo(Guid.NewGuid(), Guid.NewGuid()))))
             .IsValid.Should().BeFalse();
+        (await Validate(new MarkCourseAssetAvailableCommandValidator(),
+                new MarkCourseAssetAvailableCommand(Guid.NewGuid(), null!)))
+            .IsValid.Should().BeFalse();
+    }
 
     [Fact]
-    public async Task MarkFailed_Should_Fail_WhenAssetIdEmptyOrReasonEmpty()
+    public async Task MarkFailed_Should_Fail_WhenTenantIdEmptyOrReasonEmpty()
     {
-        (await Validate(new MarkCourseAssetFailedCommandValidator(), new MarkCourseAssetFailedCommand(Guid.Empty, "oops")))
+        var tid = Guid.NewGuid();
+        var arn = ResourceArn.ForVideo(tid, Guid.NewGuid());
+        (await Validate(new MarkCourseAssetFailedCommandValidator(), new MarkCourseAssetFailedCommand(Guid.Empty, arn, "oops")))
             .IsValid.Should().BeFalse();
-        (await Validate(new MarkCourseAssetFailedCommandValidator(), new MarkCourseAssetFailedCommand(Guid.NewGuid(), "")))
+        (await Validate(new MarkCourseAssetFailedCommandValidator(), new MarkCourseAssetFailedCommand(tid, arn, "")))
             .IsValid.Should().BeFalse();
     }
 }
@@ -140,41 +149,29 @@ public class UpsertCourseOverviewCommandValidatorTests : ValidatorTestBase
             .IsValid.Should().BeTrue();
 }
 
-public class IssuePlaybackTicketCommandValidatorTests : ValidatorTestBase
-{
-    [Fact]
-    public async Task Should_Fail_WhenCourseIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.Empty, Guid.NewGuid())))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Fail_WhenCurriculumResourceIdEmpty()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.Empty)))
-            .IsValid.Should().BeFalse();
-
-    [Fact]
-    public async Task Should_Pass_WhenValid()
-        => (await Validate(new IssuePlaybackTicketCommandValidator(), new IssuePlaybackTicketCommand(Guid.NewGuid(), Guid.NewGuid())))
-            .IsValid.Should().BeTrue();
-}
-
 public class SyncResourceMetadataCommandValidatorTests : ValidatorTestBase
 {
     [Fact]
-    public async Task Should_Fail_WhenResourceIdEmpty()
+    public async Task Should_Fail_WhenTenantIdEmpty()
         => (await Validate(new SyncResourceMetadataCommandValidator(),
-                new SyncResourceMetadataCommand(Guid.Empty, JsonDocument.Parse("{}").RootElement)))
+                new SyncResourceMetadataCommand(Guid.Empty, ResourceArn.ForVideo(Guid.NewGuid(), Guid.NewGuid()), JsonDocument.Parse("{}").RootElement)))
             .IsValid.Should().BeFalse();
 
     [Fact]
     public async Task Should_Fail_WhenMetadataIsNotAJsonObject()
-        => (await Validate(new SyncResourceMetadataCommandValidator(),
-                new SyncResourceMetadataCommand(Guid.NewGuid(), default)))
+    {
+        var tid = Guid.NewGuid();
+        (await Validate(new SyncResourceMetadataCommandValidator(),
+                new SyncResourceMetadataCommand(tid, ResourceArn.ForVideo(tid, Guid.NewGuid()), default)))
             .IsValid.Should().BeFalse();
+    }
 
     [Fact]
     public async Task Should_Pass_WhenMetadataIsJsonObject()
-        => (await Validate(new SyncResourceMetadataCommandValidator(),
-                new SyncResourceMetadataCommand(Guid.NewGuid(), JsonDocument.Parse("{\"Title\":\"t\"}").RootElement)))
+    {
+        var tid = Guid.NewGuid();
+        (await Validate(new SyncResourceMetadataCommandValidator(),
+                new SyncResourceMetadataCommand(tid, ResourceArn.ForVideo(tid, Guid.NewGuid()), JsonDocument.Parse("{\"Title\":\"t\"}").RootElement)))
             .IsValid.Should().BeTrue();
+    }
 }

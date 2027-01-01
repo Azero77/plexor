@@ -33,7 +33,7 @@ public class IdentitySeedingTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task SeedAsync_WithIncludeDevUsersFalse_SeedsElevenRolesAndElevenPoliciesAndOmitsSuperAdmin()
+    public async Task SeedAsync_WithIncludeDevUsersFalse_SeedsElevenRolesAndTwelvePoliciesAndOmitsSuperAdmin()
     {
         await ClearIdentityTablesAsync();
         await IdentitySeedReader.SeedAsync(DbContext, includeDevUsers: false);
@@ -47,15 +47,16 @@ public class IdentitySeedingTests : BaseIntegrationTest
         principals.Should().OnlyContain(p => p.PrincipalType == PrincipalType.Role);
         principals.Should().NotContain(p => p.Id == SuperAdminPrincipalId || p.Name == "SuperAdmin");
 
-        policies.Should().HaveCount(11);
+        policies.Should().HaveCount(12);
         policies.Should().NotContain(p => p.Id == SuperAdminAccessPolicyId || p.Name == "SuperAdminAccess");
+        policies.Should().Contain(p => p.Name == "PlatformFinanceAccess" && p.Classification == ManagedPolicyClassification.Platform);
 
         principals.Should().OnlyContain(p => p.ManagedPolicies.Count == 1);
         policies.SelectMany(p => p.Statements).Should().OnlyContain(s => s.Effect);
     }
 
     [Fact]
-    public async Task SeedAsync_WithIncludeDevUsersTrue_SeedsTwelvePrincipalsIncludingSuperAdmin()
+    public async Task SeedAsync_WithIncludeDevUsersTrue_SeedsTwelvePrincipalsAndThirteenPoliciesIncludingSuperAdmin()
     {
         await ClearIdentityTablesAsync();
         await IdentitySeedReader.SeedAsync(DbContext, includeDevUsers: true);
@@ -67,8 +68,9 @@ public class IdentitySeedingTests : BaseIntegrationTest
 
         principals.Should().HaveCount(12);
         principals.Should().Contain(p => p.Id == SuperAdminPrincipalId && p.PrincipalType == PrincipalType.User);
-        policies.Should().HaveCount(12);
+        policies.Should().HaveCount(13);
         policies.Should().Contain(p => p.Id == SuperAdminAccessPolicyId && p.Name == "SuperAdminAccess");
+        policies.Should().Contain(p => p.Name == "PlatformFinanceAccess" && p.Classification == ManagedPolicyClassification.Platform);
     }
 
     [Fact]
@@ -121,7 +123,7 @@ public class IdentitySeedingTests : BaseIntegrationTest
         var policies = await DbContext.ManagedPolicies.ToListAsync();
 
         principals.Should().HaveCount(11);
-        policies.Should().HaveCount(11);
+        policies.Should().HaveCount(12);
         principals.Should().OnlyContain(p => p.ManagedPolicies.Count == 1);
     }
 
@@ -186,8 +188,9 @@ public class IdentitySeedingTests : BaseIntegrationTest
         await IdentitySeedReader.SeedAsync(DbContext, includeDevUsers: false);
 
         var engine = new PolicyEvaluationEngine(new ConditionEvaluatorService(null!, []));
-        var tenantArn = ResourceArn.Create("az:tenant/11111111-1111-1111-1111-111111111111").Value;
-        var assessmentArn = ResourceArn.Create("az:assessment/22222222-2222-2222-2222-222222222222").Value;
+        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var tenantArn = ResourceArn.ForTenant(tenantId);
+        var assessmentArn = ResourceArn.ForAssessment(tenantId, Guid.Parse("22222222-2222-2222-2222-222222222222"));
 
         async Task<bool> IsAllowed(string roleName, string permission, ResourceArn targetArn)
         {
@@ -196,7 +199,7 @@ public class IdentitySeedingTests : BaseIntegrationTest
                 .SingleAsync(p => p.Name == roleName);
 
             var statements = principal.ManagedPolicies
-                .SelectMany(mp => mp.GetPolicyStatements("az:*", Guid.Empty).Value)
+                .SelectMany(mp => mp.GetPolicyStatements(ResourcePattern.All.Value, Guid.Empty).Value)
                 .ToList();
 
             var context = new AuthorizationContext

@@ -1,12 +1,9 @@
 using System.Security.Claims;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
-using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace AlphaZero.Modules.Payments.Presentation.Endpoints.Analytics;
 
@@ -17,7 +14,8 @@ internal static class AnalyticsEndpointAuth
         ClaimsPrincipal user,
         Guid? requestedTenantId,
         bool allowImplicitTenantClaim,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowIssueRefund = false)
     {
         var effectiveRequestedTenantId = requestedTenantId;
         var claimTenantId = user.ToTenantUserDTO()?.TenantId ?? user.ToPrincipalDTO()?.TenantId;
@@ -35,59 +33,24 @@ internal static class AnalyticsEndpointAuth
 
         var tenantScope = scopeResult.Value;
 
-        var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
-        var env = httpContext.RequestServices.GetService<IHostEnvironment>();
-        if (env is not null
-            && (env.IsDevelopment() || env.IsEnvironment("Testing"))
-            && configuration.GetValue<bool>("Testing:BypassIAM"))
-        {
-            return tenantScope;
-        }
-
-        var evaluator = httpContext.RequestServices.GetRequiredService<IPolicyEvaluatorService>();
-        var tenantProvider = httpContext.RequestServices.GetService<ITenantProvider>();
-        var headerTenantId = tenantProvider?.GetTenant();
-
-        var principalDto = user.ToPrincipalDTO();
-        var tenantUserDto = user.ToTenantUserDTO();
-        var authMethod = principalDto is not null ? "Principal" : "TenantUser";
-        var actorId = tenantUserDto?.UserId ?? principalDto?.PrincipalId ?? Guid.Empty;
-
+        var requirements = new List<PermissionRequirement>();
         if (tenantScope is { } scopedTenantId)
-        {
-            var tenantArn = ResourceArn.ForTenant(scopedTenantId);
-            var academyContext = new AuthorizationContext
-            {
-                Id = actorId,
-                TenantId = scopedTenantId,
-                AuthenticationMethod = authMethod,
-                RequiredPermission = "payments:ViewAnalytics",
-                ResourcePath = tenantArn.ResourcePath,
-                ResourceType = tenantArn.Service
-            };
+            requirements.Add(new PermissionRequirement("payments:ViewAnalytics", ResourceArn.ForTenant(scopedTenantId)));
 
-            var academyDecision = await evaluator.Authorize(academyContext);
-            if (!academyDecision.IsError)
-                return tenantScope;
-        }
+        requirements.Add(new PermissionRequirement("payments:ViewPlatformAnalytics", ResourceArn.AppUrn));
+        if (allowIssueRefund)
+            requirements.Add(new PermissionRequirement("payments:IssueRefund", ResourceArn.AppUrn));
 
-        var platformArn = ResourceArn.AppUrn;
-        var platformContext = new AuthorizationContext
-        {
-            Id = actorId,
-            TenantId = headerTenantId,
-            AuthenticationMethod = authMethod,
-            RequiredPermission = "payments:ViewPlatformAnalytics",
-            ResourcePath = platformArn.ResourcePath,
-            ResourceType = platformArn.Service
-        };
+        var authService = httpContext.RequestServices.GetRequiredService<ResourceAuthorizationService>();
 
-        var platformDecision = await evaluator.Authorize(platformContext);
-        if (!platformDecision.IsError)
+        var decision = await authService.AuthorizeAnyAsync(requirements, ct);
+        if (!decision.IsError)
             return tenantScope;
 
         return Error.Forbidden(
             "Access.Denied",
-            "Missing payments:ViewAnalytics (tenant-scoped) or payments:ViewPlatformAnalytics permission.");
+            allowIssueRefund
+                ? "Missing payments:ViewAnalytics (tenant-scoped), payments:ViewPlatformAnalytics, or payments:IssueRefund permission."
+                : "Missing payments:ViewAnalytics (tenant-scoped) or payments:ViewPlatformAnalytics permission.");
     }
 }

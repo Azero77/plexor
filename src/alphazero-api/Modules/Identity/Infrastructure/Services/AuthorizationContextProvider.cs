@@ -36,7 +36,9 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
             var endpoint = httpContext?.GetEndpoint();
             var globalRequirement = endpoint?.Metadata.GetMetadata<GlobalAccessControlRequirement>();
             var tenantScopedRequirement = endpoint?.Metadata.GetMetadata<AccessControlWithTenantRequirement>();
-            bool hasAccessControlRequirement = globalRequirement is not null || tenantScopedRequirement is not null;
+            bool hasAccessControlRequirement = globalRequirement is not null
+                || tenantScopedRequirement is not null
+                || endpoint?.Metadata.GetMetadata<AccessControlAnyRequirement>() is not null;
 
             if (user == null || user.Identity?.IsAuthenticated != true)
             {
@@ -81,12 +83,7 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
             if (endpointMetadataResult.Value is not null)
             {
                 var metadata = endpointMetadataResult.Value.Value;
-                result = result with
-                {
-                    RequiredPermission = metadata.RequiredPermission,
-                    ResourcePath = metadata.arn.ResourcePath,
-                    ResourceType = metadata.arn.Service,
-                };
+                result = result.ForResource(metadata.RequiredPermission, metadata.arn);
             }
 
             CurrentAuthorizationContext = result;
@@ -149,7 +146,7 @@ namespace AlphaZero.Modules.Identity.Infrastructure.Services
                 return (ValueTuple<string, ResourceArn>?)null;
 
             var iamRanFirst = httpContext.Items.TryGetValue("__FastEndpoints_Request__", out var fastReq) && fastReq is not null;
-            var requestObj = iamRanFirst ? fastReq! : (object)httpContext.Request;
+            var requestObj = iamRanFirst ? fastReq! : (object)httpContext;
 
             ResourceArn arn;
             try

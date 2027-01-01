@@ -68,7 +68,7 @@ public sealed class LookupTenantEndpoint(TenantsModule module) : Endpoint<Lookup
                 tenant.FaviconUrl)
         );
 
-        HttpContext.Response.Headers.CacheControl = "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400";
+        HttpContext.Response.Headers.CacheControl = "public, max-age=60, s-maxage=60, stale-while-revalidate=60";
 
         await Send.OkAsync(response, ct);
     }

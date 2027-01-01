@@ -21,7 +21,8 @@ public record UploadDocumentCommand(
     string ContentType,
     long FileSizeBytes,
     string? ProfileType = null,
-    bool IsPublic = false
+    bool IsPublic = false,
+    string? TargetResourceArn = null
 ) : ICommand<UploadDocumentResponse>;
 
 public record UploadDocumentResponse(
@@ -40,6 +41,7 @@ public class UploadDocumentCommandValidator : AbstractValidator<UploadDocumentCo
         RuleFor(x => x.ContentType).NotEmpty().MaximumLength(100);
         RuleFor(x => x.FileSizeBytes).GreaterThan(0).LessThanOrEqualTo(5L * 1024 * 1024 * 1024) // 5GB limit
             .WithMessage("File size cannot exceed 5GB.");
+        RuleFor(x => x.TargetResourceArn).ValidTargetResourceArn();
     }
 }
 
@@ -76,6 +78,18 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
         var tenantId = _tenantProvider.GetTenant();
         if (tenantId is null)
             return Error.Unauthorized("Tenant.NotFound", "Active tenant is required.");
+
+        string? normalizedTargetArn = null;
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.TargetResourceArn.Trim(), out var targetArn))
+                return Error.Validation("Document.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
+
+            if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return Error.Forbidden("Document.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
+
+            normalizedTargetArn = targetArn.Value;
+        }
 
         var documentId = Guid.NewGuid();
         var extension = Path.GetExtension(request.FileName).TrimStart('.');
@@ -128,7 +142,14 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
 
         _documentRepository.Add(documentResult.Value);
         
-        await _publishEndpoint.Publish(new DocumentUploadInitiatedEvent(documentId, tenantId.Value), cancellationToken);
+        await _publishEndpoint.Publish(new DocumentUploadInitiatedEvent(
+            documentId,
+            tenantId.Value,
+            request.Title,
+            request.FileName,
+            request.ContentType,
+            request.FileSizeBytes,
+            normalizedTargetArn), cancellationToken);
 
         _logger.LogInformation("Document {DocumentId} initialized for Tenant {TenantId} with ", documentId, tenantId.Value);
 

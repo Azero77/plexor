@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AlphaZero.Modules.Payments.Application.Providers;
 using AlphaZero.Modules.Payments.Application.Queries;
 using AlphaZero.Modules.Payments.Application.Reconciliation;
@@ -23,6 +24,8 @@ public interface IPaymentConfigurationRepository
     Task UpdateProviderConfigurationAsync(ProviderConfiguration configuration, CancellationToken cancellationToken);
     Task EnsureStructuralLedgerAccountsAsync(Guid providerAccountId, ProviderName provider, string currency,
         DateTime now, CancellationToken cancellationToken);
+    Task<Guid> AddAuditAsync(Guid? tenantId, Guid aggregateId, string action, string payloadJson,
+        DateTime occurredAt, CancellationToken cancellationToken);
 }
 
 public sealed record UpdateAcademyPaymentSettings(Guid TenantId, bool OnlineSellingEnabled, decimal CommissionShare,
@@ -112,6 +115,87 @@ public sealed class SetProviderAccountStatusHandler(
         var result = configuration.SetAccountStatus(status, clock.Now, hasUnresolvedCritical);
         if (result.IsError) return result.Errors;
         await repository.UpdateProviderConfigurationAsync(configuration, cancellationToken);
+        return configuration.ToDto();
+    }
+}
+
+public sealed record UpdateProviderAccount(
+    Guid ProviderAccountId,
+    string? ExternalAccountId,
+    string? CredentialSecretName,
+    string? WebhookSecretName,
+    Guid ActorUserId) : ICommand<ProviderAccountDto>, ITransactionalCommand;
+
+public sealed class UpdateProviderAccountHandler(
+    IPaymentConfigurationRepository repository,
+    IClock clock)
+    : IRequestHandler<UpdateProviderAccount, ErrorOr<ProviderAccountDto>>
+{
+    public async Task<ErrorOr<ProviderAccountDto>> Handle(
+        UpdateProviderAccount request,
+        CancellationToken cancellationToken)
+    {
+        if (request.ExternalAccountId is null
+            && request.CredentialSecretName is null
+            && request.WebhookSecretName is null)
+        {
+            return Error.Validation(
+                "ProviderAccount.NoChanges",
+                "At least one field (externalAccountId, credentialSecretName, or webhookSecretName) must be provided.");
+        }
+
+        var configuration = await repository.GetProviderConfigurationAsync(request.ProviderAccountId, cancellationToken);
+        if (configuration is null)
+            return Error.NotFound("ProviderAccount.NotFound", "Provider Account was not found.");
+
+        var previousExternalAccountId = configuration.ExternalAccountId;
+        var previousCredentialSecretName = configuration.CredentialSecretName;
+        var previousWebhookSecretName = configuration.WebhookSecretName;
+
+        var result = configuration.UpdateDetails(
+            request.ExternalAccountId,
+            request.CredentialSecretName,
+            request.WebhookSecretName,
+            clock.Now);
+        if (result.IsError)
+            return result.Errors;
+
+        await repository.UpdateProviderConfigurationAsync(configuration, cancellationToken);
+
+        var changedFields = new List<string>();
+        if (!string.Equals(previousCredentialSecretName, configuration.CredentialSecretName, StringComparison.Ordinal))
+            changedFields.Add("credentialSecretName");
+        if (!string.Equals(previousWebhookSecretName, configuration.WebhookSecretName, StringComparison.Ordinal))
+            changedFields.Add("webhookSecretName");
+
+        var auditPayload = JsonSerializer.Serialize(new
+        {
+            actorUserId = request.ActorUserId,
+            providerAccountId = configuration.Id,
+            providerName = configuration.Provider.Value,
+            changedFields,
+            previous = new
+            {
+                externalAccountId = previousExternalAccountId,
+                credentialSecretName = previousCredentialSecretName,
+                webhookSecretName = previousWebhookSecretName
+            },
+            updated = new
+            {
+                externalAccountId = configuration.ExternalAccountId,
+                credentialSecretName = configuration.CredentialSecretName,
+                webhookSecretName = configuration.WebhookSecretName
+            }
+        });
+
+        await repository.AddAuditAsync(
+            tenantId: null,
+            aggregateId: configuration.Id,
+            action: "ProviderAccountUpdated",
+            payloadJson: auditPayload,
+            occurredAt: clock.Now,
+            cancellationToken);
+
         return configuration.ToDto();
     }
 }

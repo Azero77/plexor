@@ -29,19 +29,25 @@ public static class DependencyInjection
     {
         DatabaseSettings dbSettings = DatabaseSettings.GetDatabaseSettings(configuration);
 
-        services.AddDbContext<AppDbContext>(opts =>
+        services.AddDbContext<AppDbContext>((sp, opts) =>
         {
             opts.UseNpgsql(dbSettings.ConnectionString, h =>
             {
                 h.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName);
                 h.MigrationsHistoryTable("__IdentityMigrationHistory");
             });
+            opts.AddInterceptors(
+                sp.GetRequiredService<EvictionSaveChangesInterceptor>(),
+                sp.GetRequiredService<EvictionTransactionInterceptor>());
             opts.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning));
         });
 
         //they are public because it is used by fast endpoint middleware in the api scope
         services.AddScoped<IManagedPolicyRepository, ManagedPolicyRepository>();
         services.AddScoped<IPrincipalRepository, PrincipalRepository>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Principals.Queries.ListPrincipals.IPrincipalQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.PrincipalQueryService>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Policies.Queries.ListManagedPolicies.IManagedPolicyQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.ManagedPolicyQueryService>();
+        services.AddScoped<AlphaZero.Modules.Identity.Application.Users.Queries.GetUserDevices.IUserDeviceQueryService, AlphaZero.Modules.Identity.Infrastructure.Queries.UserDeviceQueryService>();
         services.AddScoped<IRepository<TenantUser>,TenantUserRepository>(); 
         services.AddScoped<ITenantUserPrincipalAssignmentRepository, TenantUserPrincipalAssignmentRepository>();
         services.Decorate<ITenantUserPrincipalAssignmentRepository, CachingTenantUserPrincipalAssignmentRepository>();
@@ -59,6 +65,8 @@ public static class DependencyInjection
         services.AddScoped<IPasswordHasher, Auth.PasswordHasher>();
         services.AddScoped<ICurrentTenantUserRepository, Auth.CurrentTenantUserRepository>();
         services.AddScoped<IAuthorizationContextProvider, AuthorizationContextProvider>();
+        services.AddScoped<ResourceAuthorizationService>();
+        services.AddScoped<IContextualAuthorizationRouter, ContextualAuthorizationRouter>();
         services.AddScoped<IDeviceSignatureVerifier, DeviceSignatureVerifier>();
         services.AddScoped<IPublicKeyProvider, PublicKeyProvider>();
         services.AddSingleton<PrincipalLoginService>();
@@ -67,6 +75,11 @@ public static class DependencyInjection
         .AddClasses(classes => classes.AssignableTo<IOperationEvaluator>())
         .AsImplementedInterfaces()
         .WithScopedLifetime());
+        services.Scan(scan => scan.FromAssemblyOf<IPermissionEvaluator>()
+        .AddClasses(classes => classes.AssignableTo<IPermissionEvaluator>())
+        .AsImplementedInterfaces()
+        .WithScopedLifetime());
+        services.AddScoped<IPermissionEvaluatorResolver, PermissionEvaluatorResolver>();
         services.AddScoped<IConditionRepository, ConditionRepository>();
     }
 

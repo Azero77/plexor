@@ -1,9 +1,12 @@
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollmentAudit;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetStudentDashboard;
 using AlphaZero.Modules.Courses.Application.Queries;
+using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Application.Courses.Queries.GetCourseView;
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Database;
 using AlphaZero.Shared.Queries;
 using Microsoft.EntityFrameworkCore;
@@ -58,17 +61,43 @@ public class EnrollmentQueryService : IEnrollmentQueryService
             .AnyAsync(enrollment => enrollment.TenantId == tenantId
                 && enrollment.StudentId == studentId
                 && enrollment.CourseId == courseId
-                && enrollment.Status == EnrollmentStatus.Active
-                && (enrollment.AccessExpiresOn == null || enrollment.AccessExpiresOn > nowUtc), cancellationToken);
+                && enrollment.Status == EnrollmentStatus.Active, cancellationToken);
 
-    public async Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.EnrollmentAuditEntries
+            .AsNoTracking()
+            .Where(a => a.SubjectId == enrollmentId);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var entries = await query
+            .OrderByDescending(a => a.OccurredOn)
+            .ThenByDescending(a => a.Id)
+            .Skip((page - 1) * perPage)
+            .Take(perPage)
+            .Select(a => new EnrollmentAuditEntryDto(
+                a.Id,
+                a.EventKind.ToString(),
+                a.ActorId,
+                a.OccurredOn,
+                a.Metadata))
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<EnrollmentAuditEntryDto>(entries, totalCount, page, perPage);
+    }
+
+    public async Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default, Guid? tenantId = null)
     {
         // All statuses on purpose: this is the support listing (status is an output field; a
-        // deactivated enrollment must be visible to support agents). Tenant scoping comes from
-        // the enrollment query filter.
+        // deactivated enrollment must be visible to support agents).
         var query = _context.Set<Enrollment>()
             .AsNoTracking()
             .Where(e => e.StudentId == studentId);
+
+        if (tenantId is { } tid && tid != Guid.Empty)
+            query = query.Where(e => e.TenantId == tid);
 
         var totalCount = await query.CountAsync(cancellationToken);
 
@@ -127,11 +156,12 @@ public class EnrollmentQueryService : IEnrollmentQueryService
         // enrollment set drops its filters exactly as it did before this refactor — and the
         // course subquery does the same, preserving real derived numbers on every row. See the
         // class doc for why this is the one incomplete story on the file.
+        var nowUtc = DateTime.UtcNow;
         var rows = await ProjectRows(
                 _context.Set<Enrollment>()
                     .IgnoreQueryFilters()
                     .AsNoTracking()
-                    .Where(e => e.StudentId == studentId && e.Status == EnrollmentStatus.Active)
+                    .Where(e => e.StudentId == studentId && e.Status == EnrollmentStatus.Active && (e.AccessExpiresOn == null || e.AccessExpiresOn > nowUtc))
                     .OrderByDescending(e => e.EnrolledOn)
                     .ThenBy(e => e.Id),
                 includeLastTransition: false,
@@ -193,7 +223,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
 
         return new EnrollmentCourseViewDto(
             row.Id,
-            row.Status.ToString(),
+            EffectiveStatus(row),
             ProgressCalculation.CompletionPercentage(row.ProgressBitmask, activeMask),
             completedBitIndexes);
     }
@@ -223,6 +253,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
                 e.StudentId,
                 e.CourseId,
                 e.Status,
+                e.AccessExpiresOn,
                 e.EnrolledOn,
                 e.TenantId,
                 _context.EnrollmentAuditEntries
@@ -243,6 +274,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
             e.StudentId,
             e.CourseId,
             e.Status,
+            e.AccessExpiresOn,
             e.EnrolledOn,
             e.TenantId,
             null,
@@ -263,7 +295,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
             row.Id,
             row.StudentId,
             row.CourseId,
-            row.Status.ToString(),
+            EffectiveStatus(row),
             progress.CompletedActiveCount,
             progress.ActiveCount,
             progress.CompletionPercentage,
@@ -280,7 +312,7 @@ public class EnrollmentQueryService : IEnrollmentQueryService
         return new DashboardEnrollmentRow(
             row.Id,
             row.CourseId,
-            row.Status.ToString(),
+            EffectiveStatus(row),
             progress.CompletedActiveCount,
             progress.ActiveCount,
             progress.CompletionPercentage,
@@ -306,12 +338,18 @@ public class EnrollmentQueryService : IEnrollmentQueryService
 
     private static BitArray EmptyIfNull(BitArray? mask) => mask ?? new BitArray(0);
 
+    private static string EffectiveStatus(EnrollmentRow row) =>
+        row.Status == EnrollmentStatus.Active && row.AccessExpiresOn is { } expiresOn && expiresOn <= DateTime.UtcNow
+            ? nameof(EnrollmentStatus.Expired)
+            : row.Status.ToString();
+
     /// <summary>What a listing row carries: the scalar fields the endpoint shows plus the two varbit masks the derived counts need and the latest audit stamp — no full aggregate row. The course mask is null only when the course row itself is unreadable (never for a live course); the audit stamp is null when the enrollment never left Active.</summary>
     private sealed record EnrollmentRow(
         Guid Id,
         Guid StudentId,
         Guid CourseId,
         EnrollmentStatus Status,
+        DateTime? AccessExpiresOn,
         DateTime EnrolledOn,
         Guid TenantId,
         AuditStampEntry? LastTransition,

@@ -16,7 +16,7 @@ namespace AlphaZero.Modules.Tenants.Tests.Integration;
 public sealed class TenantSoftDeleteAndLifecycleTests(TenantsApiFactory factory)
 {
     private const string ExpectedCacheControl =
-        "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400";
+        "public, max-age=60, s-maxage=60, stale-while-revalidate=60";
 
     [Fact]
     public async Task DeleteTenant_SoftDeletesAndDeactivates_AndPermanentlyReservesSubdomain()

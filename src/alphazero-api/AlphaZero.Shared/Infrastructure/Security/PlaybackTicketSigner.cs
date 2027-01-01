@@ -21,8 +21,6 @@ public class PlaybackTicketSigner : IPlaybackTicketSigner
     public string GenerateTicket(
         Guid tenantId,
         Guid userId,
-        Guid courseId,
-        Guid itemId,
         Guid videoId,
         TimeSpan? ttl = null,
         string? fingerprint = null)
@@ -33,8 +31,6 @@ public class PlaybackTicketSigner : IPlaybackTicketSigner
         var payload = new PlaybackTicketPayload(
             TenantId: tenantId,
             UserId: userId,
-            CourseId: courseId,
-            ItemId: itemId,
             VideoId: videoId,
             Exp: expiresAt.ToUnixTimeSeconds(),
             Fingerprint: fingerprint);
@@ -109,8 +105,7 @@ public class PlaybackTicketSigner : IPlaybackTicketSigner
             return false;
         }
 
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (payload.Exp < now)
+        if (payload.IsExpired)
         {
             payload = null;
             error = "Ticket has expired.";

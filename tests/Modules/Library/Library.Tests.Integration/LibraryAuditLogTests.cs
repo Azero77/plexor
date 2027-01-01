@@ -25,7 +25,7 @@ public class LibraryAuditLogTests(ApiFactory factory) : BaseIntegrationTest(fact
         // 1. Arrange: Setup Tenant & Library
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/audit-lifecycle";
+        var courseArn = $"az:course:{tenantId}:courses/course/audit-lifecycle";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest
         {
@@ -147,7 +147,7 @@ public class LibraryAuditLogTests(ApiFactory factory) : BaseIntegrationTest(fact
         // 1. Arrange: Setup Tenant & Library
         var tenantId = Guid.NewGuid();
         SetTenant(tenantId);
-        var courseArn = $"az:course:{tenantId}:course/unsold-audit";
+        var courseArn = $"az:course:{tenantId}:courses/course/unsold-audit";
 
         var libRes = await Client.PostAsJsonAsync("/library/libraries", new CreateLibraryRequest
         {

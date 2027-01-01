@@ -36,23 +36,20 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
     private readonly ITenantProvider _tenantProvider;
     private readonly ILogger<VoidBatchCommandHandler> _logger;
     private readonly ICurrentTenantUserRepository? _currentUserRepository;
-    private readonly IPolicyEvaluatorService? _policyEvaluatorService;
-    private readonly IAuthorizationContextProvider? _authorizationContextProvider;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
 
     public VoidBatchCommandHandler(
         IAccessCodeRepository repository,
         ITenantProvider tenantProvider,
         ILogger<VoidBatchCommandHandler> logger,
-        ICurrentTenantUserRepository? currentUserRepository = null,
-        IPolicyEvaluatorService? policyEvaluatorService = null,
-        IAuthorizationContextProvider? authorizationContextProvider = null)
+        ResourceAuthorizationService resourceAuthorizationService,
+        ICurrentTenantUserRepository? currentUserRepository = null)
     {
         _repository = repository;
         _tenantProvider = tenantProvider;
         _logger = logger;
         _currentUserRepository = currentUserRepository;
-        _policyEvaluatorService = policyEvaluatorService;
-        _authorizationContextProvider = authorizationContextProvider;
+        _resourceAuthorizationService = resourceAuthorizationService;
     }
 
     public async Task<ErrorOr<VoidBatchResult>> Handle(VoidBatchCommand request, CancellationToken cancellationToken)
@@ -90,22 +87,15 @@ public sealed class VoidBatchCommandHandler : IRequestHandler<VoidBatchCommand, 
             return Error.NotFound("Batch.NotFound", $"Access code batch '{request.BatchId}' does not exist.");
         }
 
-        // 3. Evaluate permission if batch is bound to a library
+        // 3. Evaluate permission against the owning library, or tenant root for unassigned batches.
         var libraryId = codes.FirstOrDefault(c => c.LibraryId.HasValue)?.LibraryId;
-        if (libraryId.HasValue && _policyEvaluatorService != null)
+        var resourceArn = libraryId.HasValue
+            ? ResourceArn.ForLibrary(tenantId.Value, libraryId.Value)
+            : ResourceArn.ForTenant(tenantId.Value);
+        var authResult = await _resourceAuthorizationService.AuthorizeAsync(Permissions.Library.ManageInventory.Name, resourceArn, cancellationToken);
+        if (authResult.IsError)
         {
-            var baseContext = _authorizationContextProvider?.CurrentAuthorizationContext ?? new AuthorizationContext
-            {
-                AuthenticationMethod = "TenantUser"
-            };
-            var libraryArn = ResourceArn.ForLibrary(tenantId.Value, libraryId.Value);
-            var authContext = baseContext.ForResource("library:SellCodes", libraryArn);
-
-            var authResult = await _policyEvaluatorService.Authorize(authContext);
-            if (authResult.IsError)
-            {
-                return authResult.Errors;
-            }
+            return authResult.Errors;
         }
 
         var currentUser = _currentUserRepository != null ? await _currentUserRepository.GetCurrentUser() : null;

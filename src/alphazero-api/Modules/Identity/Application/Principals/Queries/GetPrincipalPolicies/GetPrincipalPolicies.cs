@@ -1,5 +1,7 @@
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Domain.Repositories;
+using AlphaZero.Shared.Authorization;
+using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using MediatR;
 
@@ -18,16 +20,35 @@ public record GetPrincipalPoliciesQuery(Guid PrincipalId) : IRequest<ErrorOr<Pri
 public sealed class GetPrincipalPoliciesQueryHandler : IRequestHandler<GetPrincipalPoliciesQuery, ErrorOr<PrincipalPoliciesDto>>
 {
     private readonly IPrincipalRepository _principalRepository;
+    private readonly ITenantProvider _tenantProvider;
+    private readonly IAuthorizationContextProvider _authorizationContextProvider;
 
-    public GetPrincipalPoliciesQueryHandler(IPrincipalRepository principalRepository)
+    public GetPrincipalPoliciesQueryHandler(
+        IPrincipalRepository principalRepository,
+        ITenantProvider tenantProvider,
+        IAuthorizationContextProvider authorizationContextProvider)
     {
         _principalRepository = principalRepository;
+        _tenantProvider = tenantProvider;
+        _authorizationContextProvider = authorizationContextProvider;
     }
 
     public async Task<ErrorOr<PrincipalPoliciesDto>> Handle(GetPrincipalPoliciesQuery request, CancellationToken cancellationToken)
     {
-        var principal = await _principalRepository.GetById(request.PrincipalId);
-        if (principal is null) return Error.NotFound("Principal.NotFound", "Principal not found.");
+        var tenantId = _tenantProvider.GetTenant();
+        if (tenantId is null || tenantId == Guid.Empty)
+        {
+            return Error.Unauthorized("Tenant.NotFound", "Tenant not found.");
+        }
+
+        var principal = await _principalRepository.GetById(request.PrincipalId, cancellationToken);
+        var callerScope = PrincipalAuthorizationHelper.GetCallerScope(_authorizationContextProvider, cancellationToken);
+        if (principal is null ||
+            (principal.IsGlobal && !PrincipalAuthorizationHelper.IsPlatformCaller(callerScope)) ||
+            (!principal.IsGlobal && principal.TenantId != tenantId.Value))
+        {
+            return Error.NotFound("Principal.NotFound", "Principal not found.");
+        }
 
         var inlinePolicies = principal.Policies
             .OfType<InlinePolicy>()

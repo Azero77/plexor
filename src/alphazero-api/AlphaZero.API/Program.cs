@@ -54,6 +54,9 @@ public class Program
         app.UseFastEndpoints(c =>
         {
             c.Errors.UseProblemDetails();
+            c.Serializer.Options.Converters.Add(new AlphaZero.Modules.Identity.Infrastructure.Serialization.ResourcePatternJsonConverter());
+            c.Serializer.Options.Converters.Add(new AlphaZero.Modules.Identity.Infrastructure.Serialization.ResourceArnJsonConverter());
+            c.Serializer.Options.Converters.Add(new AlphaZero.Modules.Identity.Infrastructure.Serialization.ConditionNodeJsonConverter());
             c.Endpoints.Configurator = ep =>
             {
                 if (builder.Configuration.GetValue<bool>("Testing:BypassIAM"))
@@ -64,6 +67,9 @@ public class Program
                 {
                     ep.PreProcessor<IAMPreprocessor>(Order.Before);
                 }
+                // Intentionally registered after IAMPreprocessor/IAMDevPreprocessor with the same
+                // Order.Before so lifecycle enforcement executes immediately after IAM auth checks.
+                ep.PreProcessor<TenantLifecyclePreprocessor>(Order.Before);
             };
         });
         if (app.Environment.IsDevelopment())
@@ -88,9 +94,13 @@ public class Program
         {
             using var scope = identityModule.CreateScope();
             var identityContext = scope.Resolve<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>();
+            var bootstrapOperator = AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding.PlatformOperatorBootstrapOptions.FromConfiguration(app.Configuration);
+            var passwordHasher = scope.Resolve<AlphaZero.Shared.Domain.IPasswordHasher>();
             await AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding.IdentitySeedReader.SeedAsync(
                 identityContext,
-                includeDevUsers: app.Environment.IsDevelopment());
+                includeDevUsers: app.Environment.IsDevelopment(),
+                bootstrapOperator: bootstrapOperator,
+                passwordHasher: passwordHasher);
         }
 
         if (app.Environment.IsDevelopment())

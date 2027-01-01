@@ -53,7 +53,7 @@ public class IdentityTests : BaseIntegrationTest
         await DbContext.SaveChangesAsync();
 
         // Create Assignment (Enrollment)
-        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:course/math-101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(tenantId, user, principal, $"az:course:{tenantId}:courses/course/math-101", DateTime.UtcNow).Value;
         DbContext.TenantPrincipalAssignments.Add(assignment);
         await DbContext.SaveChangesAsync();
 
@@ -64,7 +64,7 @@ public class IdentityTests : BaseIntegrationTest
             Id = user.Id,
             TenantId = tenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = $"course/math-101",
+            ResourcePath = $"courses/course/math-101",
             ResourceType = "course",
             AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
         };
@@ -103,7 +103,7 @@ public class IdentityTests : BaseIntegrationTest
             Id = principal.Id,
             TenantId = tenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/1",
+            ResourcePath = "videos/video/1",
             ResourceType = "video",
             AuthenticationMethod = AuthenticationMethod.Principal.ToString()
         };
@@ -111,5 +111,70 @@ public class IdentityTests : BaseIntegrationTest
 
         // Assert
         result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_TenantUser_Should_EnforceExpiresAt_ForActiveExpiredUnlimitedAndRenewedAssignments()
+    {
+        // Arrange
+        var tenantId = Guid.NewGuid();
+        SetTenant(tenantId);
+
+        var user = TenantUser.Create(tenantId, "exp-sub", "ExpiryUser").Value;
+        var principal = Principal.Create(Guid.NewGuid(), "exp-role", "hash", "Student", PrincipalType.Role, null, tenantId).Value;
+        var managedPolicy = new ManagedPolicy(Guid.NewGuid(), "StudentExpPolicy", new()
+        {
+            new ManagedPolicyStatement("S1", new() { "courses:View" }, true)
+        });
+        principal.AddPolicy(managedPolicy);
+
+        DbContext.TenantUsers.Add(user);
+        Resolve<IManagedPolicyRepository>().Add(managedPolicy);
+        await DbContext.SaveChangesAsync();
+        Resolve<IPrincipalRepository>().Add(principal);
+        await DbContext.SaveChangesAsync();
+
+        var evaluator = Resolve<IPolicyEvaluatorService>();
+        var courseArn = $"az:course:{tenantId}:courses/course/exp-101";
+        AuthorizationContext BuildCtx() => new()
+        {
+            Id = user.Id,
+            TenantId = tenantId,
+            RequiredPermission = "courses:View",
+            ResourcePath = "courses/course/exp-101",
+            ResourceType = "course",
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString()
+        };
+
+        var module = Resolve<AlphaZero.Modules.Identity.Application.IIdentityModule>();
+        using var _ = Resolve<AlphaZero.Shared.Infrastructure.Tenats.IAmbientTenantContext>().Push(tenantId);
+
+        // 1. Active (future ExpiresAt) -> Allow
+        var active = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
+            user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddMinutes(30)));
+        active.IsError.Should().BeFalse(active.IsError ? $"{active.FirstError.Code}: {active.FirstError.Description}" : "");
+        (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
+
+        // 2. Expired (re-grant with past ExpiresAt via delete-and-recreate) -> Deny
+        var expired = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
+            user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddMinutes(-5)));
+        expired.IsError.Should().BeFalse(expired.IsError ? $"{expired.FirstError.Code}: {expired.FirstError.Description}" : "");
+        expired.Value.Should().NotBe(active.Value);
+        var expiredEval = await evaluator.Authorize(BuildCtx());
+        expiredEval.IsError.Should().BeTrue();
+        expiredEval.FirstError.Code.Should().BeOneOf("Access.Expired", "Access.Denied");
+
+        // 3. Renewed (re-grant with future ExpiresAt) -> Allow again
+        var renewed = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
+            user.Id, principal.Id, courseArn, DateTimeOffset.UtcNow.AddDays(30)));
+        renewed.IsError.Should().BeFalse(renewed.IsError ? $"{renewed.FirstError.Code}: {renewed.FirstError.Description}" : "");
+        renewed.Value.Should().NotBe(expired.Value);
+        (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
+
+        // 4. Unlimited (re-grant with null ExpiresAt) -> Allow
+        var unlimited = await module.Send(new AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrincipalToUser.AssignPrincipalToUserCommand(
+            user.Id, principal.Id, courseArn, null));
+        unlimited.IsError.Should().BeFalse(unlimited.IsError ? $"{unlimited.FirstError.Code}: {unlimited.FirstError.Description}" : "");
+        (await evaluator.Authorize(BuildCtx())).IsError.Should().BeFalse();
     }
 }

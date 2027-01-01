@@ -103,21 +103,21 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
         var checks = new List<(string Route, HttpResponseMessage Response, string ExpectedAction, string ExpectedType, string ExpectedPath)>
         {
             ("GET /tenants", await _client.GetAsync("/tenants?page=1&perPage=10"),
-                "tenants:View", "app", "app"),
+                "tenants:List", "platform", "platform/root"),
             ("GET /tenants/{id}", await _client.GetAsync($"/tenants/{randomId}"),
-                "tenants:View", "tenant", $"tenant/{randomId:D}"),
+                "tenants:View", "tenant", $"tenants/tenant/{randomId:D}"),
             ("POST /tenants", await _client.PostAsJsonAsync("/tenants", new { name = "Blocked", subdomain = $"blk-{Guid.NewGuid():N}"[..16] }),
-                "tenants:Manage", "app", "app"),
+                "tenants:Manage", "platform", "platform/root"),
             ("PUT /tenants/{id}", await _client.PutAsJsonAsync($"/tenants/{randomId}", new { name = "Blocked" }),
-                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+                "tenants:Manage", "tenant", $"tenants/tenant/{randomId:D}"),
             ("PATCH /tenants/{id}/suspend", await _client.PatchAsync($"/tenants/{randomId}/suspend", content: null),
-                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+                "tenants:Manage", "tenant", $"tenants/tenant/{randomId:D}"),
             ("PATCH /tenants/{id}/activate", await _client.PatchAsync($"/tenants/{randomId}/activate", content: null),
-                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+                "tenants:Manage", "tenant", $"tenants/tenant/{randomId:D}"),
             ("PATCH /tenants/{id}/deactivate", await _client.PatchAsync($"/tenants/{randomId}/deactivate", content: null),
-                "tenants:Manage", "tenant", $"tenant/{randomId:D}"),
+                "tenants:Manage", "tenant", $"tenants/tenant/{randomId:D}"),
             ("DELETE /tenants/{id}", await _client.DeleteAsync($"/tenants/{randomId}"),
-                "tenants:Manage", "tenant", $"tenant/{randomId:D}")
+                "tenants:Manage", "tenant", $"tenants/tenant/{randomId:D}")
         };
 
         _factory.Evaluator.EvaluatedContexts.Should().HaveCount(checks.Count);
@@ -155,10 +155,7 @@ public sealed class TenantsPermissionTests : IClassFixture<TenantsSecurityApiFac
         dto.PrimaryColor.Should().Be("#2563eb");
 
         var listResponse = await _client.GetAsync($"/tenants?q={subdomain}&page=1&perPage=10");
-        listResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var paged = await listResponse.Content.ReadFromJsonAsync<PagedResult<TenantDto>>();
-        paged.Should().NotBeNull();
-        paged!.Items.Should().ContainSingle(t => t.Id == tenantId && t.PrimaryColor == "#2563eb");
+        listResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         // Mutations denied
         var createResponse = await _client.PostAsJsonAsync("/tenants", new { name = "New", subdomain = $"new-{Guid.NewGuid():N}"[..16] });

@@ -81,9 +81,9 @@ public class DashboardTests : BaseIntegrationTest
         SetTenant(academyB);
         await Client.PostAsJsonAsync("/courses/enroll", new EnrollInCourseRequest { StudentId = studentId, CourseId = courseB });
 
-        // Act: Fetch Dashboard (Usually dashboard would be tenant-neutral or filter by user, 
-        // but here the endpoint depends on StudentId and the provider might be bypassed for cross-tenant reading)
-        // Let's see how the Query is implemented.
+        // Act: Fetch Dashboard as the matching TenantUser (ADR-0017 D2.2 cross-Academy read preserved)
+        Client.DefaultRequestHeaders.Remove("X-Test-User-Id");
+        Client.DefaultRequestHeaders.Add("X-Test-User-Id", studentId.ToString());
         var response = await Client.GetAsync($"/courses/dashboard/{studentId}");
 
         // Assert

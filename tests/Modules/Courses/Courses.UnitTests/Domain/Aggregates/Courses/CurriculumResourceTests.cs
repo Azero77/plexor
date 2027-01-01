@@ -25,6 +25,22 @@ public class CurriculumResourceTests
     }
 
     [Fact]
+    public void DocumentCurriculumResource_Should_DefaultIsPublicAndIsPreviewToFalse()
+    {
+        var docId = Guid.NewGuid();
+        var docResource = new DocumentCurriculumResource(
+            Guid.NewGuid(), 0, "Private Notes", docId);
+
+        docResource.IsPublic.Should().BeFalse();
+        docResource.IsPreview.Should().BeFalse();
+
+        var created = DocumentCurriculumResource.Create(Guid.NewGuid(), 0, "Private Notes", docId);
+        created.IsError.Should().BeFalse();
+        created.Value.IsPublic.Should().BeFalse();
+        created.Value.IsPreview.Should().BeFalse();
+    }
+
+    [Fact]
     public void DocumentCurriculumResource_Should_FormatAndParseDocUri()
     {
         var docId = Guid.NewGuid();
@@ -54,16 +70,14 @@ public class CurriculumResourceTests
     }
 
     [Fact]
-    public void QuizCurriculumResource_Should_CheckPassingScore()
+    public void AssessmentCurriculumResource_Should_NotExposeHardcodedPassingScore_AndDefaultIsPreviewToFalse()
     {
         var assessmentId = Guid.NewGuid();
-        var resource = new AssessmentCurriculumResource(Guid.NewGuid(), 0, passingScore: 85, courseAssetId: assessmentId);
+        var resource = new AssessmentCurriculumResource(Guid.NewGuid(), 0, courseAssetId: assessmentId);
 
         resource.ResourceType.Should().Be(ResourceType.Assessment);
         resource.CourseAssetId.Should().Be(assessmentId);
-        resource.CanComplete(84).Should().BeFalse();
-        resource.CanComplete(85).Should().BeTrue();
-        resource.CanComplete(90).Should().BeTrue();
+        resource.IsPreview.Should().BeFalse();
     }
 
     [Fact]

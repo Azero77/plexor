@@ -80,6 +80,72 @@ public sealed class ProviderConfiguration : AggregateRoot
         return Result.Success;
     }
 
+    public ErrorOr<Success> UpdateDetails(
+        string? externalAccountId,
+        string? credentialSecretName,
+        string? webhookSecretName,
+        DateTime now)
+    {
+        if (externalAccountId is null && credentialSecretName is null && webhookSecretName is null)
+        {
+            return Error.Validation(
+                "ProviderAccount.NoChanges",
+                "At least one field (externalAccountId, credentialSecretName, or webhookSecretName) must be provided.");
+        }
+
+        var nextExternalAccountId = ExternalAccountId;
+        var nextCredentialSecretName = CredentialSecretName;
+        var nextWebhookSecretName = WebhookSecretName;
+
+        if (externalAccountId is not null)
+        {
+            var trimmed = externalAccountId.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 255)
+            {
+                return Error.Validation(
+                    "ProviderAccount.Identity",
+                    "ExternalAccountId must be between 1 and 255 characters.");
+            }
+            if (!string.Equals(trimmed, ExternalAccountId, StringComparison.Ordinal))
+            {
+                return Error.Conflict(
+                    "ProviderAccount.IdentityImmutable",
+                    "ExternalAccountId is immutable and cannot be changed on an existing Provider Account.");
+            }
+        }
+
+        if (credentialSecretName is not null)
+        {
+            var trimmed = credentialSecretName.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 255)
+            {
+                return Error.Validation(
+                    "ProviderAccount.SecretReference",
+                    "CredentialSecretName must be a non-empty secret name of at most 255 characters; secret values are not accepted.");
+            }
+            nextCredentialSecretName = trimmed;
+        }
+
+        if (webhookSecretName is not null)
+        {
+            var trimmed = webhookSecretName.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 255)
+            {
+                return Error.Validation(
+                    "ProviderAccount.SecretReference",
+                    "WebhookSecretName must be a non-empty secret name of at most 255 characters; secret values are not accepted.");
+            }
+            nextWebhookSecretName = trimmed;
+        }
+
+        ExternalAccountId = nextExternalAccountId;
+        CredentialSecretName = nextCredentialSecretName;
+        WebhookSecretName = nextWebhookSecretName;
+        UpdatedAt = now;
+        AddDomainEvent(new ProviderAccountUpdatedDomainEvent(Id, now));
+        return Result.Success;
+    }
+
     public ErrorOr<ProviderCurrencyRoute> ConfigureCurrencyRoute(Guid routeId, string integrationCurrency,
         string settlementCurrency, PresentmentMode presentmentMode, bool enabled, short shortHoldDays,
         decimal reserveRate, short disputeHoldDays, bool requiresDailyReconciliation, bool adapterSupportsRoute,
@@ -187,6 +253,12 @@ public sealed record ProviderAccountConfiguredDomainEvent(Guid ProviderAccountId
 
 public sealed record ProviderAccountStatusChangedDomainEvent(Guid ProviderAccountId, ProviderAccountStatus Status,
     DateTime OccurredAt) : IDomainEvent
+{
+    public Guid Id { get; } = Guid.NewGuid();
+    public DateTime OccuredOn => OccurredAt;
+}
+
+public sealed record ProviderAccountUpdatedDomainEvent(Guid ProviderAccountId, DateTime OccurredAt) : IDomainEvent
 {
     public Guid Id { get; } = Guid.NewGuid();
     public DateTime OccuredOn => OccurredAt;

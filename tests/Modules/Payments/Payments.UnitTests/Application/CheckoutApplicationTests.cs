@@ -223,7 +223,7 @@ public sealed class CheckoutApplicationTests
             var now = DateTime.UtcNow;
             Clock = new FakeClock(now);
             Product = AlphaZero.Modules.Payments.Domain.Catalog.Product.Create(Guid.NewGuid(), Guid.NewGuid(),
-                itemType, Guid.NewGuid(), Guid.NewGuid(), "az:course:tenant:course/id/plan/id", "Plan",
+                itemType, Guid.NewGuid(), Guid.NewGuid(), "az:course:tenant:courses/course/id/plan/id", "Plan",
                 SourceAvailability.Available, 1, now).Value;
             Price = AlphaZero.Modules.Payments.Domain.Catalog.Price.Create(Guid.NewGuid(), Product.TenantId,
                 Product.Id, Money.Create(20m, currency).Value, Guid.NewGuid(), now).Value;

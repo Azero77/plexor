@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PROTOTYPE — AlphaZero Authorization Flow</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #dfe3e8;
+      --text: #1c2430;
+      --muted: #5a6676;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --ok-bg: #ecfdf5;
+      --ok-text: #065f46;
+      --ok-border: #a7f3d0;
+      --err-bg: #fef2f2;
+      --err-text: #991b1b;
+      --err-border: #fecaca;
+      --warn-bg: #fffbeb;
+      --warn-text: #92400e;
+      --warn-border: #fde68a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    .badge-proto {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--warn-text);
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      letter-spacing: -0.02em;
+    }
+
+    .question {
+      margin: 0 0 24px;
+      color: var(--muted);
+      max-width: 820px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* State summary grid */
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .metric {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #fafbfc;
+    }
+
+    .metric-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-size: 15px;
+      font-weight: 600;
+      font-family: var(--mono);
+      word-break: break-word;
+    }
+
+    .status-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+    }
+    .status-ok { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+    .status-err { background: var(--err-bg); color: var(--err-text); border-color: var(--err-border); }
+    .status-warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
+    .status-idle { background: #eef1f5; color: var(--muted); border-color: var(--border); }
+
+    .detail-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 720px) {
+      .detail-row { grid-template-columns: 1fr; }
+    }
+
+    .trace {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+    .trace li {
+      padding: 7px 10px;
+      border-left: 3px solid var(--border);
+      margin-bottom: 6px;
+      background: #fafbfc;
+      border-radius: 0 6px 6px 0;
+      font-size: 13px;
+    }
+    .trace li.layer-pass { border-left-color: #10b981; }
+    .trace li.layer-deny { border-left-color: #ef4444; }
+    .trace li.layer-info { border-left-color: var(--accent); }
+    .trace li.layer-warn { border-left-color: #f59e0b; }
+
+    .trace-layer {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--muted);
+      display: block;
+    }
+
+    .world-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .world-table th, .world-table td {
+      text-align: left;
+      padding: 6px 8px;
+      border-bottom: 1px solid #edf0f3;
+    }
+    .world-table th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .changed-row {
+      background: var(--accent-soft);
+    }
+
+    /* Controls */
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    select {
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+    }
+
+    .toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      align-items: center;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      background: #fafbfc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #f3f5f8; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: #1e40af; }
+    button.step-btn {
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      font-weight: 500;
+    }
+    button.step-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    button.step-btn.done {
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .step-num {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: #e5e7eb;
+      color: #374151;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    button.step-btn.active .step-num { background: var(--accent); color: #fff; }
+    button.step-btn.done .step-num { background: #10b981; color: #fff; }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .tab {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #f3f5f8;
+      border: 1px solid transparent;
+      color: var(--muted);
+    }
+    .tab.active {
+      background: var(--accent-soft);
+      border-color: #bfdbfe;
+      color: var(--accent);
+    }
+    .scenario-desc {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .note-box {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      margin-top: 10px;
+    }
+    .history-log {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      max-height: 150px;
+      overflow-y: auto;
+      border-top: 1px solid #edf0f3;
+      padding-top: 8px;
+      margin-top: 12px;
+    }
+    .history-log div { padding: 2px 0; }
+    .response-preview {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      margin-top: 8px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <span class="badge-proto">Throwaway Prototype · In-Memory Only</span>
+    <h1>AlphaZero Authorization Flow Explorer</h1>
+    <p class="question">
+      <strong>Question being tested:</strong> Does splitting authorization into
+      (1) static pre-handler <code>AccessControl</code> / <code>AccessControlAny</code>,
+      (2) a single-read <code>QueryAuthorizationBehavior</code> (fast-accept staff, else run query once and check owner selector + 404 policy),
+      (3) in-command checks before mutating, and
+      (4) SQL filtering for lists cover all 9 authorization edge cases cleanly—with zero double reads, zero unauthorized mutations, no 404 oracles, and no handler <code>Testing:BypassIAM</code> checks?
+    </p>
+
+    <!-- 1. CURRENT STATE -->
+    <section class="card">
+      <div class="card-title">
+        <span>Current Request Outcome &amp; Pipeline State</span>
+        <button id="btn-reset-top" type="button">Reset In-Memory Data</button>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">HTTP Result</div>
+          <div class="metric-value" id="m-status"><span class="status-pill status-idle">Ready</span></div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Matched Rule / Permission</div>
+          <div class="metric-value" id="m-perm">—</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">DB Reads</div>
+          <div class="metric-value" id="m-reads">0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">DB Mutated?</div>
+          <div class="metric-value" id="m-mutated">No</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Secrets Exposed?</div>
+          <div class="metric-value" id="m-secrets">No</div>
+        </div>
+      </div>
+
+      <div class="detail-row">
+        <div>
+          <div class="metric-label" style="margin-bottom:6px;">Execution Trace (layer by layer)</div>
+          <ul class="trace" id="trace-list">
+            <li class="layer-info">Pick a scenario tab below or use Free Play to run a request.</li>
+          </ul>
+          <div id="response-wrap" style="display:none;">
+            <div class="metric-label" style="margin-top:10px;">Returned Payload</div>
+            <div class="response-preview" id="response-preview"></div>
+          </div>
+        </div>
+        <div>
+          <div class="metric-label" style="margin-bottom:6px;">In-Memory Domain Records (live)</div>
+          <table class="world-table" id="world-table"></table>
+          <div class="history-log" id="history-log"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. GUIDED WALKTHROUGHS -->
+    <section class="card">
+      <div class="card-title">
+        <span>Guided Walkthroughs (Awkward Cases)</span>
+        <span style="font-weight:500; text-transform:none; letter-spacing:0;">Clicking a tab resets state to that scenario</span>
+      </div>
+      <div class="tabs" id="scenario-tabs"></div>
+      <p class="scenario-desc" id="scenario-desc"></p>
+      <div id="scenario-steps"></div>
+      <div class="note-box" id="scenario-watch"></div>
+    </section>
+
+    <!-- 3. FREE PLAY -->
+    <section class="card">
+      <div class="card-title"><span>Free Play (Mix Any Caller, Endpoint, Target &amp; Policy Toggle)</span></div>
+      <div class="controls-grid">
+        <label class="field">
+          Caller Identity
+          <select id="fp-caller"></select>
+        </label>
+        <label class="field">
+          Endpoint / Operation
+          <select id="fp-endpoint"></select>
+        </label>
+        <label class="field">
+          Target Resource / Input
+          <select id="fp-target"></select>
+        </label>
+      </div>
+      <div class="toggles">
+        <label class="toggle">
+          <input type="checkbox" id="opt-prehandler-iam" checked />
+          Pre-handler IAM active (<code>IAMPreprocessor</code>; uncheck for <code>IAMDevPreprocessor</code>)
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="opt-grant-complete" checked />
+          Seed <code>enrollments:Complete</code> on TenantAdmin / CourseManager
+        </label>
+        <label class="toggle">
+          404 policy (queries):
+          <select id="opt-notfound-policy" style="padding:4px 8px;">
+            <option value="MaskAsForbidden">MaskAsForbidden (403 — no oracle)</option>
+            <option value="MaskAsNotFound">MaskAsNotFound (404 — like GetCourseView)</option>
+            <option value="PassThroughNotFound">PassThroughNotFound (404 if missing)</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="btn-run-fp" type="button" class="primary">Run Request</button>
+        <button id="btn-reset-fp" type="button">Reset Data &amp; Log</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- PURE PORTABLE AUTHORIZATION LOGIC MODULE (No DOM, no document, no UI)  -->
+  <!-- ====================================================================== -->
+  <script id="auth-model">
+    (function (global) {
+      "use strict";
+
+      const TENANT_A = "tenant-a";
+      const TENANT_B = "tenant-b";
+
+      const CALLERS = {
+        anon: { id: "anon", label: "Anonymous (unauthenticated)", authMethod: "None", tenantId: null, role: "Anonymous", scope: null, permissions: [] },
+        alice: { id: "user-alice", label: "Alice — Student (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "Student", scope: TENANT_A, permissions: ["courses:Enroll", "assessments:Submit", "subjects:List", "subjects:View"] },
+        bob: { id: "user-bob", label: "Bob — Student (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "Student", scope: TENANT_A, permissions: ["courses:Enroll", "assessments:Submit", "subjects:List", "subjects:View"] },
+        teacherA: { id: "user-teacher-a", label: "Dr. Sam — Teacher (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "Teacher", scope: "course-1", permissions: ["courses:View", "courses:Edit", "enrollments:List", "enrollments:View", "assessments:ViewSubmissions", "documents:View"] },
+        tenantAdminA: { id: "user-tadmin-a", label: "Maya — TenantAdmin (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "TenantAdmin", scope: TENANT_A, permissions: ["tenants:View", "courses:View", "enrollments:List", "enrollments:View", "enrollments:Manage", "payments:ViewAnalytics", "library:Audit", "documents:View"] },
+        courseMgrA: { id: "user-cmgr-a", label: "Leo — TenantCourseManager (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "TenantCourseManager", scope: TENANT_A, permissions: ["courses:View", "courses:Edit", "courses:Approve", "enrollments:Manage", "assessments:ViewSubmissions", "documents:*", "video:*"] },
+        libWorkerL1: { id: "user-lwork-l1", label: "Omar — LibraryWorker (Library L1 only)", authMethod: "TenantUser", tenantId: TENANT_A, role: "LibraryWorker", scope: "lib-1", permissions: ["library:SellCodes"] },
+        libManagerA: { id: "user-lmgr-a", label: "Nadia — LibraryManager (Tenant A)", authMethod: "TenantUser", tenantId: TENANT_A, role: "LibraryManager", scope: TENANT_A, permissions: ["library:*", "courses:View"] },
+        finance: { id: "user-finance", label: "Pat — PlatformFinance (Global)", authMethod: "Principal", tenantId: null, role: "PlatformFinance", scope: "*", permissions: ["payments:IssueRefund", "payments:OpenReview", "payments:RecordSettlement", "payments:AdjustLedger", "payments:ViewPlatformAnalytics"] },
+        superAdmin: { id: "user-super", label: "Root — SuperAdmin (Global)", authMethod: "Principal", tenantId: null, role: "SuperAdmin", scope: "*", permissions: ["*"] },
+        teacherB: { id: "user-teacher-b", label: "Eve — Teacher (Tenant B, cross-tenant)", authMethod: "TenantUser", tenantId: TENANT_B, role: "Teacher", scope: "course-b1", permissions: ["courses:View", "enrollments:List", "enrollments:View", "assessments:ViewSubmissions", "documents:View"] }
+      };
+
+      function createInitialWorld() {
+        return {
+          submissions: {
+            "sub-1": { id: "sub-1", label: "Submission S1 (Alice, Assessment A1)", tenantId: TENANT_A, assessmentId: "ass-1", studentId: "user-alice", grade: "Pending" }
+          },
+          enrollments: {
+            "enr-1": { id: "enr-1", label: "Enrollment E1 (Alice, Course C1)", tenantId: TENANT_A, courseId: "course-1", studentId: "user-alice", status: "Active", completedBits: 1 }
+          },
+          documents: {
+            "doc-pub": { id: "doc-pub", label: "Public Brochure (IsPublic = true)", tenantId: TENANT_A, isPublic: true, courseId: null },
+            "doc-priv": { id: "doc-priv", label: "Lesson PDF (IsPublic = false, Course C1)", tenantId: TENANT_A, isPublic: false, courseId: "course-1" }
+          },
+          courses: {
+            "course-pub": { id: "course-pub", label: "Published Course", tenantId: TENANT_A, status: "Published" },
+            "course-draft": { id: "course-draft", label: "Draft Course", tenantId: TENANT_A, status: "Draft" }
+          },
+          batches: {
+            "batch-l1": { id: "batch-l1", label: "Batch B1 (Bound to Library L1)", tenantId: TENANT_A, libraryId: "lib-1", status: "Active", voided: 0 },
+            "batch-null": { id: "batch-null", label: "Batch B2 (Unassigned, LibraryId = null)", tenantId: TENANT_A, libraryId: null, status: "Active", voided: 0 }
+          },
+          accessCodes: {
+            "code-l1": { id: "code-l1", label: "Code C1 (Owned by Library L1)", tenantId: TENANT_A, libraryId: "lib-1", status: "Distributed" },
+            "code-null": { id: "code-null", label: "Code C2 (Unassigned, LibraryId = null)", tenantId: TENANT_A, libraryId: null, status: "Distributed" }
+          },
+          reviewCasesCount: 0,
+          activeEnrollmentsByCourse: {
+            "course-1": ["user-alice"]
+          }
+        };
+      }
+
+      const ENDPOINTS = {
+        getSubmission: {
+          id: "getSubmission",
+          label: "GET /assessments/submissions/{id} (QueryAuthBehavior)",
+          targets: [
+            { value: "sub-1", label: "Submission S1 (Alice, Assessment A1)" },
+            { value: "MISSING", label: "Non-existent Submission ID" }
+          ]
+        },
+        completeItem: {
+          id: "completeItem",
+          label: "POST /courses/enrollments/{id}/complete (In-Command)",
+          targets: [
+            { value: "enr-1", label: "Enrollment E1 (Alice, Course C1)" },
+            { value: "MISSING", label: "Non-existent Enrollment ID" }
+          ]
+        },
+        getEnrollmentAudit: {
+          id: "getEnrollmentAudit",
+          label: "GET /courses/enrollments/{id}/audit (QueryAuthBehavior)",
+          targets: [
+            { value: "enr-1", label: "Enrollment E1 (Alice, Course C1)" },
+            { value: "MISSING", label: "Non-existent Enrollment ID" }
+          ]
+        },
+        getDocumentUrl: {
+          id: "getDocumentUrl",
+          label: "GET /documents/{id}/download-url (Public flag + docs:View)",
+          targets: [
+            { value: "doc-pub", label: "Public Brochure (IsPublic = true)" },
+            { value: "doc-priv", label: "Lesson PDF (IsPublic = false, Course C1)" },
+            { value: "MISSING", label: "Non-existent Document ID" }
+          ]
+        },
+        getCourseView: {
+          id: "getCourseView",
+          label: "GET /courses/{id}/view (Published or courses:View)",
+          targets: [
+            { value: "course-pub", label: "Published Course" },
+            { value: "course-draft", label: "Draft Course" },
+            { value: "MISSING", label: "Non-existent Course ID" }
+          ]
+        },
+        voidBatch: {
+          id: "voidBatch",
+          label: "POST /library/batches/{id}/void (In-Command + null fallback)",
+          targets: [
+            { value: "batch-l1", label: "Batch B1 (Bound to Library L1)" },
+            { value: "batch-null", label: "Batch B2 (Unassigned, LibraryId = null)" },
+            { value: "MISSING", label: "Non-existent Batch ID" }
+          ]
+        },
+        sellCode: {
+          id: "sellCode",
+          label: "POST /library/codes/sell (In-Command + null fallback)",
+          targets: [
+            { value: "code-l1", label: "Code C1 (Owned by Library L1)" },
+            { value: "code-null", label: "Code C2 (Unassigned, LibraryId = null)" }
+          ]
+        },
+        listEnrollments: {
+          id: "listEnrollments",
+          label: "GET /courses/enrollments (SQL self-filter vs staff)",
+          targets: [
+            { value: "self", label: "Self (StudentId = null)" },
+            { value: "user-alice", label: "StudentId = Alice" },
+            { value: "user-bob", label: "StudentId = Bob" }
+          ]
+        },
+        providerDirectory: {
+          id: "providerDirectory",
+          label: "GET /payments/provider-accounts/directory (AccessControlAny)",
+          targets: [
+            { value: "tenant-a", label: "Header Tenant = Tenant A" }
+          ]
+        },
+        openReview: {
+          id: "openReview",
+          label: "POST /payments/review-cases (Dynamic AccessControlAny)",
+          targets: [
+            { value: "Standard", label: "Type = Standard (OpenReview only)" },
+            { value: "ManualCorrection", label: "Type = ManualCorrection (OpenReview OR AdjustLedger)" }
+          ]
+        }
+      };
+
+      function actionMatches(required, granted) {
+        if (granted === "*" || granted === "*:*") return true;
+        if (granted.toLowerCase() === required.toLowerCase()) return true;
+        const [rs, ra] = required.split(":");
+        const [gs, ga] = granted.split(":");
+        if (!ra || !ga) return false;
+        const sOk = gs === "*" || gs.toLowerCase() === rs.toLowerCase();
+        const aOk = ga === "*" || ga.toLowerCase() === ra.toLowerCase();
+        return sOk && aOk;
+      }
+
+      function scopeMatches(callerScope, targetTenantId, targetResource) {
+        if (!callerScope) return false;
+        if (callerScope === "*") return true;
+        if (callerScope === targetTenantId) return true;
+        return callerScope === targetResource;
+      }
+
+      function hasPermission(caller, action, targetTenantId, targetResource, opts) {
+        if (!caller || caller.authMethod === "None") return false;
+        if (targetTenantId && targetTenantId !== "*" && caller.tenantId && caller.tenantId !== targetTenantId) {
+          return false; // cross-tenant isolation
+        }
+        const effectivePerms = caller.permissions.slice();
+        if (opts && opts.grantComplete && (caller.role === "TenantAdmin" || caller.role === "TenantCourseManager")) {
+          effectivePerms.push("enrollments:Complete");
+        }
+        if (!effectivePerms.some(p => actionMatches(action, p))) return false;
+        return scopeMatches(caller.scope, targetTenantId, targetResource);
+      }
+
+      function authorizeAny(caller, requirements, opts) {
+        for (const req of requirements) {
+          if (hasPermission(caller, req.permission, req.tenantId, req.resource, opts)) {
+            return { allowed: true, matchedPermission: req.permission, matchedResource: req.resource };
+          }
+        }
+        return { allowed: false, matchedPermission: null, matchedResource: null };
+      }
+
+      function executeRequest(world, req, opts) {
+        const caller = CALLERS[req.callerId];
+        const nextWorld = JSON.parse(JSON.stringify(world));
+        const trace = [];
+        let dbReads = 0;
+        let mutated = false;
+        let secretsExposed = false;
+        let changedKey = null;
+
+        const out = (status, matchedRule, payload) => ({
+          world: nextWorld,
+          status,
+          matchedRule: matchedRule || "None",
+          dbReads,
+          mutated,
+          secretsExposed,
+          changedKey,
+          trace,
+          payload: payload || null
+        });
+
+        const requireAuth = () => {
+          if (caller.authMethod === "None") {
+            trace.push({ layer: "Pre-handler (AuthN)", kind: "deny", text: "Rejected unauthenticated caller with 401 before touching the database." });
+            return false;
+          }
+          return true;
+        };
+
+        const runStaticPrehandler = (requirements) => {
+          if (!opts.prehandlerIam) {
+            trace.push({ layer: "Pre-handler (IAMDevPreprocessor)", kind: "warn", text: "Pre-handler IAM skipped (Dev/Testing bypass active only in Program.cs). Handler/command checks still run!" });
+            return { allowed: true, matchedPermission: "IAMDevPreprocessor (skipped)", skipped: true };
+          }
+          if (!requireAuth()) return { allowed: false, unauth: true };
+          const decision = authorizeAny(caller, requirements, opts);
+          if (!decision.allowed) {
+            const list = requirements.map(r => `${r.permission} on ${r.resource}`).join(" OR ");
+            trace.push({ layer: "Pre-handler (IAMPreprocessor)", kind: "deny", text: `Denied: caller lacks ${list}. Zero DB reads.` });
+            return { allowed: false };
+          }
+          trace.push({ layer: "Pre-handler (IAMPreprocessor)", kind: "pass", text: `Allowed via ${decision.matchedPermission} on ${decision.matchedResource}. MatchedPermission stashed in HttpContext.Items.` });
+          return decision;
+        };
+
+        switch (req.endpoint) {
+          case "getSubmission": {
+            if (!requireAuth()) return out(401, "None");
+            // QueryAuthorizationBehavior: staff fast-accept -> else load once -> owner selector
+            trace.push({ layer: "QueryAuthorizationBehavior", kind: "info", text: "Step 1: Check staff permission assessments:ViewSubmissions on tenant-a / submission before querying." });
+            const fastAllow = hasPermission(caller, "assessments:ViewSubmissions", TENANT_A, req.target, opts);
+            if (fastAllow) {
+              dbReads++;
+              const row = nextWorld.submissions[req.target];
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: "Fast-accepted staff permission. Ran query handler once." });
+              if (!row) return out(404, "assessments:ViewSubmissions", { error: "Submission.NotFound" });
+              return out(200, "assessments:ViewSubmissions", row);
+            }
+
+            dbReads++;
+            const row = nextWorld.submissions[req.target];
+            trace.push({ layer: "QueryAuthorizationBehavior", kind: "info", text: "Step 2: Staff check failed -> ran query handler ONCE (no double read)." });
+
+            if (!row) {
+              if (opts.notFoundPolicy === "PassThroughNotFound") {
+                trace.push({ layer: "QueryAuthorizationBehavior", kind: "warn", text: "ID missing. PassThroughNotFound leaks existence (404 vs 403)." });
+                return out(404, "None (PassThroughNotFound)", { error: "Submission.NotFound" });
+              }
+              if (opts.notFoundPolicy === "MaskAsNotFound") {
+                trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: "ID missing. Masked as 404 (matches unauthorized behavior)." });
+                return out(404, "None (MaskAsNotFound)", { error: "Submission.NotFound" });
+              }
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: "ID missing. Masked as 403 Forbidden (zero 404 oracle)." });
+              return out(403, "None (MaskAsForbidden)", { error: "Access.Denied" });
+            }
+
+            // Cross-tenant check
+            if (caller.tenantId && caller.tenantId !== row.tenantId) {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: "Cross-tenant caller denied. Response discarded." });
+              return out(403, "None (Cross-tenant)");
+            }
+
+            // Check staff on parent assessment ARN from loaded row
+            if (hasPermission(caller, "assessments:ViewSubmissions", row.tenantId, "course-1", opts)) {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: `Authorized staff via parent scope on loaded submission (${row.assessmentId}).` });
+              return out(200, "assessments:ViewSubmissions (parent)", row);
+            }
+
+            // Owner selector
+            if (caller.authMethod === "TenantUser" && row.studentId === caller.id) {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: "Owner selector matched (submission.StudentId == caller.Id). Returned 200." });
+              return out(200, "Owner selector (StudentId == caller.Id)", row);
+            }
+
+            const status = opts.notFoundPolicy === "MaskAsNotFound" ? 404 : 403;
+            trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: `Owner selector failed (not owner, no staff permission). Response discarded -> ${status}.` });
+            return out(status, "None", { error: status === 404 ? "Submission.NotFound" : "Access.Denied" });
+          }
+
+          case "completeItem": {
+            if (!requireAuth()) return out(401, "None");
+            dbReads++;
+            const enr = nextWorld.enrollments[req.target];
+            trace.push({ layer: "Command Handler (Load)", kind: "info", text: "Loaded enrollment ONCE inside command body before any mutation." });
+            if (!enr) {
+              trace.push({ layer: "Command Handler", kind: "warn", text: "Enrollment missing. Returning 404 (no mutation)." });
+              return out(404, "None", { error: "Enrollment.NotFound" });
+            }
+            if (caller.tenantId && caller.tenantId !== enr.tenantId) {
+              trace.push({ layer: "ResourceAuthorizationService", kind: "deny", text: "Cross-tenant caller denied BEFORE mutation." });
+              return out(403, "None (Cross-tenant)");
+            }
+            const isOwner = caller.authMethod === "TenantUser" && enr.studentId === caller.id;
+            const isStaff = hasPermission(caller, "enrollments:Complete", enr.tenantId, enr.courseId, opts);
+            if (!isOwner && !isStaff) {
+              const hint = (!opts.grantComplete && (caller.role === "TenantAdmin" || caller.role === "TenantCourseManager"))
+                ? " (Policy gap: enrollments:Complete is NOT seeded on non-SuperAdmin roles!)"
+                : "";
+              trace.push({ layer: "ResourceAuthorizationService", kind: "deny", text: `Denied before mutation: caller is not owner and lacks enrollments:Complete on ${enr.courseId}.${hint}` });
+              return out(403, "None");
+            }
+            enr.completedBits += 1;
+            mutated = true;
+            changedKey = enr.id;
+            const rule = isOwner ? "Owner (enrollment.StudentId == caller.Id)" : `enrollments:Complete on ${enr.courseId}`;
+            trace.push({ layer: "ResourceAuthorizationService", kind: "pass", text: `Allowed via ${rule}.` });
+            trace.push({ layer: "Command Handler (Mutate)", kind: "pass", text: `Updated completedBits to ${enr.completedBits}.` });
+            return out(204, rule);
+          }
+
+          case "getEnrollmentAudit": {
+            if (!requireAuth()) return out(401, "None");
+            dbReads++;
+            const enr = nextWorld.enrollments[req.target];
+            const targetScope = enr ? enr.courseId : TENANT_A;
+            const allowed = hasPermission(caller, "enrollments:View", TENANT_A, targetScope, opts);
+            if (!allowed) {
+              const code = opts.notFoundPolicy === "MaskAsNotFound" ? 404 : (!enr && opts.notFoundPolicy === "PassThroughNotFound" ? 404 : 403);
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: `Staff-only audit check failed on ${targetScope}. Returned ${code}.` });
+              return out(code, "None");
+            }
+            if (!enr) {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "warn", text: "Authorized staff requested missing enrollment -> 404." });
+              return out(404, "enrollments:View (tenant)");
+            }
+            trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: `Allowed staff via enrollments:View on ${enr.courseId}.` });
+            return out(200, `enrollments:View on ${enr.courseId}`, { audit: ["Created", "Activated"] });
+          }
+
+          case "getDocumentUrl": {
+            dbReads++;
+            const doc = nextWorld.documents[req.target];
+            trace.push({ layer: "Endpoint (AllowAnonymous)", kind: "info", text: "Loaded document access info ONCE to check IsPublic flag." });
+            if (!doc) {
+              return out(404, "None", { error: "Document.NotFound" });
+            }
+            if (doc.isPublic) {
+              trace.push({ layer: "Domain Visibility", kind: "pass", text: "IsPublic = true -> returned public CDN URL without requiring auth." });
+              return out(200, "IsPublic = true", { url: "https://cdn.example/public/" + doc.id });
+            }
+            if (caller.authMethod === "None") {
+              trace.push({ layer: "Private Document Gate", kind: "deny", text: "IsPublic = false and caller anonymous -> 401 Unauthorized." });
+              return out(401, "None");
+            }
+            if (caller.tenantId && caller.tenantId !== doc.tenantId) {
+              trace.push({ layer: "Private Document Gate", kind: "deny", text: "Cross-tenant mismatch -> masked 404." });
+              return out(404, "None (Cross-tenant)");
+            }
+            if (hasPermission(caller, "documents:View", doc.tenantId, doc.courseId || doc.id, opts)) {
+              trace.push({ layer: "ResourceAuthorizationService", kind: "pass", text: "Allowed via documents:View (content:read collapsed into documents:View)." });
+              return out(200, "documents:View", { url: "https://signed.example/" + doc.id });
+            }
+            const enrolled = (nextWorld.activeEnrollmentsByCourse[doc.courseId] || []).includes(caller.id);
+            if (enrolled) {
+              trace.push({ layer: "Enrollment Check", kind: "pass", text: `No staff permission; caller has active enrollment in ${doc.courseId} -> 200.` });
+              return out(200, "Active enrollment", { url: "https://signed.example/" + doc.id });
+            }
+            trace.push({ layer: "Private Document Gate", kind: "deny", text: "Caller lacks documents:View and has no active enrollment -> 403." });
+            return out(403, "None");
+          }
+
+          case "getCourseView": {
+            dbReads++;
+            const course = nextWorld.courses[req.target];
+            if (course && course.status === "Published") {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: "Status == Published -> open to everyone." });
+              return out(200, "Published", course);
+            }
+            if (course && hasPermission(caller, "courses:View", course.tenantId, course.id, opts)) {
+              trace.push({ layer: "QueryAuthorizationBehavior", kind: "pass", text: "Draft course allowed via courses:View." });
+              return out(200, "courses:View", course);
+            }
+            trace.push({ layer: "QueryAuthorizationBehavior", kind: "deny", text: "Missing or unauthorized unpublished course -> always masked as 404 (no oracle)." });
+            return out(404, "None (MaskAsNotFound)", { error: "Course.NotFound" });
+          }
+
+          case "voidBatch": {
+            if (!requireAuth()) return out(401, "None");
+            dbReads++;
+            const batch = nextWorld.batches[req.target];
+            trace.push({ layer: "Command Handler (Lock & Load)", kind: "info", text: "Loaded batch ONCE inside command handler before voiding." });
+            if (!batch) {
+              return out(404, "None", { error: "Batch.NotFound" });
+            }
+            const targetArn = batch.libraryId ? batch.libraryId : batch.tenantId;
+            const label = batch.libraryId ? `library:ManageInventory on ${batch.libraryId}` : `library:ManageInventory on ${batch.tenantId} (unassigned fallback)`;
+            if (!hasPermission(caller, "library:ManageInventory", batch.tenantId, targetArn, opts)) {
+              trace.push({ layer: "ResourceAuthorizationService", kind: "deny", text: `Denied before mutation: caller lacks ${label}. (Old bug skipped auth entirely when LibraryId was null!)` });
+              return out(403, "None");
+            }
+            batch.status = "Voided";
+            batch.voided += 1;
+            mutated = true;
+            changedKey = batch.id;
+            trace.push({ layer: "ResourceAuthorizationService", kind: "pass", text: `Allowed via ${label}.` });
+            trace.push({ layer: "Command Handler (Mutate)", kind: "pass", text: "Batch voided atomically." });
+            return out(204, label);
+          }
+
+          case "sellCode": {
+            if (!requireAuth()) return out(401, "None");
+            dbReads++;
+            const code = nextWorld.accessCodes[req.target];
+            const targetArn = code.libraryId ? code.libraryId : code.tenantId;
+            const label = code.libraryId ? `library:SellCodes on ${code.libraryId}` : `library:SellCodes on ${code.tenantId} (unassigned admin code)`;
+            if (!hasPermission(caller, "library:SellCodes", code.tenantId, targetArn, opts)) {
+              trace.push({ layer: "ResourceAuthorizationService", kind: "deny", text: `Denied before mutation: caller lacks ${label}.` });
+              return out(403, "None");
+            }
+            code.status = "Sold";
+            mutated = true;
+            changedKey = code.id;
+            trace.push({ layer: "ResourceAuthorizationService", kind: "pass", text: `Allowed via ${label}.` });
+            return out(200, label, code);
+          }
+
+          case "listEnrollments": {
+            if (!requireAuth()) return out(401, "None");
+            const isSelf = caller.authMethod === "TenantUser" && (req.target === "self" || req.target === caller.id);
+            if (isSelf) {
+              dbReads++;
+              trace.push({ layer: "SQL Query Predicate", kind: "pass", text: `Self-list pushed down to SQL: WHERE StudentId = ${caller.id} AND TenantId = ${caller.tenantId}.` });
+              const rows = Object.values(nextWorld.enrollments).filter(e => e.studentId === caller.id);
+              return out(200, "SQL self-filter", { items: rows });
+            }
+            if (!hasPermission(caller, "enrollments:List", TENANT_A, TENANT_A, opts)) {
+              trace.push({ layer: "IAM Check", kind: "deny", text: "Listing another student requires enrollments:List on tenant-a. Zero DB reads." });
+              return out(403, "None");
+            }
+            dbReads++;
+            const rows = Object.values(nextWorld.enrollments).filter(e => e.studentId === req.target);
+            trace.push({ layer: "IAM Check + SQL", kind: "pass", text: `Allowed staff via enrollments:List on tenant-a. Queried WHERE StudentId = ${req.target}.` });
+            return out(200, "enrollments:List on tenant-a", { items: rows });
+          }
+
+          case "providerDirectory": {
+            const reqs = [
+              { permission: "payments:ManageProviders", tenantId: "*", resource: "app" },
+              { permission: "payments:ManageAcademySettings", tenantId: "*", resource: "app" },
+              { permission: "payments:ViewPlatformAnalytics", tenantId: "*", resource: "app" },
+              { permission: "payments:OpenReview", tenantId: "*", resource: "app" },
+              { permission: "payments:RecordSettlement", tenantId: "*", resource: "app" },
+              { permission: "payments:AdjustLedger", tenantId: "*", resource: "app" },
+              { permission: "payments:ViewAnalytics", tenantId: TENANT_A, resource: TENANT_A }
+            ];
+            const decision = runStaticPrehandler(reqs);
+            if (!decision.allowed) return out(decision.unauth ? 401 : 403, "None");
+            dbReads++;
+            secretsExposed = decision.matchedPermission === "payments:ManageProviders";
+            trace.push({ layer: "Endpoint Handler", kind: secretsExposed ? "warn" : "pass", text: `Read MatchedPermission = "${decision.matchedPermission}". Secret names included: ${secretsExposed ? "YES" : "NO (safe default even in Dev bypass)"}.` });
+            return out(200, decision.matchedPermission, { includeSecretNames: secretsExposed, providers: ["Stripe"] });
+          }
+
+          case "openReview": {
+            const reqs = [{ permission: "payments:OpenReview", tenantId: "*", resource: "app" }];
+            if (req.target === "ManualCorrection") {
+              reqs.push({ permission: "payments:AdjustLedger", tenantId: "*", resource: "app" });
+            }
+            const decision = runStaticPrehandler(reqs);
+            if (!decision.allowed) return out(decision.unauth ? 401 : 403, "None");
+            nextWorld.reviewCasesCount += 1;
+            mutated = true;
+            trace.push({ layer: "Endpoint Handler", kind: "pass", text: `Opened review case #${nextWorld.reviewCasesCount} (Type = ${req.target}).` });
+            return out(201, decision.matchedPermission, { caseNumber: nextWorld.reviewCasesCount, type: req.target });
+          }
+
+          default:
+            return out(400, "Unknown endpoint");
+        }
+      }
+
+      const SCENARIOS = [
+        {
+          id: "submission",
+          title: "1. Owner vs Staff (1 Read)",
+          desc: "Walk through GetSubmissionById using QueryAuthorizationBehavior. Watch DB Reads stay at 1 and unauthorized responses get discarded.",
+          watch: "Notice Bob triggers 1 DB read (to check ownership) and still gets 403. Cross-tenant Teacher B never sees Alice's data.",
+          opts: { prehandlerIam: true, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Alice (owner) reads Submission S1", callerId: "alice", endpoint: "getSubmission", target: "sub-1" },
+            { label: "Bob (other student) tries to read S1", callerId: "bob", endpoint: "getSubmission", target: "sub-1" },
+            { label: "Dr. Sam (Teacher A) reads S1 (fast-accept)", callerId: "teacherA", endpoint: "getSubmission", target: "sub-1" },
+            { label: "Eve (cross-tenant Teacher B) tries S1", callerId: "teacherB", endpoint: "getSubmission", target: "sub-1" }
+          ]
+        },
+        {
+          id: "command",
+          title: "2. Command Mutation Safety",
+          desc: "CompleteItem runs inside the command body AFTER loading the enrollment and BEFORE mutating completedBits.",
+          watch: "Try toggling 'Seed enrollments:Complete' off in Free Play to experience the real repo gap (no seeded role except SuperAdmin currently holds enrollments:Complete!).",
+          opts: { prehandlerIam: true, grantComplete: false, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Bob (not owner) tries to complete Alice's E1 → 403, 0 mutations", callerId: "bob", endpoint: "completeItem", target: "enr-1" },
+            { label: "Maya (TenantAdmin, BEFORE policy fix) tries E1 → 403 gap!", callerId: "tenantAdminA", endpoint: "completeItem", target: "enr-1" },
+            { label: "Alice (owner) completes her own E1 → 204, mutated!", callerId: "alice", endpoint: "completeItem", target: "enr-1" },
+            { label: "Root (SuperAdmin) completes E1 → 204 via *", callerId: "superAdmin", endpoint: "completeItem", target: "enr-1" }
+          ]
+        },
+        {
+          id: "oracle",
+          title: "3. 404 Existence Oracle",
+          desc: "Compare what Bob sees when probing a real ID vs a missing ID on GetEnrollmentAudit and GetCourseView.",
+          watch: "Under MaskAsForbidden, Bob gets 403 for BOTH real and missing IDs (no oracle). On GetCourseView, unauthorized callers always get 404.",
+          opts: { prehandlerIam: true, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Bob probes REAL Enrollment E1 audit → 403", callerId: "bob", endpoint: "getEnrollmentAudit", target: "enr-1" },
+            { label: "Bob probes MISSING Enrollment ID audit → 403 (no oracle!)", callerId: "bob", endpoint: "getEnrollmentAudit", target: "MISSING" },
+            { label: "Anonymous views Published Course → 200", callerId: "anon", endpoint: "getCourseView", target: "course-pub" },
+            { label: "Anonymous views Draft Course → 404 (masked)", callerId: "anon", endpoint: "getCourseView", target: "course-draft" }
+          ]
+        },
+        {
+          id: "voidbatch",
+          title: "4. VoidBatch Null-Library Fix",
+          desc: "Test bound batches (Library L1) vs unassigned batches (LibraryId = null) for LibraryWorker vs LibraryManager.",
+          watch: "In the old VoidBatch.cs, step 1 silently skipped auth and mutated the DB! With the tenant-scoped fallback, unassigned codes/batches require tenant-level permission.",
+          opts: { prehandlerIam: true, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Omar (LibraryWorker L1) tries to sell unassigned Code C2 → 403", callerId: "libWorkerL1", endpoint: "sellCode", target: "code-null" },
+            { label: "Omar (LibraryWorker L1) sells L1-owned Code C1 → 200", callerId: "libWorkerL1", endpoint: "sellCode", target: "code-l1" },
+            { label: "Omar (LibraryWorker L1) tries to void unassigned Batch B2 → 403", callerId: "libWorkerL1", endpoint: "voidBatch", target: "batch-null" },
+            { label: "Nadia (LibraryManager A) voids unassigned Batch B2 → 204", callerId: "libManagerA", endpoint: "voidBatch", target: "batch-null" }
+          ]
+        },
+        {
+          id: "docs",
+          title: "5. Public vs Private Documents",
+          desc: "GetDocumentDownloadUrl allows anonymous reads on IsPublic = true, and requires documents:View OR active enrollment on private docs.",
+          watch: "content:read is collapsed into documents:View. Bob has neither permission nor enrollment so he gets 403.",
+          opts: { prehandlerIam: true, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Anonymous downloads Public Brochure → 200", callerId: "anon", endpoint: "getDocumentUrl", target: "doc-pub" },
+            { label: "Anonymous tries Private Lesson PDF → 401", callerId: "anon", endpoint: "getDocumentUrl", target: "doc-priv" },
+            { label: "Alice (enrolled in C1) downloads Private PDF → 200", callerId: "alice", endpoint: "getDocumentUrl", target: "doc-priv" },
+            { label: "Bob (not enrolled) tries Private PDF → 403", callerId: "bob", endpoint: "getDocumentUrl", target: "doc-priv" },
+            { label: "Dr. Sam (Teacher A, documents:View) downloads Private PDF → 200", callerId: "teacherA", endpoint: "getDocumentUrl", target: "doc-priv" }
+          ]
+        },
+        {
+          id: "payments",
+          title: "6. Multi-Permission OR (Payments)",
+          desc: "AccessControlAny evaluates (Permission, ResourceArn) pairs and returns MatchedPermission so endpoints can branch safely.",
+          watch: "Notice only payments:ManageProviders (or * matching it) exposes secret names. OpenPaymentReview adjusts allowed permissions dynamically for ManualCorrection.",
+          opts: { prehandlerIam: true, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Maya (TenantAdmin, ViewAnalytics) lists directory → 200, NO secrets", callerId: "tenantAdminA", endpoint: "providerDirectory", target: "tenant-a" },
+            { label: "Pat (PlatformFinance, ViewPlatformAnalytics) lists directory → 200, NO secrets", callerId: "finance", endpoint: "providerDirectory", target: "tenant-a" },
+            { label: "Root (SuperAdmin, matches ManageProviders) lists directory → 200, SECRETS ON", callerId: "superAdmin", endpoint: "providerDirectory", target: "tenant-a" },
+            { label: "Pat opens ManualCorrection review → 201 via OpenReview", callerId: "finance", endpoint: "openReview", target: "ManualCorrection" }
+          ]
+        },
+        {
+          id: "devbypass",
+          title: "7. IAMDevPreprocessor Surprise",
+          desc: "Shows what happens when Program.cs swaps in IAMDevPreprocessor while all Testing:BypassIAM checks are removed from handlers.",
+          watch: "Static pre-handler routes bypass cleanly (and ProviderDirectory keeps secrets FALSE!). Post-load Query/Command checks STILL enforce real IAM — zero hidden bypass!",
+          opts: { prehandlerIam: false, grantComplete: true, notFoundPolicy: "MaskAsForbidden" },
+          steps: [
+            { label: "Alice lists Provider Directory under IAMDevPreprocessor → 200, secrets stay FALSE", callerId: "alice", endpoint: "providerDirectory", target: "tenant-a" },
+            { label: "Bob tries to complete Alice's E1 under IAMDevPreprocessor → STILL 403!", callerId: "bob", endpoint: "completeItem", target: "enr-1" },
+            { label: "Bob tries to read Alice's S1 under IAMDevPreprocessor → STILL 403!", callerId: "bob", endpoint: "getSubmission", target: "sub-1" }
+          ]
+        }
+      ];
+
+      global.AuthModel = { CALLERS, ENDPOINTS, SCENARIOS, createInitialWorld, executeRequest };
+    })(window);
+  </script>
+
+  <!-- ====================================================================== -->
+  <!-- THIN THROWAWAY UI SHELL                                                -->
+  <!-- ====================================================================== -->
+  <script>
+    (function () {
+      const M = window.AuthModel;
+      let world = M.createInitialWorld();
+      let lastResult = null;
+      let history = [];
+      let activeScenarioId = M.SCENARIOS[0].id;
+      let activeStepIdx = -1;
+      let completedSteps = new Set();
+
+      const el = (id) => document.getElementById(id);
+
+      function statusBadgeClass(code) {
+        if (code >= 200 && code < 300) return "status-ok";
+        if (code === 401 || code === 403 || code === 404) return "status-err";
+        return "status-warn";
+      }
+
+      function renderWorld() {
+        const tbl = el("world-table");
+        const ck = lastResult && lastResult.changedKey;
+        const rows = [
+          ["Submission S1", `owner: Alice · ${world.submissions["sub-1"].assessmentId}`, "sub-1"],
+          ["Enrollment E1", `owner: Alice · bits: ${world.enrollments["enr-1"].completedBits}`, "enr-1"],
+          ["Doc Public", `IsPublic: true`, "doc-pub"],
+          ["Doc Private", `IsPublic: false · C1 enrolled: Alice`, "doc-priv"],
+          ["Batch B1", `Lib: L1 · status: ${world.batches["batch-l1"].status}`, "batch-l1"],
+          ["Batch B2", `Lib: null · status: ${world.batches["batch-null"].status}`, "batch-null"],
+          ["Code C1", `Lib: L1 · status: ${world.accessCodes["code-l1"].status}`, "code-l1"],
+          ["Code C2", `Lib: null · status: ${world.accessCodes["code-null"].status}`, "code-null"],
+          ["Review Cases", `count: ${world.reviewCasesCount}`, "reviews"]
+        ];
+        tbl.innerHTML = "<thead><tr><th>Record</th><th>State</th></tr></thead><tbody>" +
+          rows.map(([name, val, key]) =>
+            `<tr class="${ck === key ? "changed-row" : ""}"><td><strong>${name}</strong></td><td><code>${val}</code></td></tr>`
+          ).join("") +
+          "</tbody>";
+      }
+
+      function renderOutcome() {
+        if (!lastResult) {
+          el("m-status").innerHTML = `<span class="status-pill status-idle">Ready</span>`;
+          el("m-perm").textContent = "—";
+          el("m-reads").textContent = "0";
+          el("m-mutated").textContent = "No";
+          el("m-secrets").textContent = "No";
+          el("trace-list").innerHTML = `<li class="layer-info">Pick a scenario tab below or use Free Play to run a request.</li>`;
+          el("response-wrap").style.display = "none";
+        } else {
+          el("m-status").innerHTML = `<span class="status-pill ${statusBadgeClass(lastResult.status)}">${lastResult.status}</span>`;
+          el("m-perm").textContent = lastResult.matchedRule;
+          el("m-reads").textContent = String(lastResult.dbReads);
+          el("m-mutated").textContent = lastResult.mutated ? "Yes" : "No";
+          el("m-secrets").textContent = lastResult.secretsExposed ? "YES" : "No";
+          el("trace-list").innerHTML = lastResult.trace.map(t =>
+            `<li class="layer-${t.kind}"><span class="trace-layer">${t.layer}</span>${t.text}</li>`
+          ).join("");
+          if (lastResult.payload) {
+            el("response-wrap").style.display = "block";
+            el("response-preview").textContent = JSON.stringify(lastResult.payload, null, 2);
+          } else {
+            el("response-wrap").style.display = "none";
+          }
+        }
+        el("history-log").innerHTML = history.map(h => `<div>${h}</div>`).join("");
+        renderWorld();
+      }
+
+      function readOpts() {
+        return {
+          prehandlerIam: el("opt-prehandler-iam").checked,
+          grantComplete: el("opt-grant-complete").checked,
+          notFoundPolicy: el("opt-notfound-policy").value
+        };
+      }
+
+      function applyOpts(opts) {
+        el("opt-prehandler-iam").checked = opts.prehandlerIam;
+        el("opt-grant-complete").checked = opts.grantComplete;
+        el("opt-notfound-policy").value = opts.notFoundPolicy;
+      }
+
+      function runReq(req, sourceLabel) {
+        const res = M.executeRequest(world, req, readOpts());
+        world = res.world;
+        lastResult = res;
+        history.unshift(`[${res.status}] ${sourceLabel} · reads=${res.dbReads} · mutated=${res.mutated ? "Y" : "N"} · rule=${res.matchedRule}`);
+        if (history.length > 20) history.pop();
+        renderOutcome();
+      }
+
+      function resetState() {
+        world = M.createInitialWorld();
+        lastResult = null;
+        history = [];
+        activeStepIdx = -1;
+        completedSteps.clear();
+        renderOutcome();
+        renderScenarioBody();
+      }
+
+      function populateFreePlay() {
+        const cSel = el("fp-caller");
+        cSel.innerHTML = Object.values(M.CALLERS).map(c => `<option value="${c.id === "anon" ? "anon" : Object.keys(M.CALLERS).find(k => M.CALLERS[k] === c)}">${c.label}</option>`).join("");
+        cSel.value = "alice";
+
+        const eSel = el("fp-endpoint");
+        eSel.innerHTML = Object.values(M.ENDPOINTS).map(e => `<option value="${e.id}">${e.label}</option>`).join("");
+
+        function updateTargets() {
+          const ep = M.ENDPOINTS[eSel.value];
+          el("fp-target").innerHTML = ep.targets.map(t => `<option value="${t.value}">${t.label}</option>`).join("");
+        }
+        eSel.addEventListener("change", updateTargets);
+        updateTargets();
+
+        el("btn-run-fp").addEventListener("click", () => {
+          const req = {
+            callerId: cSel.value,
+            endpoint: eSel.value,
+            target: el("fp-target").value
+          };
+          runReq(req, `${M.CALLERS[req.callerId].role} -> ${req.endpoint}(${req.target})`);
+        });
+      }
+
+      function renderTabs() {
+        el("scenario-tabs").innerHTML = M.SCENARIOS.map(s =>
+          `<button type="button" class="tab ${s.id === activeScenarioId ? "active" : ""}" data-id="${s.id}">${s.title}</button>`
+        ).join("");
+        el("scenario-tabs").querySelectorAll(".tab").forEach(btn => {
+          btn.addEventListener("click", () => {
+            activeScenarioId = btn.dataset.id;
+            const sc = M.SCENARIOS.find(x => x.id === activeScenarioId);
+            applyOpts(sc.opts);
+            resetState();
+            renderTabs();
+          });
+        });
+      }
+
+      function renderScenarioBody() {
+        const sc = M.SCENARIOS.find(x => x.id === activeScenarioId);
+        el("scenario-desc").textContent = sc.desc;
+        el("scenario-watch").innerHTML = `<strong>What to watch for:</strong> ${sc.watch}`;
+        el("scenario-steps").innerHTML = sc.steps.map((st, idx) => {
+          const cls = completedSteps.has(idx) ? "done" : (idx === activeStepIdx + 1 ? "active" : "");
+          return `<button type="button" class="step-btn ${cls}" data-idx="${idx}">
+            <span class="step-num">${idx + 1}</span>
+            <span>${st.label}</span>
+          </button>`;
+        }).join("");
+
+        el("scenario-steps").querySelectorAll(".step-btn").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const idx = Number(btn.dataset.idx);
+            const st = sc.steps[idx];
+            // Sync Free Play dropdowns so user can tweak & replay immediately
+            el("fp-caller").value = st.callerId;
+            el("fp-endpoint").value = st.endpoint;
+            el("fp-endpoint").dispatchEvent(new Event("change"));
+            el("fp-target").value = st.target;
+            runReq(st, st.label);
+            completedSteps.add(idx);
+            activeStepIdx = idx;
+            renderScenarioBody();
+          });
+        });
+      }
+
+      el("btn-reset-top").addEventListener("click", resetState);
+      el("btn-reset-fp").addEventListener("click", resetState);
+
+      populateFreePlay();
+      renderTabs();
+      applyOpts(M.SCENARIOS[0].opts);
+      renderScenarioBody();
+      renderOutcome();
+    })();
+  </script>
+</body>
+</html>

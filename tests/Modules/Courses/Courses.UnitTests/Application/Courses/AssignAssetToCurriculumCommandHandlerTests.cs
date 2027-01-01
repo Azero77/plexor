@@ -2,7 +2,7 @@ using AlphaZero.Modules.Courses.Application.Courses.Commands.Assets;
 using AlphaZero.Modules.Courses.Application.Repositories;
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Shared.Domain;
-using AlphaZero.Shared.Infrastructure.Repositores;
+using ErrorOr;
 using FluentAssertions;
 using NSubstitute;
 using Xunit;
@@ -12,14 +12,14 @@ namespace AlphaZero.Modules.Courses.UnitTests.Application.Courses;
 public class AssignAssetToCurriculumCommandHandlerTests
 {
     private readonly ICourseRepository _courseRepository;
-    private readonly IRepository<CourseAsset> _assetRepository;
+    private readonly ICourseAssetAttachValidator _attachValidator;
     private readonly AssignAssetToCurriculumCommandHandler _handler;
 
     public AssignAssetToCurriculumCommandHandlerTests()
     {
         _courseRepository = Substitute.For<ICourseRepository>();
-        _assetRepository = Substitute.For<IRepository<CourseAsset>>();
-        _handler = new AssignAssetToCurriculumCommandHandler(_courseRepository, _assetRepository);
+        _attachValidator = Substitute.For<ICourseAssetAttachValidator>();
+        _handler = new AssignAssetToCurriculumCommandHandler(_courseRepository, _attachValidator);
     }
 
     private void SetupQuery(Guid courseId, Course? course)
@@ -36,8 +36,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
     {
         // Arrange
         var command = new AssignAssetToCurriculumCommand(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Lesson 1");
-        _assetRepository.GetById(command.AssetId, Arg.Any<CancellationToken>())
-            .Returns((CourseAsset?)null);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(Error.NotFound("CourseAsset.NotFound", "Course asset not found."));
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -59,8 +59,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
         var asset = VideoCourseAsset.Create(assetId, tenantId, arn, "Video", courseId1).Value;
 
         var command = new AssignAssetToCurriculumCommand(courseId2, Guid.NewGuid(), assetId, "Lesson 1");
-        _assetRepository.GetById(assetId, Arg.Any<CancellationToken>())
-            .Returns(asset);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(Error.Forbidden("CourseAsset.WrongCourse", "Asset does not belong to this course."));
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -81,8 +81,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
         var asset = VideoCourseAsset.Create(assetId, tenantId, arn, "Video", courseId).Value;
 
         var command = new AssignAssetToCurriculumCommand(courseId, Guid.NewGuid(), assetId, "Lesson 1");
-        _assetRepository.GetById(assetId, Arg.Any<CancellationToken>())
-            .Returns(asset);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(Error.Conflict("CourseAsset.NotReady", "Not ready."));
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -105,8 +105,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
 
         var sectionId = Guid.NewGuid();
         var command = new AssignAssetToCurriculumCommand(courseId, sectionId, assetId, "Lesson 1");
-        _assetRepository.GetById(assetId, Arg.Any<CancellationToken>())
-            .Returns(asset);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(new ValidatedCourseAssetAttachment(asset));
 
         SetupQuery(courseId, null);
 
@@ -133,8 +133,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
 
         var missingSectionId = Guid.NewGuid();
         var command = new AssignAssetToCurriculumCommand(courseId, missingSectionId, assetId, "Lesson 1");
-        _assetRepository.GetById(assetId, Arg.Any<CancellationToken>())
-            .Returns(asset);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(new ValidatedCourseAssetAttachment(asset));
 
         SetupQuery(courseId, course);
 
@@ -163,8 +163,8 @@ public class AssignAssetToCurriculumCommandHandlerTests
         asset.MarkAvailable();
 
         var command = new AssignAssetToCurriculumCommand(courseId, sectionId, assetId, "Lesson 1");
-        _assetRepository.GetById(assetId, Arg.Any<CancellationToken>())
-            .Returns(asset);
+        _attachValidator.ValidateAsync(command.CourseId, command.AssetId, command.IsPreview, null, Arg.Any<CancellationToken>())
+            .Returns(new ValidatedCourseAssetAttachment(asset));
 
         SetupQuery(courseId, course);
 

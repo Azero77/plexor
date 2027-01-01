@@ -48,7 +48,7 @@ public record VideoPublishedIntegrationEvent(
     Guid TenantId,
     string RelativeUrl);
 
-public record GetVideoMetadataRequest(Guid VideoId);
+public record GetVideoMetadataRequest(Guid VideoId, Guid TenantId);
 
 public record VideoMetadataResponse(
     Guid VideoId,
@@ -65,6 +65,11 @@ public record VideoProcessingFailedEvent(Guid VideoId, Guid TenantId, string Rea
 // LIFECYCLE
 public record VideoDeletedFromS3Event(string Key);
 public record VideoMetadataUpdatedEvent(string Key);
+public record VideoDeletedIntegrationEvent(
+    Guid VideoId,
+    Guid TenantId,
+    string SourceKey,
+    string? OutputFolder);
 
 // METADATA SYNC
 public record VideoMetadataChangedIntegrationEvent(

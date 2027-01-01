@@ -72,6 +72,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
 
     private async Task<Guid> CreatePrincipalViaApiAsync(string username, string name)
     {
+        Client.DefaultRequestHeaders.Add("X-Test-Auth-Method", "Principal");
         var resp = await Client.PostAsJsonAsync("/identity/principals", new CreatePrincipalRequest
         {
             Username = username,
@@ -79,6 +80,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
             PrincipalType = "Role",
             Name = name
         });
+        Client.DefaultRequestHeaders.Remove("X-Test-Auth-Method");
         resp.StatusCode.Should().Be(HttpStatusCode.Created);
         return (await resp.Content.ReadFromJsonAsync<CreatePrincipalResponse>())!.Id;
     }
@@ -112,7 +114,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
         enrollment.AccessExpiresOn.Should().NotBeNull();
         (enrollment.AccessExpiresOn!.Value - enrollment.EnrolledOn).TotalDays.Should().BeInRange(13.9, 14.1);
 
-        var expectedArn = $"az:course:{tenantId}:course/{courseId}";
+        var expectedArn = $"az:course:{tenantId}:courses/course/{courseId}";
         var grantRows = await WaitForAsync(async () =>
         {
             var rows = await ExecuteIdentityDbAsync(db =>
@@ -153,7 +155,7 @@ public class EnrollmentGrantTests : BaseIntegrationTest
         enrollment!.CoursePlanId.Should().Be(planId);
         enrollment.AccessExpiresOn.Should().BeNull();
 
-        var expectedArn = $"az:course:{tenantId}:course/{courseId}";
+        var expectedArn = $"az:course:{tenantId}:courses/course/{courseId}";
         var grantRows = await WaitForAsync(async () =>
         {
             var rows = await ExecuteIdentityDbAsync(db =>

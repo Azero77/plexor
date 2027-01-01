@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Courses.Application.Courses.Queries.GetCourseView;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
+using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollmentAudit;
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetStudentDashboard;
 using AlphaZero.Shared.Queries;
 
@@ -18,8 +19,12 @@ public interface IEnrollmentQueryService
     Task<bool> HasActiveEnrollmentAsync(Guid tenantId, Guid studentId, Guid courseId, DateTime nowUtc,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Enrollment audit history (GET /courses/enrollments/{Id}/audit): newest first, paged, tenant-scoped.</summary>
+    Task<PagedResult<EnrollmentAuditEntryDto>> ListEnrollmentAuditEntriesAsync(Guid enrollmentId, int page, int perPage,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Support listing (GET /courses/enrollments): all statuses of one student, paged, tenant-scoped.</summary>
-    Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default);
+    Task<PagedResult<EnrollmentDto>> ListStudentEnrollmentsAsync(Guid studentId, int page, int perPage, CancellationToken cancellationToken = default, Guid? tenantId = null);
 
     /// <summary>Spec-34 roster read path: tenant-pinned listing of every status for one student (explicit tenant argument, no paging).</summary>
     Task<List<EnrollmentDto>> GetStudentEnrollmentsForTenantAsync(Guid studentId, Guid tenantId, CancellationToken cancellationToken = default);

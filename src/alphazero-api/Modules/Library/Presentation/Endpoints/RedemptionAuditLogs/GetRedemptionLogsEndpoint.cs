@@ -42,7 +42,7 @@ public class GetRedemptionLogsEndpoint : Endpoint<GetRedemptionLogsRequest, Page
 
     public override void Configure()
     {
-        Get("/library/libraries/{LibraryId}/audit-logs", "/library/audit-logs");
+        Get("/library/libraries/{LibraryId}/audit-logs");
         this.AccessControl("library:Audit", (req, tenantId) => ResourceArn.ForLibrary(tenantId, req.LibraryId.GetValueOrDefault()));
         Summary(new GetRedemptionLogsSummary());
     }

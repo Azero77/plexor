@@ -24,17 +24,17 @@ public class CachedCourseQueryService(
     ICachingService cache,
     ITenantProvider tenantProvider) : ICourseQueryService
 {
-    public async Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<CourseSummaryDto>> ListCoursesAsync(Guid? subjectId, int page, int perPage, string? status = null, CancellationToken cancellationToken = default)
     {
         var scope = CacheScope.ForTenant(tenantProvider.GetTenant());
-        if (!scope.IsEnabled || subjectId is not null || !CourseCacheKeys.IsDefaultPage(page, perPage))
-            return await inner.ListCoursesAsync(subjectId, page, perPage, cancellationToken);
+        if (!scope.IsEnabled || subjectId is not null || !string.IsNullOrWhiteSpace(status) || !CourseCacheKeys.IsDefaultPage(page, perPage))
+            return await inner.ListCoursesAsync(subjectId, page, perPage, status, cancellationToken);
 
         return await cache.GetOrCreateAsync(
             CourseCacheKeys.StaffCatalog(scope),
             CourseCacheKeys.CatalogPolicy,
             [],
-            token => inner.ListCoursesAsync(subjectId, page, perPage, token),
+            token => inner.ListCoursesAsync(subjectId, page, perPage, status, token),
             cancellationToken);
     }
 

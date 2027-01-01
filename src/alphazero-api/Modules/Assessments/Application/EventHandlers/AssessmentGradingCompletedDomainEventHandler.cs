@@ -32,9 +32,11 @@ public class AssessmentGradingCompletedDomainEventHandler : INotificationHandler
             return;
         }
 
-        bool isSuccess = notification.Score >= assessment.PassingScore;
+        bool isSuccess = notification.Score >= notification.PassingScoreSnapshot;
 
         var integrationEvent = new AssessmentGradingCompletedIntegrationEvent(
+            Guid.NewGuid(),
+            assessment.TenantId,
             notification.SubmissionId,
             notification.AssessmentId,
             notification.StudentId,

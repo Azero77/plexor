@@ -8,16 +8,18 @@ public abstract class CurriculumResource : Entity
 {
     public Guid CurriculumItemId { get; internal set; }
     public int Order { get; internal set; }
-    public Guid? CourseAssetId { get; protected set; } 
+    public Guid? CourseAssetId { get; protected set; }
+    public bool IsPreview { get; protected set; }
     public abstract ResourceType ResourceType { get; }
 
     protected CurriculumResource() { } // EF Core
 
-    protected CurriculumResource(Guid id, int order, Guid? courseAssetId = null)
+    protected CurriculumResource(Guid id, int order, Guid? courseAssetId = null, bool isPreview = false)
         : base(id)
     {
         Order = order;
         CourseAssetId = courseAssetId;
+        IsPreview = isPreview;
     }
 
     public ErrorOr<Success> UpdateOrder(int order)
@@ -35,8 +37,8 @@ public class VideoCurriculumResource : CurriculumResource
 
     private VideoCurriculumResource() { } // EF Core
 
-    public VideoCurriculumResource(Guid id, int order, Guid courseAssetId, double durationSeconds = 0)
-        : base(id, order, courseAssetId)
+    public VideoCurriculumResource(Guid id, int order, Guid courseAssetId, double durationSeconds = 0, bool isPreview = false)
+        : base(id, order, courseAssetId, isPreview)
     {
         DurationSeconds = durationSeconds;
     }
@@ -64,10 +66,11 @@ public class DocumentCurriculumResource : CurriculumResource
         string title,
         Guid courseAssetId,
         string documentType = "pdf",
-        bool isPublic = true,
-        string? variantName = null
+        bool isPublic = false,
+        string? variantName = null,
+        bool isPreview = false
         )
-        : base(id, order, courseAssetId)
+        : base(id, order, courseAssetId, isPreview)
     {
         Title = title;
         DocumentType = documentType;
@@ -80,13 +83,14 @@ public class DocumentCurriculumResource : CurriculumResource
         string title,
         Guid courseAssetId,
         string documentType = "pdf",
-        bool isPublic = true,
-        string? variantName = null)
+        bool isPublic = false,
+        string? variantName = null,
+        bool isPreview = false)
     {
         if (courseAssetId == Guid.Empty)
             return Error.Validation("Course.Items.Document.Validation", "Guid Item Can't Be Empty");
 
-        return new  DocumentCurriculumResource(id,order,title,courseAssetId, documentType, isPublic, variantName);
+        return new DocumentCurriculumResource(id, order, title, courseAssetId, documentType, isPublic, variantName, isPreview);
     } 
 
     public string DocUri => $"doc://{(IsPublic ? "public" : "private")}/{CourseAssetId!}{(string.IsNullOrEmpty(VariantName) ? "" : $"?variantName={VariantName}")}";
@@ -130,8 +134,8 @@ public class ArticleCurriculumResource : CurriculumResource
     public string TextContent => Content.ValueKind == JsonValueKind.String ? Content.GetString() ?? string.Empty : Content.ToString();
     private ArticleCurriculumResource() { }
 
-    public ArticleCurriculumResource(Guid id, int order, JsonElement content, Guid? courseAssetId = null )
-        : base(id, order, courseAssetId)
+    public ArticleCurriculumResource(Guid id, int order, JsonElement content, Guid? courseAssetId = null, bool isPreview = false)
+        : base(id, order, courseAssetId, isPreview)
     {
         Content = content;
     }
@@ -145,17 +149,13 @@ public class ArticleCurriculumResource : CurriculumResource
 
 public class AssessmentCurriculumResource : CurriculumResource
 {
-    public int PassingScore { get;  }
+    private AssessmentCurriculumResource() { }
 
-    private AssessmentCurriculumResource() { } 
-
-    public AssessmentCurriculumResource(Guid id, int order, int passingScore, Guid courseAssetId)
-        : base(id, order, courseAssetId)
+    public AssessmentCurriculumResource(Guid id, int order, Guid courseAssetId)
+        : base(id, order, courseAssetId, isPreview: false)
     {
-        PassingScore = passingScore;
     }
 
-    public bool CanComplete(int score) => score >= PassingScore;
     public override ResourceType ResourceType => ResourceType.Assessment;
 }
 

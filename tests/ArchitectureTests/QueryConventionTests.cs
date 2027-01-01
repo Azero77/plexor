@@ -89,10 +89,7 @@ public class QueryConventionTests
     };
 
     // Pre-existing non-Tenants handler drift uncovered when *Repository / *QueryService checks were tightened (#91).
-    private static readonly HashSet<string> PreExistingCommandHandlerQueryServiceDrift = new(StringComparer.Ordinal)
-    {
-        "AlphaZero.Modules.Courses.Application.Courses.Commands.Playback.IssuePlaybackTicketCommandHandler -> ICourseResourceQueryService",
-    };
+    private static readonly HashSet<string> PreExistingCommandHandlerQueryServiceDrift = new(StringComparer.Ordinal);
 
     private static readonly HashSet<string> PreExistingQueryHandlerRepositoryDrift = new(StringComparer.Ordinal)
     {
@@ -103,8 +100,7 @@ public class QueryConventionTests
         "AlphaZero.Modules.VideoUploading.Application.Commands.CreatePlaybackSession.CreatePlaybackSessionQueryHandler -> IVideoRepository",
         // Courses (1)
         "AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetAccessCodesProvisioningState.GetAccessCodesProvisioningStateQueryHandler -> IFailedProvisioningRecordRepository",
-        // Identity (3)
-        "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalsByResource.GetPrincipalsByResourceQueryHandler -> IPrincipalRepository",
+        // Identity (2)
         "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalPolicies.GetPrincipalPoliciesQueryHandler -> IPrincipalRepository",
         "AlphaZero.Modules.Identity.Application.Principals.Queries.GetPrincipalById.GetPrincipalByIdQueryHandler -> IPrincipalRepository",
         // Documents (3)

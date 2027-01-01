@@ -34,9 +34,19 @@ public sealed class OpenPaymentReviewEndpoint(PaymentsModule module)
     public override void Configure()
     {
         Post("/payments/review-cases");
-        this.AccessControl(
-            "payments:OpenReview",
-            req => req.TenantId is { } t && t != Guid.Empty ? ResourceArn.ForTenant(t) : ResourceArn.AppUrn);
+        this.AccessControlAny((req, _) =>
+        {
+            var openReviewResource = req.TenantId is { } t && t != Guid.Empty
+                ? ResourceArn.ForTenant(t)
+                : ResourceArn.AppUrn;
+            var requirements = new List<PermissionRequirement>
+            {
+                new("payments:OpenReview", openReviewResource)
+            };
+            if (string.Equals(req.Type?.Trim(), "ManualCorrection", StringComparison.OrdinalIgnoreCase))
+                requirements.Add(new PermissionRequirement("payments:AdjustLedger", ResourceArn.AppUrn));
+            return requirements;
+        });
         Description(d => d.WithTags("Payments - Finance Review"));
     }
 

@@ -16,10 +16,10 @@ public class ResourceArn
 
     public const string Prefix = "az";
     public const string GlobalTenant = "global";
-    public static Guid GlobalTenantGuid = Guid.Empty;
-    public static ResourceArn AppUrn => new ResourceArn("az:app:global:app");
+    public static ResourceArn AppUrn => new ResourceArn("az:platform:global:platform/root");
     // Strict pattern for concrete ARNs
     private static readonly Regex ConcreteRegex = new(@"^az:(?<service>[a-zA-Z]+):(?<tenantId>[a-zA-Z0-9-]+):(?<resourcePath>[A-Za-z0-9\/\-]+)$", RegexOptions.Compiled);
+    private static readonly Regex ServiceRegex = new(@"^[a-zA-Z]+$", RegexOptions.Compiled);
 
     private ResourceArn() { } // EF Core
 
@@ -38,23 +38,55 @@ public class ResourceArn
         return match.Success ? match.Groups[groupName].Value : string.Empty;
     }
 
+    internal static bool IsEmptyGuid(string value) =>
+        Guid.TryParse(value, out var parsed) && parsed == Guid.Empty;
+
+    private static Guid EnsureNonEmptyTenantId(Guid tenantId)
+    {
+        if (tenantId == Guid.Empty)
+            throw new ArgumentException("TenantId cannot be Guid.Empty. Use 'global' for platform/outside-tenant ARNs.", nameof(tenantId));
+
+        return tenantId;
+    }
+
+    private static string EnsureValidService(string service)
+    {
+        if (string.IsNullOrWhiteSpace(service) || !ServiceRegex.IsMatch(service))
+            throw new ArgumentException("Service must contain letters only and cannot be empty or contain wildcards.", nameof(service));
+
+        return service;
+    }
+
     public static ErrorOr<ResourceArn> Create(string service, string tenantId, string resourcePath)
     {
-        if (resourcePath.Contains("*"))
+        if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(resourcePath))
+            return Error.Validation("Identity.Application", "ResourceArn segments (service, tenantId, resourcePath) cannot be empty.");
+
+        if (service.Contains('*') || tenantId.Contains('*') || resourcePath.Contains('*'))
             return Error.Validation("Identity.Application", "ResourceArn cannot contain wildcards. Use ResourcePattern for scopes");
 
-        return new ResourceArn($"{Prefix}:{service}:{tenantId}:{resourcePath}");
+        if (IsEmptyGuid(tenantId))
+            return Error.Validation("Identity.Application", "ResourceArn tenantId cannot be Guid.Empty. Use 'global' for platform/outside-tenant ARNs.");
+
+        var raw = $"{Prefix}:{service}:{tenantId}:{resourcePath}";
+        if (!ConcreteRegex.IsMatch(raw))
+            return Error.Validation("Identity.Application", "Invalid Resource Arn format. Expected az:{service}:{tenantId}:{path}");
+
+        return new ResourceArn(raw);
     }
 
     public static ErrorOr<ResourceArn> Create(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
-             return Error.Validation("Identity.Application", "Resource Arn cannot be empty.");
+            return Error.Validation("Identity.Application", "Resource Arn cannot be empty.");
 
         var match = ConcreteRegex.Match(value);
 
         if (!match.Success)
             return Error.Validation("Identity.Application", "Invalid Resource Arn format. Expected az:{service}:{tenantId}:{path}");
+
+        if (IsEmptyGuid(match.Groups["tenantId"].Value))
+            return Error.Validation("Identity.Application", "ResourceArn tenantId cannot be Guid.Empty. Use 'global' for platform/outside-tenant ARNs.");
 
         return new ResourceArn(value);
     }
@@ -62,15 +94,15 @@ public class ResourceArn
     public static bool TryParse(string value, out ResourceArn output)
     {
         output = new ResourceArn();
-        if(string.IsNullOrWhiteSpace(value))
+        if (string.IsNullOrWhiteSpace(value))
             return false;
-        
-        var match = ConcreteRegex.IsMatch(value);
-        if(!match)
+
+        var match = ConcreteRegex.Match(value);
+        if (!match.Success || IsEmptyGuid(match.Groups["tenantId"].Value))
             return false;
+
         output = new ResourceArn(value);
-        return match;
-        
+        return true;
     }
     public override string ToString() => Value;
 
@@ -82,6 +114,11 @@ public class ResourceArn
 
     public override bool Equals(object? obj) => obj is ResourceArn other && Value == other.Value;
     public override int GetHashCode() => Value.GetHashCode();
+
+    public static bool operator ==(ResourceArn? left, ResourceArn? right) =>
+        ReferenceEquals(left, right) || (left is not null && right is not null && left.Value == right.Value);
+
+    public static bool operator !=(ResourceArn? left, ResourceArn? right) => !(left == right);
 
     public bool ContainsSubResource(string requestedPath)
     {
@@ -96,35 +133,43 @@ public class ResourceArn
 
     // --- Static Factories ---
 
-    public static ResourceArn ForTenant(Guid tenantId) => new($"az:tenant:{GlobalTenant}:tenant/{tenantId}");
-    public static ResourceArn ForUser(Guid userId) => new($"az:user:{GlobalTenant}:user/{userId}");
-    public static ResourceArn ForPrincipal(Guid tenantId, Guid principalId) => new($"az:principal:{tenantId}:principal/{principalId}");
-    public static ResourceArn ForPolicy(Guid tenantId, Guid policyId) => new($"az:policy:{tenantId}:policy/{policyId}");
-    public static ResourceArn ForSubject(Guid tenantId, Guid subjectId) => new($"az:subject:{tenantId}:subject/{subjectId}");
-    public static ResourceArn ForCourse(Guid tenantId, Guid courseId) => new($"az:course:{tenantId}:course/{courseId}");
-    public static ResourceArn ForSection(Guid tenantId, Guid courseId, Guid sectionId) => new($"az:section:{tenantId}:course/{courseId}/section/{sectionId}");
-    public static ResourceArn ForLesson(Guid tenantId, Guid courseId, Guid sectionId, Guid lessonId) => new($"az:lesson:{tenantId}:course/{courseId}/section/{sectionId}/lesson/{lessonId}");
-    public static ResourceArn ForAssessment(Guid tenantId, Guid courseId, Guid sectionId, Guid assessmentId) => new($"az:assessment:{tenantId}:course/{courseId}/section/{sectionId}/assessment/{assessmentId}");
-    public static ResourceArn ForEnrollment(Guid tenantId, Guid enrollmentId) => new($"az:enrollment:{tenantId}:enrollment/{enrollmentId}");
-    public static ResourceArn ForVideo(Guid tenantId, Guid videoId) => new($"az:video:{tenantId}:video/{videoId}");
-    public static ResourceArn ForCourseVideo(Guid tenantId, Guid videoId,Guid courseId) => new($"az:coursevideo:{tenantId}:course/{courseId}/video/{videoId}");
-    public static ResourceArn ForLibrary(Guid tenantId, Guid libraryId) => new($"az:library:{tenantId}:library/{libraryId}");
-    public static ResourceArn ForAccessCode(Guid tenantId, Guid codeId) => new($"az:accesscode:{tenantId}:code/{codeId}");
-    public static ResourceArn ForAssessment(Guid tenantId, Guid assessmentId) => new($"az:assessment:{tenantId}:assessment/{assessmentId}");
-    public static ResourceArn ForAssessmentSubmission(Guid tenantId, Guid submissionId) => new($"az:submission:{tenantId}:submission/{submissionId}");
-    public static ResourceArn ForDocument(Guid tenantId, Guid documentId) => new($"az:document:{tenantId}:document/{documentId}");
-    public static ResourceArn ForInlineResource(Guid tenantId, Guid resourceId) => new($"az:inline:{tenantId}:inline/{resourceId}");
+    public static ResourceArn ForServiceRoot(string service, Guid? tenantId = null)
+    {
+        var validatedService = EnsureValidService(service);
+        var tenantSegment = tenantId is null ? GlobalTenant : EnsureNonEmptyTenantId(tenantId.Value).ToString();
+        return new($"az:{validatedService}:{tenantSegment}:root");
+    }
+
+    public static ResourceArn ForTenant(Guid tenantId) => new($"az:tenant:{EnsureNonEmptyTenantId(tenantId)}:tenants/tenant/{tenantId}");
+    public static ResourceArn ForUser(Guid userId) => new($"az:user:{GlobalTenant}:identity/user/{userId}");
+    public static ResourceArn ForPrincipal(Guid tenantId, Guid principalId) => new($"az:principal:{EnsureNonEmptyTenantId(tenantId)}:identity/principal/{principalId}");
+    public static ResourceArn ForPolicy(Guid tenantId, Guid policyId) => new($"az:policy:{EnsureNonEmptyTenantId(tenantId)}:identity/policy/{policyId}");
+    public static ResourceArn ForSubject(Guid tenantId, Guid subjectId) => new($"az:subject:{EnsureNonEmptyTenantId(tenantId)}:courses/subject/{subjectId}");
+    public static ResourceArn ForCourse(Guid tenantId, Guid courseId) => new($"az:course:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}");
+    public static ResourceArn ForSection(Guid tenantId, Guid courseId, Guid sectionId) => new($"az:section:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}");
+    public static ResourceArn ForLesson(Guid tenantId, Guid courseId, Guid sectionId, Guid lessonId) => new($"az:lesson:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}/lesson/{lessonId}");
+    public static ResourceArn ForAssessment(Guid tenantId, Guid courseId, Guid sectionId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/section/{sectionId}/assessment/{assessmentId}");
+    public static ResourceArn ForEnrollment(Guid tenantId, Guid enrollmentId) => new($"az:enrollment:{EnsureNonEmptyTenantId(tenantId)}:courses/enrollment/{enrollmentId}");
+    public static ResourceArn ForVideo(Guid tenantId, Guid videoId) => new($"az:video:{EnsureNonEmptyTenantId(tenantId)}:videos/video/{videoId}");
+    public static ResourceArn ForCourseVideo(Guid tenantId, Guid videoId, Guid courseId) => new($"az:coursevideo:{EnsureNonEmptyTenantId(tenantId)}:courses/course/{courseId}/video/{videoId}");
+    public static ResourceArn ForLibrary(Guid tenantId, Guid libraryId) => new($"az:library:{EnsureNonEmptyTenantId(tenantId)}:libraries/library/{libraryId}");
+    public static ResourceArn ForAccessCode(Guid tenantId, Guid codeId) => new($"az:accesscode:{EnsureNonEmptyTenantId(tenantId)}:libraries/code/{codeId}");
+    public static ResourceArn ForAssessment(Guid tenantId, Guid assessmentId) => new($"az:assessment:{EnsureNonEmptyTenantId(tenantId)}:assessments/assessment/{assessmentId}");
+    public static ResourceArn ForAssessmentSubmission(Guid tenantId, Guid submissionId) => new($"az:submission:{EnsureNonEmptyTenantId(tenantId)}:assessments/submission/{submissionId}");
+    public static ResourceArn ForDocument(Guid tenantId, Guid documentId) => new($"az:document:{EnsureNonEmptyTenantId(tenantId)}:documents/document/{documentId}");
+    public static ResourceArn ForInlineResource(Guid tenantId, Guid resourceId) => new($"az:inline:{EnsureNonEmptyTenantId(tenantId)}:inline/{resourceId}");
 }
 /// <summary>
 /// Represents a permission scope pattern.
 /// CAN contain wildcards and placeholders.
-/// Format: az:{service}:{tenantId}:{resourcePathPattern}
+/// Strict 4-segment format: az:{service}:{tenantId}:{resourcePathPattern}
 /// </summary>
 public class ResourcePattern
 {
     public string Value { get; private set; }
 
-    private static readonly Regex PatternRegex = new(@"^(?<prefix>az)(:(?<service>[a-zA-Z*]+))?(:(?<tenantId>[a-zA-Z0-9*-]+))?(:(?<resourcePath>[A-Za-z0-9/*\-{}]+))?$", RegexOptions.Compiled);
+    private static readonly Regex PatternRegex = new(@"^(?<prefix>az):(?<service>[a-zA-Z*]+):(?<tenantId>[a-zA-Z0-9*-]+):(?<resourcePath>[A-Za-z0-9/*\-{}]+)$", RegexOptions.Compiled);
+    private static readonly Regex PlaceholderRegex = new(@"\{[^{}/]+\}", RegexOptions.Compiled);
 
 
     private ResourcePattern(string value)
@@ -148,17 +193,18 @@ public class ResourcePattern
         var match = PatternRegex.Match(pattern);
 
         if (!match.Success)
-            return Error.Validation("Identity.Application", "Invalid ARN pattern format.");
+            return Error.Validation("Identity.Application", "Invalid ARN pattern format. Expected strict 4-segment format: az:{service}:{tenantId}:{resourcePath}.");
 
-        var resourcePath = match.Groups["resourcePath"]?.Value;
-        if (!string.IsNullOrEmpty(resourcePath))
-        {
-            if (resourcePath.Contains("*") && !resourcePath.EndsWith("*"))
-                return Error.Validation("Identity.Application", "Invalid ARN pattern format: wildcard '*' is only allowed at the end of the resource path.");
+        var tenantId = match.Groups["tenantId"].Value;
+        if (ResourceArn.IsEmptyGuid(tenantId))
+            return Error.Validation("Identity.Application", "ARN pattern tenantId cannot be Guid.Empty. Use 'global' for platform/outside-tenant scopes.");
 
-            if (!IsValidPath(resourcePath))
-                return Error.Validation("Identity.Application", "Invalid ARN pattern format: resource path contains invalid characters.");
-        }
+        var resourcePath = match.Groups["resourcePath"].Value;
+        if (resourcePath.Contains('*') && !resourcePath.EndsWith('*'))
+            return Error.Validation("Identity.Application", "Invalid ARN pattern format: wildcard '*' is only allowed at the end of the resource path.");
+
+        if (!IsValidPath(resourcePath))
+            return Error.Validation("Identity.Application", "Invalid ARN pattern format: resource path contains invalid characters.");
 
         return match;
     }
@@ -201,35 +247,47 @@ public class ResourcePattern
         // Prefix check (az)
         if (pPrefix != ResourceArn.Prefix) return false;
 
-        // Service check (may be removed for the Courses nested elements for example to not care about chaning the service to * in order to pass)
+        // Service check: strictly enforce non-'*' pService
         if (pService != "*" && !string.Equals(pService, arn.Service, StringComparison.OrdinalIgnoreCase))
             return false;
 
-        // Tenant check
-        if (!string.IsNullOrEmpty(pTenantId) && pTenantId != "*" && !string.Equals(pTenantId, arn.TenantIdString, StringComparison.OrdinalIgnoreCase))
+        // Tenant check: strict 4-segment pattern requires explicit '*' or matching tenantId/global
+        if (pTenantId != "*" && !string.Equals(pTenantId, arn.TenantIdString, StringComparison.OrdinalIgnoreCase))
             return false;
 
         // Resource Path check
-        if (string.IsNullOrEmpty(pResourcePath) || pResourcePath == "*")
+        if (pResourcePath == "*")
             return true;
 
-        if (pResourcePath.EndsWith("*"))
+        var hasPlaceholder = pResourcePath.Contains('{');
+        if (!hasPlaceholder)
         {
-            var prefix = pResourcePath.TrimEnd('*', '/');
-            return arn.ResourcePath.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
-                   arn.ResourcePath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
+            if (pResourcePath.EndsWith('*'))
+            {
+                var prefix = pResourcePath.TrimEnd('*', '/');
+                return arn.ResourcePath.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                       arn.ResourcePath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return string.Equals(pResourcePath, arn.ResourcePath, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Handle placeholders in the pattern (e.g., az:courses:*:course/{courseId})
-        // If no placeholders were actually used, simple comparison is faster.
-        if (!pResourcePath.Contains("{"))
-            return string.Equals(pResourcePath, arn.ResourcePath, StringComparison.OrdinalIgnoreCase);
-
-        // Convert the pattern's path into a regex where {placeholder} matches any segment.
-        var pathRegexPattern = "^" + Regex.Escape(pResourcePath)
-            .Replace(@"\{", "{").Replace(@"\}", "}") // unescape brackets
-            .Replace("{", "(?<").Replace("}", ">[^/]+)") // convert {id} to (?<id>[^/]+)
-            + "$";
+        // Convert placeholder pattern (including optional trailing /* or *) into a regex.
+        string pathRegexPattern;
+        if (pResourcePath.EndsWith("/*", StringComparison.Ordinal))
+        {
+            var basePattern = ExpandPlaceholders(pResourcePath[..^2]);
+            pathRegexPattern = $"^{basePattern}(?:/.*)?$";
+        }
+        else if (pResourcePath.EndsWith('*'))
+        {
+            var basePattern = ExpandPlaceholders(pResourcePath[..^1]);
+            pathRegexPattern = $"^{basePattern}.*$";
+        }
+        else
+        {
+            pathRegexPattern = $"^{ExpandPlaceholders(pResourcePath)}$";
+        }
 
         try
         {
@@ -239,11 +297,25 @@ public class ResourcePattern
         {
             return false;
         }
-
-        
     }
 
-    public static ResourcePattern All => new ResourcePattern("az:*");
+    private static string ExpandPlaceholders(string pattern)
+    {
+        var sb = new System.Text.StringBuilder();
+        var lastIndex = 0;
+
+        foreach (Match placeholder in PlaceholderRegex.Matches(pattern))
+        {
+            sb.Append(Regex.Escape(pattern[lastIndex..placeholder.Index]));
+            sb.Append("[^/]+");
+            lastIndex = placeholder.Index + placeholder.Length;
+        }
+
+        sb.Append(Regex.Escape(pattern[lastIndex..]));
+        return sb.ToString();
+    }
+
+    public static ResourcePattern All => new ResourcePattern("az:*:*:*");
 
     public override string ToString() => Value;
 

@@ -32,7 +32,6 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
         if(resourceArn is null)
             return await _context.TenantPrincipalAssignments.FirstOrDefaultAsync(s => s.TenantUserId == tenantUserId, token);
 
-        var path = ResourceArn.Create(resourceArn).Value.ResourcePath;
         // Predicate filters on the mapped TenantUserId column — traversing .TenantUser here makes
         // the tenant-query-filtered nav JOIN untranslatable (spec-34 grant-consumer fault).
         var assignmentsForUser = await _context.TenantPrincipalAssignments
@@ -41,11 +40,7 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
             .Where(t => t.TenantUserId == tenantUserId)
             .ToListAsync(token);
 
-        
-        var assignment =  assignmentsForUser
-           .Where(a => a.Resource.IsRequestedPathContainedInResource(path))
-           .OrderByDescending(a => a.TimeCreated)
-           .FirstOrDefault();
+        var assignment = SelectActiveAssignment(assignmentsForUser, resourceArn);
 
         if (assignment is null) return null;
         // we need to load the principal and policy for the assignment because they are not loaded in the query above
@@ -55,6 +50,35 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
 
         return assignment;
 
+    }
+
+    public static TenantUserPrincipalAssignment? SelectActiveAssignment(
+        IEnumerable<TenantUserPrincipalAssignment> assignments,
+        string resourceArn)
+    {
+        var targetArn = ResourceArn.Create(resourceArn).Value;
+        var path = targetArn.ResourcePath;
+        var targetTenantSegment = targetArn.TenantIdString;
+
+        return assignments
+            .Where(a =>
+                a.Resource.IsRequestedPathContainedInResource(path)
+                || IsTenantRootFallbackMatch(a, targetTenantSegment))
+            .OrderByDescending(a => a.Resource.Service == "tenant" ? 0 : 1)
+            .ThenByDescending(a => a.TimeCreated)
+            .FirstOrDefault();
+    }
+
+    private static bool IsTenantRootFallbackMatch(TenantUserPrincipalAssignment assignment, string targetTenantSegment)
+    {
+        if (assignment.TenantId == Guid.Empty)
+            return false;
+
+        var tenantIdString = assignment.TenantId.ToString();
+        return assignment.Resource.Service == "tenant"
+            && string.Equals(assignment.Resource.TenantIdString, tenantIdString, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(assignment.Resource.ResourcePath, $"tenants/tenant/{tenantIdString}", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(targetTenantSegment, tenantIdString, StringComparison.OrdinalIgnoreCase);
     }
 
     public virtual async Task<TenantUserPrincipalAssignment?> GetAssignmentAsync(
@@ -68,7 +92,16 @@ public class TenantUserPrincipalAssignmentRepository : BaseRepository<AppDbConte
             return null;
 
         var normalizedArn = arnResult.Value.Value;
-        var candidates = await _context.TenantPrincipalAssignments
+        var query = _context.TenantPrincipalAssignments.AsQueryable();
+
+        // Allow tenant-scoped idempotency checks during flows without a tenant claim (e.g. exchange-tenant-token)
+        // by bypassing the ambient query filter and scoping explicitly to the ARN's tenant segment.
+        if (Guid.TryParse(arnResult.Value.TenantIdString, out var arnTenantId) && arnTenantId != Guid.Empty)
+        {
+            query = query.IgnoreQueryFilters().Where(t => t.TenantId == arnTenantId);
+        }
+
+        var candidates = await query
             .Include(s => s.TenantUser)
             .Where(t => t.TenantUserId == tenantUserId && t.PrincipalId == principalId)
             .ToListAsync(token);

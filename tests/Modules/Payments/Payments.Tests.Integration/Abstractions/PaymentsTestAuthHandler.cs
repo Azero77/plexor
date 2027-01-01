@@ -37,6 +37,8 @@ public sealed class PaymentsTestAuthHandler(
 
         if (!string.Equals(authMethod, "Principal", StringComparison.OrdinalIgnoreCase))
             claims.Add(new Claim(CustomClaimTypes.IdentityId, "test-identity"));
+        else
+            claims.Add(new Claim(CustomClaimTypes.PrincipalScope, "az:*:*:*"));
 
         if (Context.Request.Headers.TryGetValue("X-Test-Tenant-Id", out var pinnedTenantId)
             && !string.IsNullOrWhiteSpace(pinnedTenantId))

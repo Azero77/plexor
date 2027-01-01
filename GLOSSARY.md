@@ -18,6 +18,10 @@ _Avoid_: organization, workspace, school
 The unique, lowercase hostname label that identifies an Academy on the Platform. Once assigned to an Academy, it stays permanently reserved even after the Academy is Deactivated.
 _Avoid_: slug, tenant id, domain when referring to the label alone
 
+**Reserved Subdomain**:
+A Subdomain held by the Platform that no Academy may claim, even when no Academy occupies it.
+_Avoid_: blocked slug, blacklist entry
+
 **Suspended Academy**:
 An Academy temporarily paused by the Platform. It remains discoverable so learners see its status, and can be reactivated back to Active.
 _Avoid_: deleted academy, disabled account
@@ -33,6 +37,24 @@ _Avoid_: user, customer, buyer
 **Library**:
 A physical retail branch that sells access codes over the counter.
 _Avoid_: store, branch
+
+### Identity & Access
+
+**Global User**:
+A cross-tenant human identity owned by Keycloak (primarily Students and families), not bound to any single Academy.
+_Avoid_: local user, admin principal
+
+**Tenant User**:
+An API-managed record mapping one Global User into a specific Academy, created via token exchange. Receives access through assigned managed Role principals (such as course enrollment plans).
+_Avoid_: IAM Principal, staff account
+
+**IAM Principal**:
+An Academy- or Platform-scoped security identity modeled after AWS IAM. A `User` principal with a non-null `PrincipalScope` authenticates with username/password (used for admins, content creators, support, and library staff); a `Role` principal with a null `PrincipalScope` is a managed template that cannot log in directly and is assigned to Tenant Users.
+_Avoid_: Global User, Tenant User
+
+**Principal Scope**:
+The ARN boundary pattern assigned to a login-able IAM Principal (`PrincipalType.User`). It caps every permission check made by that principal regardless of attached policies.
+_Avoid_: role name, tenant header
 
 ### Access & Selling
 
@@ -56,6 +78,26 @@ The event that asks Courses to grant access for a completed Purchase through its
 
 **Course Plan**:
 A purchasable tier of a course: it names the tier and defines the access window (no window means indefinite access).
+
+**Course Asset**:
+A course-scoped reference to an underlying media or content resource (such as a Video, Document, or Assessment), allowing the same resource to be reused across multiple courses in an Academy without re-uploading.
+_Avoid_: attachment, media copy
+
+**Placement**:
+The position of a curriculum resource inside a specific course, independent of the underlying asset's own identity. Learners address content by placement rather than by underlying asset identity.
+_Avoid_: flat asset id, direct link
+
+**Public Preview**:
+Anonymous, enrollment-free access to a single curriculum resource explicitly marked as previewable inside a published course, independent of storage visibility.
+_Avoid_: public bucket, free tier
+
+**Assignment Expiry**:
+The frozen point in time after which a Tenant User's assigned managed Role principal ceases to grant access, computed from the granting source's access window at grant time (no expiry means indefinite access).
+_Avoid_: principal expiry, enrollment clock
+
+**Contextual Authorization**:
+An authorization check in which a caller requests access to an underlying resource through a container it belongs to (such as a Course), verified against both the caller's permission on the container and active membership of the resource inside that container.
+_Avoid_: client-trusted scope, delegated bypass
 
 **Price Catalog**:
 The payments-module-owned record of what each sellable costs.

@@ -23,6 +23,7 @@ public abstract class CourseAsset : TenantOwnedAggregate
     }
 
     public abstract CourseAssetType CourseAssetType { get; }
+    // This Is the External Resource Arn not the arn inside the Courses Module
     public ResourceArn ResourceArn { get; private set; }
     public string Title { get; private set; }
     public Guid CourseId { get; private set; }

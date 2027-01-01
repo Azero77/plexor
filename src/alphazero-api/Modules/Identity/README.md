@@ -38,7 +38,7 @@ Stored directly on the `Principal` record. These are "Surgical Overrides" for a 
     "Sid": "AllowSpecificVideo",
     "Effect": true,
     "Actions": ["video:Stream"],
-    "Resources": ["az:video:T1:video/math-lesson-01"]
+    "Resources": ["az:video:T1:videos/video/math-lesson-01"]
   }
 ]
 ```
@@ -56,16 +56,16 @@ The `PolicyEvaluatorService` follows a strict **Hierarchical Evaluation Flow**:
 1.  **Explicit Deny:** If any policy (Inline or Managed) contains a matching action/resource with `Effect: false`, access is rejected immediately.
 2.  **Explicit Allow:** 
     *   **Inline Check:** Scans the `Principal`'s custom JSON array.
-    *   **Managed Check:** Scans joined policies. For roles, it uses the **Assignment Scope** (e.g., `az:courses:T1:course/101/*`) to bound the permissions.
+    *   **Managed Check:** Scans joined policies. For roles, it uses the **Assignment Scope** (e.g., `az:courses:T1:courses/course/101/*`) to bound the permissions.
 3.  **Implicit Deny:** If no matches are found, the request is rejected (Zero Trust).
 
 ### Resource ARN Format
 `az:{service}:{tenantId}:{resourcePath}`
-*   Example: `az:courses:4192-543:course/calculus-101/lesson/derivatives`
+*   Example: `az:courses:4192-543:courses/course/calculus-101/lesson/derivatives`
 
 ### Resource Pattern Matching
 *   **Wildcards:** `az:courses:*:*` matches everything in the courses module.
-*   **Placeholders:** `az:courses:T1:course/{courseId}` (future-proofing for variable injection).
+*   **Placeholders:** `az:courses:T1:courses/course/{courseId}` (future-proofing for variable injection).
 
 ---
 

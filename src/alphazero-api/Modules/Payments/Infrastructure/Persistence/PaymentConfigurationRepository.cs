@@ -145,6 +145,8 @@ public sealed class PaymentConfigurationRepository(AppDbContext context) : IPaym
             await context.ProviderAccounts
                 .Where(a => a.Id == configuration.Id)
                 .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(a => a.CredentialSecretName, configuration.CredentialSecretName)
+                    .SetProperty(a => a.WebhookSecretName, configuration.WebhookSecretName)
                     .SetProperty(a => a.UpdatedAt, updatedAt),
                     cancellationToken);
         }
@@ -174,4 +176,13 @@ public sealed class PaymentConfigurationRepository(AppDbContext context) : IPaym
             }
         }
     }
+
+    public Task<Guid> AddAuditAsync(
+        Guid? tenantId,
+        Guid aggregateId,
+        string action,
+        string payloadJson,
+        DateTime occurredAt,
+        CancellationToken cancellationToken) =>
+        PaymentsPersistenceHelpers.AddAuditAsync(context, tenantId, aggregateId, action, payloadJson, occurredAt, cancellationToken);
 }

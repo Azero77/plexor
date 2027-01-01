@@ -27,6 +27,18 @@ public class SecurityApiFactory : ApiFactory
     public override async Task InitializeAsync()
     {
         await base.InitializeAsync();
+        var identityOpts = new DbContextOptionsBuilder<AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext>()
+            .UseNpgsql(DbConnectionString, h =>
+            {
+                h.MigrationsAssembly(typeof(AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext).Assembly.FullName);
+                h.MigrationsHistoryTable("__IdentityMigrationHistory");
+            })
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.RelationalEventId.PendingModelChangesWarning))
+            .Options;
+        await using (var identityDb = new AlphaZero.Modules.Identity.Infrastructure.Persistance.AppDbContext(identityOpts, new AlphaZero.Shared.Infrastructure.Tenats.FakeTenantProvider()))
+        {
+            await identityDb.Database.MigrateAsync();
+        }
         await AlphaZero.Modules.Payments.Infrastructure.Persistence.Migrations.PaymentsSqlMigrationRunner.ApplyAsync(DbConnectionString);
     }
 
@@ -120,7 +132,7 @@ public class IAMPreprocessorTests : IClassFixture<SecurityApiFactory>
             var principalRepo = scope.ServiceProvider.GetRequiredService<IPrincipalRepository>();
             principalRepo.Add(principal);
 
-            var assignment = TenantUserPrincipalAssignment.Create(tenantB, user, principal, $"az:course:{tenantB}:course/{course.Id}",DateTime.UtcNow).Value;
+            var assignment = TenantUserPrincipalAssignment.Create(tenantB, user, principal, $"az:course:{tenantB}:courses/course/{course.Id}",DateTime.UtcNow).Value;
             identityDb.TenantPrincipalAssignments.Add(assignment);
 
             await identityDb.SaveChangesAsync();

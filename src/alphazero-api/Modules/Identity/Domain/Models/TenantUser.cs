@@ -67,6 +67,11 @@ public class TenantUser : AggregateRoot, IDomainTenantOwned
         LastMainDeviceSwitchDate = now;
         return Result.Success;
     }
+
+    public void ResetMainDeviceCooldown()
+    {
+        LastMainDeviceSwitchDate = null;
+    }
 }
 
 public enum DevicePlatform

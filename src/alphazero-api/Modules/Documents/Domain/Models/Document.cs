@@ -157,11 +157,16 @@ public class Document : AggregateRoot, IDomainTenantOwned, ISoftDeletable
         Status = DocumentStatus.Faulted;
     }
 
-    public ErrorOr<string> GetVariantDownloadKey(string variant)
+    public ErrorOr<string> GetVariantDownloadKey(string? variant)
     {
+        var normalized = variant?.Trim();
+        var wantsOriginal = string.IsNullOrEmpty(normalized)
+            || string.Equals(normalized, "original", StringComparison.OrdinalIgnoreCase);
+
         if (Metadata.TryGetValue("Variants", out var value) && value is JsonElement { ValueKind: JsonValueKind.Object } variants)
         {
-            if (variants.TryGetProperty(variant, out var property) && property.ValueKind == JsonValueKind.String)
+            var lookupKey = wantsOriginal ? "original" : normalized!;
+            if (variants.TryGetProperty(lookupKey, out var property) && property.ValueKind == JsonValueKind.String)
             {
                 var variantKey = property.GetString();
                 if (!string.IsNullOrEmpty(variantKey))
@@ -169,9 +174,35 @@ public class Document : AggregateRoot, IDomainTenantOwned, ISoftDeletable
                     return variantKey;
                 }
             }
-            return Error.Validation("Document.Variants", "Variant is not Found.");
+
+            if (!wantsOriginal)
+            {
+                return Error.Validation("Document.Variants", "Variant is not Found.");
+            }
         }
-        return Error.Validation("Document.Metadata", "Variants For this Type of Document is Not Supported");
+        else if (!wantsOriginal)
+        {
+            return Error.Validation("Document.Metadata", "Variants For this Type of Document is Not Supported");
+        }
+
+        if (!string.IsNullOrWhiteSpace(S3Key))
+        {
+            return S3Key;
+        }
+
+        return Error.Validation("Document.S3Key", "Source file key is not available.");
+    }
+
+    public string? GetPublicCdnUrl(string? publicCdnDomain)
+    {
+        if (!IsPublic || string.IsNullOrWhiteSpace(publicCdnDomain))
+            return null;
+
+        var key = GetVariantDownloadKey("original");
+        if (key.IsError || string.IsNullOrWhiteSpace(key.Value))
+            return null;
+
+        return $"{publicCdnDomain.TrimEnd('/')}/{key.Value.TrimStart('/')}";
     }
     public ResourceArn Arn => ResourceArn.ForDocument(TenantId, Id);
 }

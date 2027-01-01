@@ -60,12 +60,19 @@ public class AssessmentGradingCompletedDomainEvent : DomainEvent
     public Guid AssessmentId { get; }
     public Guid StudentId { get; }
     public decimal Score { get; }
+    public decimal PassingScoreSnapshot { get; }
 
-    public AssessmentGradingCompletedDomainEvent(Guid submissionId, Guid assessmentId, Guid studentId, decimal score)
+    public AssessmentGradingCompletedDomainEvent(
+        Guid submissionId,
+        Guid assessmentId,
+        Guid studentId,
+        decimal score,
+        decimal passingScoreSnapshot)
     {
         SubmissionId = submissionId;
         AssessmentId = assessmentId;
         StudentId = studentId;
         Score = score;
+        PassingScoreSnapshot = passingScoreSnapshot;
     }
 }

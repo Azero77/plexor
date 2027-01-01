@@ -36,8 +36,7 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
     private readonly ITenantProvider _tenantProvider;
     private readonly ICurrentTenantUserRepository _currentUserRepository;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly IPolicyEvaluatorService? _policyEvaluatorService;
-    private readonly IAuthorizationContextProvider? _authorizationContextProvider;
+    private readonly ResourceAuthorizationService _resourceAuthorizationService;
     private readonly ILogger<SellCodeCommandHandler> _logger;
 
     public SellCodeCommandHandler(
@@ -47,16 +46,14 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
         ICurrentTenantUserRepository currentUserRepository,
         IPasswordHasher passwordHasher,
         ILogger<SellCodeCommandHandler> logger,
-        IPolicyEvaluatorService? policyEvaluatorService = null,
-        IAuthorizationContextProvider? authorizationContextProvider = null)
+        ResourceAuthorizationService resourceAuthorizationService)
     {
         _accessCodeRepository = accessCodeRepository;
         _saleRecordRepository = saleRecordRepository;
         _tenantProvider = tenantProvider;
         _currentUserRepository = currentUserRepository;
         _passwordHasher = passwordHasher;
-        _policyEvaluatorService = policyEvaluatorService;
-        _authorizationContextProvider = authorizationContextProvider;
+        _resourceAuthorizationService = resourceAuthorizationService;
         _logger = logger;
     }
 
@@ -97,7 +94,17 @@ public sealed class SellCodeCommandHandler : IRequestHandler<SellCodeCommand, Er
             return Error.Validation("AccessCode.MissingLibrary", "A library must be associated with the access code to record a sale.");
         }
         
-        //NO NEED TO EVALUATE PERMISSIONS, will already be handled by the Sell Endpoint
+        // 5. Re-evaluate library:SellCodes against the code's owning library (or tenant root
+        // for unassigned admin codes where LibraryId is null). Prevents a Worker scoped to
+        // Library A from selling a code owned by Library B by passing LibraryId = A.
+        var resourceArn = accessCode.LibraryId.HasValue
+            ? ResourceArn.ForLibrary(accessCode.TenantId, accessCode.LibraryId.Value)
+            : ResourceArn.ForTenant(accessCode.TenantId);
+        var authResult = await _resourceAuthorizationService.AuthorizeAsync(Permissions.Library.SellCodes.Name, resourceArn, cancellationToken);
+        if (authResult.IsError)
+        {
+            return authResult.Errors;
+        }
 
         // 6. Check existing sale record (unique active sale)
         var alreadyHasSale = await _saleRecordRepository.ExistsForCodeAsync(accessCode.Id, cancellationToken);

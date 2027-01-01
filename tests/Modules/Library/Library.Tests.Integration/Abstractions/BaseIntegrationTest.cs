@@ -36,7 +36,8 @@ public abstract class BaseIntegrationTest : IAsyncLifetime
         _respawner = await Respawner.CreateAsync(connection, new RespawnerOptions
         {
             DbAdapter = DbAdapter.Postgres,
-            SchemasToInclude = [AppDbContext.Schema]
+            SchemasToInclude = [AppDbContext.Schema],
+            TablesToIgnore = [new Respawn.Graph.Table(AppDbContext.Schema, "__LibraryMigrationHistory")]
         });
 
         await _respawner.ResetAsync(connection);

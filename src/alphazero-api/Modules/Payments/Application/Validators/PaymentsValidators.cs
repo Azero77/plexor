@@ -112,6 +112,17 @@ public sealed class SetProviderAccountStatusValidator : AbstractValidator<SetPro
     }
 }
 
+public sealed class UpdateProviderAccountValidator : AbstractValidator<UpdateProviderAccount>
+{
+    public UpdateProviderAccountValidator()
+    {
+        RuleFor(x => x.ProviderAccountId).NotEmpty();
+        RuleFor(x => x.ExternalAccountId).MaximumLength(255).When(x => x.ExternalAccountId is not null);
+        RuleFor(x => x.CredentialSecretName).MaximumLength(255).When(x => x.CredentialSecretName is not null);
+        RuleFor(x => x.WebhookSecretName).MaximumLength(255).When(x => x.WebhookSecretName is not null);
+    }
+}
+
 public sealed class ConfigureProviderCurrencyRouteValidator : AbstractValidator<ConfigureProviderCurrencyRoute>
 {
     public ConfigureProviderCurrencyRouteValidator()

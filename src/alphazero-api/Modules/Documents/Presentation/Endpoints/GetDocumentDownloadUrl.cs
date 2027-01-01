@@ -1,17 +1,15 @@
 using AlphaZero.Modules.Documents.Application.Queries.GetDocumentDownloadUrl;
-using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Documents.Presentation.Endpoints;
 
-public record GetDocumentDownloadUrlRequest 
-{ 
-    public Guid DocumentId { get; init; } 
-    [QueryParam] public string? VariantName { get; init; } 
+public record GetDocumentDownloadUrlRequest
+{
+    public Guid DocumentId { get; init; }
+    [QueryParam] public string? VariantName { get; init; }
 }
 
 public class GetDocumentDownloadUrlSummary : Summary<GetDocumentDownloadUrlEndpoint>
@@ -19,7 +17,7 @@ public class GetDocumentDownloadUrlSummary : Summary<GetDocumentDownloadUrlEndpo
     public GetDocumentDownloadUrlSummary()
     {
         Summary = "Generates a download URL for a document";
-        Description = "Returns a pre-signed S3 URL for secure downloading of the document.";
+        Description = "Returns a public CDN URL for public documents (anonymous allowed) or a pre-signed download URL for private documents (authorized strictly for staff with documents:View).";
         Response<GetDocumentDownloadUrlResponse>(200, "URL generated successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden");
@@ -27,31 +25,27 @@ public class GetDocumentDownloadUrlSummary : Summary<GetDocumentDownloadUrlEndpo
     }
 }
 
-public class GetDocumentDownloadUrlEndpoint : Endpoint<GetDocumentDownloadUrlRequest, GetDocumentDownloadUrlResponse>
+public class GetDocumentDownloadUrlEndpoint(DocumentsModule module)
+    : Endpoint<GetDocumentDownloadUrlRequest, GetDocumentDownloadUrlResponse>
 {
-    private readonly DocumentsModule _module;
-
-    public GetDocumentDownloadUrlEndpoint(DocumentsModule module)
-    {
-        _module = module;
-    }
-
     public override void Configure()
     {
         Get("/documents/{DocumentId}/download-url");
-        this.AccessControl("content:read", (req, tenantId) => ResourceArn.ForDocument(tenantId, req.DocumentId));
+        AllowAnonymous();
         Description(d => d.WithTags("Documents"));
         Summary(new GetDocumentDownloadUrlSummary());
     }
 
     public override async Task HandleAsync(GetDocumentDownloadUrlRequest req, CancellationToken ct)
     {
-        var query = new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName ?? "");
-        var result = await _module.Send(query, ct);
-
+        var contextArn = HttpContext.Request.Headers[DocumentContextualAuth.ContextHeaderName].FirstOrDefault();
+        var result = await module.Send(new GetDocumentDownloadUrlQuery(req.DocumentId, req.VariantName, contextArn), ct);
         if (result.IsError)
         {
-            await this.SendErrorResponseAsync(result.Errors, ct);
+            var statusCodeOverride = result.FirstError.NumericType == StatusCodes.Status503ServiceUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : (int?)null;
+            await this.SendErrorResponseAsync(result.Errors, statusCodeOverride, ct);
             return;
         }
 

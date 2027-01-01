@@ -1,9 +1,6 @@
 using AlphaZero.Modules.Courses.Application.Enrollments.Queries.GetEnrollment;
-using AlphaZero.Shared.Authorization;
-using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
 using FastEndpoints;
-using MediatR;
 using Microsoft.AspNetCore.Http;
 
 namespace AlphaZero.Modules.Courses.Presentation.Enrollments.Get;
@@ -28,35 +25,25 @@ public class GetEnrollmentSummary : Summary<GetEnrollmentEndpoint>
     public GetEnrollmentSummary()
     {
         Summary = "Retrieves enrollment details";
-        Description = "Returns the student enrollment details including completion percentage and status.";
+        Description = "Returns the student enrollment details including completion percentage and status. Authorized for the owning TenantUser or staff holding enrollments:View on the parent course.";
         Response<EnrollmentResponse>(200, "Enrollment retrieved successfully");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing enrollments:View permission)");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Enrollment not found (Enrollment.NotFound)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing ownership or enrollments:View permission on parent course; also returned when enrollment does not exist or belongs to another tenant)");
     }
 }
 
-public class GetEnrollmentEndpoint : Endpoint<GetEnrollmentRequest, EnrollmentResponse>
+public class GetEnrollmentEndpoint(CoursesModule module) : Endpoint<GetEnrollmentRequest, EnrollmentResponse>
 {
-    private readonly CoursesModule _module;
-
-    public GetEnrollmentEndpoint(CoursesModule module)
-    {
-        _module = module;
-    }
-
     public override void Configure()
     {
         Get("/courses/enrollments/{Id}");
-        this.AccessControl("enrollments:View", (req, tenantId) => ResourceArn.ForEnrollment(tenantId, req.Id));
         Description(d => d.WithTags("Enrollment"));
         Summary(new GetEnrollmentSummary());
     }
 
     public override async Task HandleAsync(GetEnrollmentRequest req, CancellationToken ct)
     {
-        var query = new GetEnrollmentQuery(req.Id);
-        var result = await _module.Send(query, ct);
+        var result = await module.Send(new GetEnrollmentQuery(req.Id), ct);
 
         if (result.IsError)
         {

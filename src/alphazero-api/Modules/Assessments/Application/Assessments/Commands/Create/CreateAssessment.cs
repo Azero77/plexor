@@ -3,10 +3,13 @@ using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments;
 using AlphaZero.Modules.Assessments.Domain.Aggregates.Assessments.Servies;
 using AlphaZero.Modules.Assessments.Domain.Enums;
 using AlphaZero.Modules.Assessments.Domain.Models.Content;
+using AlphaZero.Modules.Assessments.IntegrationEvents;
 using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using FluentValidation;
+using MassTransit;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
@@ -17,7 +20,8 @@ public record CreateAssessmentCommand(
     string? Description, 
     string Type, 
     decimal PassingScore,
-    AssessmentContent? InitialContent = null) : ICommand<Guid>;
+    AssessmentContent? InitialContent = null,
+    string? TargetResourceArn = null) : ICommand<Guid>;
 
 public class CreateAssessmentCommandValidator : AbstractValidator<CreateAssessmentCommand>
 {
@@ -29,6 +33,7 @@ public class CreateAssessmentCommandValidator : AbstractValidator<CreateAssessme
             .NotEmpty()
             .IsEnumName(typeof(AssessmentType), caseSensitive: false)
             .WithMessage("Invalid assessment type.");
+        RuleFor(x => x.TargetResourceArn).ValidTargetResourceArn();
     }
 }
 
@@ -37,27 +42,44 @@ public sealed class CreateAssessmentCommandHandler : IRequestHandler<CreateAsses
     private readonly IAssessmentRepository _assessmentRepository;
     private readonly ITenantProvider _tenantProvider;
     private readonly ILogger<CreateAssessmentCommandHandler> _logger;
+    private readonly IAssestmentValidtorFactory _assestmentValidtorFactory;
+    private readonly IPublishEndpoint _publishEndpoint;
 
     public CreateAssessmentCommandHandler(
         IAssessmentRepository assessmentRepository,
         ITenantProvider tenantProvider,
         ILogger<CreateAssessmentCommandHandler> logger,
-        IAssestmentValidtorFactory assestmentValidtorFactory)
+        IAssestmentValidtorFactory assestmentValidtorFactory,
+        IPublishEndpoint publishEndpoint)
     {
         _assessmentRepository = assessmentRepository;
         _tenantProvider = tenantProvider;
         _logger = logger;
         _assestmentValidtorFactory = assestmentValidtorFactory;
+        _publishEndpoint = publishEndpoint;
     }
-
-    private readonly IAssestmentValidtorFactory _assestmentValidtorFactory;
 
     public async Task<ErrorOr<Guid>> Handle(CreateAssessmentCommand request, CancellationToken cancellationToken)
     {
         var tenantId = _tenantProvider.GetTenant();
         if (tenantId is null) return Error.Unauthorized("Tenant.NotFound", "Tenant not found.");
 
+        string? normalizedTargetArn = null;
+        if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
+        {
+            if (!ResourceArn.TryParse(request.TargetResourceArn.Trim(), out var targetArn))
+                return Error.Validation("Assessment.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
+
+            if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                return Error.Forbidden("Assessment.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
+
+            normalizedTargetArn = targetArn.Value;
+        }
+
         var assessmentType = Enum.Parse<AssessmentType>(request.Type, ignoreCase: true);
+
+        if (assessmentType != AssessmentType.MCQ)
+            return Error.Validation("Assessment.UnsupportedType", "Only MCQ assessments are supported in MVP.");
 
         var assessmentId = Guid.NewGuid();
         var assessmentResult = Assessment.Create(
@@ -74,10 +96,14 @@ public sealed class CreateAssessmentCommandHandler : IRequestHandler<CreateAsses
         
         if (request.InitialContent != null)
         {
-            assessment.UpdateContent(request.InitialContent, _assestmentValidtorFactory.CreateValidator(assessmentType));
+            var contentResult = assessment.UpdateContent(request.InitialContent, _assestmentValidtorFactory.CreateValidator(assessmentType));
+            if (contentResult.IsError) return contentResult.Errors;
         }
 
         _assessmentRepository.Add(assessment);
+        await _publishEndpoint.Publish(
+            new AssessmentCreatedIntegrationEvent(assessmentId, tenantId.Value, request.Title, normalizedTargetArn),
+            cancellationToken);
         _logger.LogInformation("Assessment {AssessmentId} created of type {Type}.", assessmentId, assessmentType);
 
         return assessmentId;

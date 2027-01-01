@@ -428,7 +428,7 @@ public class PaymentsArchitectureTests
             .Where(t => !t.IsAbstract && !t.IsInterface &&
                         t.GetInterfaces().Any(i =>
                             i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>)))
-            .Where(t => t.Name is not ("ListPaymentProviders" or "ListActiveShamCashSyncTargets" or "ListActiveStripeSyncTargets")) // configuration catalogs only, not money tables
+            .Where(t => t.Name is not ("ListPaymentProviders" or "ListProviderDirectory" or "ListWebhookEvents" or "ListActiveShamCashSyncTargets" or "ListActiveStripeSyncTargets")) // configuration catalogs & platform webhook metadata (no money/payload join)
             .ToList();
 
         var unscopedQueries = new List<string>();
@@ -464,8 +464,8 @@ public class PaymentsArchitectureTests
                     continue;
                 }
 
-                // Non-money metadata catalogs
-                if (method.Name is "ListPaymentProvidersAsync" or "ListActiveOrDegradedAccountsAsync")
+                // Non-money metadata catalogs / platform webhook event metadata (no payload blob)
+                if (method.Name is "ListPaymentProvidersAsync" or "ListProviderDirectoryAsync" or "ListWebhookEventsAsync" or "ListActiveOrDegradedAccountsAsync")
                     continue;
 
                 var paramNames = method.GetParameters().Select(p => p.Name ?? string.Empty);

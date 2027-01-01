@@ -15,7 +15,8 @@ namespace AlphaZero.Modules.Identity.Application.Principals.Commands.AssignPrinc
 public record AssignPrincipalToUserCommand(
     Guid TenantUserId,
     Guid PrincipalId,
-    string ResourceArn) : ICommand<Guid>;
+    string ResourceArn,
+    DateTimeOffset? ExpiresAt = null) : ICommand<Guid>;
 
 public class AssignPrincipalToUserCommandValidator : AbstractValidator<AssignPrincipalToUserCommand>
 {
@@ -83,15 +84,6 @@ public sealed class AssignPrincipalToUserCommandHandler : IRequestHandler<Assign
 
         var existingAssignment = candidates.FirstOrDefault(c => c.Resource.Value == normalizedArn);
 
-        if (existingAssignment is not null)
-        {
-            _logger.LogInformation(
-                "Principal {PrincipalId} was already assigned to User {UserId} for Resource {ResourceArn}. Returning existing assignment ID {AssignmentId}.",
-                request.PrincipalId, request.TenantUserId, request.ResourceArn, existingAssignment.Id);
-
-            return existingAssignment.Id;
-        }
-
         var user = await _userRepository.GetById(request.TenantUserId);
         if (user is null) return Error.NotFound("User.NotFound", "User not found.");
 
@@ -99,13 +91,19 @@ public sealed class AssignPrincipalToUserCommandHandler : IRequestHandler<Assign
         if (principal is null) return Error.NotFound("Principal.NotFound", "Principal not found.");
         if (principal.IsDeleted) return Error.Validation("Principal.Deleted", "Cannot assign a soft-deleted principal.");
 
-        var result = TenantUserPrincipalAssignment.Create(tenantId.Value, user, principal, request.ResourceArn, _clock.Now);
+        var result = TenantUserPrincipalAssignment.Create(tenantId.Value, user, principal, request.ResourceArn, _clock.Now, request.ExpiresAt);
         if (result.IsError) return result.Errors;
+
+        // Re-grant/renewal: delete-and-recreate so TimeCreated and ExpiresAt refresh cleanly and cache evicts.
+        if (existingAssignment is not null)
+        {
+            _assignmentRepository.Remove(existingAssignment);
+        }
 
         _assignmentRepository.Add(result.Value);
 
-        _logger.LogInformation("Principal {PrincipalId} assigned to User {UserId} for Resource {ResourceArn} in Tenant {TenantId}.", 
-            request.PrincipalId, request.TenantUserId, request.ResourceArn, tenantId.Value);
+        _logger.LogInformation("Principal {PrincipalId} assigned to User {UserId} for Resource {ResourceArn} in Tenant {TenantId} (ExpiresAt={ExpiresAt}).", 
+            request.PrincipalId, request.TenantUserId, request.ResourceArn, tenantId.Value, request.ExpiresAt);
 
         return result.Value.Id;
     }

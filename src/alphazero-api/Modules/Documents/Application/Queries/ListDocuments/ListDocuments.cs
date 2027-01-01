@@ -14,19 +14,26 @@ public record DocumentSummaryResponse(
     string? Description,
     string FileType,
     long FileSizeBytes,
-    DateTime CreatedOn);
+    DateTime CreatedOn,
+    string Type,
+    string Status,
+    bool IsPublic,
+    string? PublicUrl);
 
 public sealed class ListDocumentsQueryHandler : IRequestHandler<ListDocumentsQuery, ErrorOr<List<DocumentSummaryResponse>>>
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly ITenantProvider _tenantProvider;
+    private readonly Aspire.Shared.AWSResources _awsResources;
 
     public ListDocumentsQueryHandler(
         IDocumentRepository documentRepository,
-        ITenantProvider tenantProvider)
+        ITenantProvider tenantProvider,
+        Aspire.Shared.AWSResources awsResources)
     {
         _documentRepository = documentRepository;
         _tenantProvider = tenantProvider;
+        _awsResources = awsResources;
     }
 
     public async Task<ErrorOr<List<DocumentSummaryResponse>>> Handle(ListDocumentsQuery request, CancellationToken cancellationToken)
@@ -45,7 +52,11 @@ public sealed class ListDocumentsQueryHandler : IRequestHandler<ListDocumentsQue
                 d.Description,
                 d.FileType,
                 d.FileSizeBytes,
-                d.CreatedOn))
+                d.CreatedOn,
+                d.Type.ToString(),
+                d.Status.ToString(),
+                d.IsPublic,
+                d.GetPublicCdnUrl(_awsResources.DocumentPublicCdnDomain)))
             .ToList();
 
         return result;

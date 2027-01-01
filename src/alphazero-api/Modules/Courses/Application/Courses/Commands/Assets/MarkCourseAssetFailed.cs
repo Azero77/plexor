@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
 using AlphaZero.Shared.Application;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using ErrorOr;
 using FluentValidation;
@@ -8,13 +9,17 @@ using Microsoft.Extensions.Logging;
 
 namespace AlphaZero.Modules.Courses.Application.Courses.Commands.Assets;
 
-public record MarkCourseAssetFailedCommand(Guid AssetId, string Reason) : ICommand<Success>;
+public record MarkCourseAssetFailedCommand(
+    Guid TenantId,
+    ResourceArn ResourceArn,
+    string Reason) : ICommand<Success>;
 
 public class MarkCourseAssetFailedCommandValidator : AbstractValidator<MarkCourseAssetFailedCommand>
 {
     public MarkCourseAssetFailedCommandValidator()
     {
-        RuleFor(x => x.AssetId).NotEmpty();
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ResourceArn).NotNull();
         RuleFor(x => x.Reason).NotEmpty();
     }
 }
@@ -36,19 +41,27 @@ public sealed class MarkCourseAssetFailedCommandHandler
     public async Task<ErrorOr<Success>> Handle(
         MarkCourseAssetFailedCommand request, CancellationToken ct)
     {
-        var asset = await _assetRepository.GetById(request.AssetId, ct);
-        if (asset is null)
+        var assets = await _assetRepository.Get(
+            a => a.TenantId == request.TenantId && a.ResourceArn.Equals(request.ResourceArn),
+            ct);
+        if (assets.Count == 0)
         {
-            _logger.LogDebug("No course asset found for resource {AssetId}, skipping", request.AssetId);
+            _logger.LogDebug("No course asset found for resource {ResourceArn}, skipping", request.ResourceArn);
             return Result.Success;
         }
 
-        var result = asset.MarkFailed();
-        if (result.IsError) return result.Errors;
+        foreach (var asset in assets)
+        {
+            if (asset.State != CourseAssetState.Pending)
+                continue;
 
-        _assetRepository.Update(asset);
-        _logger.LogWarning("CourseAsset {AssetId} marked as failed. Reason: {Reason}", 
-            request.AssetId, request.Reason);
+            var result = asset.MarkFailed();
+            if (result.IsError) return result.Errors;
+
+            _assetRepository.Update(asset);
+            _logger.LogWarning("CourseAsset {AssetId} ({ResourceArn}) marked as failed. Reason: {Reason}",
+                asset.Id, request.ResourceArn, request.Reason);
+        }
 
         return Result.Success;
     }

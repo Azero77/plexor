@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Assessments.Application.Submissions.Queries.GetSubmissions;
 using AlphaZero.Modules.Assessments.Presentation;
+using AlphaZero.Modules.Assessments.Presentation.Endpoints.Assessments;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Presentation.Extensions;
@@ -24,6 +25,7 @@ public class ListSubmissionsSummary : Summary<ListSubmissionsEndpoint>
         Summary = "Lists assessment submissions";
         Description = "Retrieves a paginated list of submissions optionally filtered by assessment or status.";
         Response<PagedResult<SubmissionSummaryDto>>(200, "Submissions retrieved successfully");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (invalid page, perPage, or status)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing assessments:ViewSubmissions permission)");
     }
@@ -34,20 +36,32 @@ public class ListSubmissionsEndpoint(AssessmentsModule module) : Endpoint<ListSu
     public override void Configure()
     {
         Get("/assessments/submissions");
-        
-        // If AssessmentId is provided, we check access to that specific assessment.
-        // If not, we check for tenant-wide submission view permissions.
-        this.AccessControl("assessments:ViewSubmissions", (req, tenantId) => 
-            req.AssessmentId.HasValue 
-                ? ResourceArn.ForAssessment(tenantId, req.AssessmentId.Value) 
-                : ResourceArn.ForTenant(tenantId));
-
         Description(d => d.WithTags("Submissions"));
         Summary(new ListSubmissionsSummary());
     }
 
     public override async Task HandleAsync(ListSubmissionsRequest req, CancellationToken ct)
     {
+        var contextArn = req.AssessmentId.HasValue
+            ? HttpContext.Request.Headers[AssessmentContextualAuthorization.ContextHeaderName].FirstOrDefault()
+            : null;
+
+        var authorized = await AssessmentContextualAuthorization.AuthorizeAsync(
+            this,
+            AlphaZero.Shared.Authorization.Permissions.Assessments.ViewSubmissions.Name,
+            tenantId => req.AssessmentId.HasValue
+                ? ResourceArn.ForAssessment(tenantId, req.AssessmentId.Value)
+                : ResourceArn.ForTenant(tenantId),
+            contextArn,
+            targetArnFactory: req.AssessmentId.HasValue
+                ? tenantId => ResourceArn.ForAssessment(tenantId, req.AssessmentId.Value)
+                : null,
+            isMutating: false,
+            validateContextWhenFlatAllowed: false,
+            ct);
+        if (!authorized)
+            return;
+
         var query = new GetSubmissionsQuery(req.AssessmentId, req.Status, req.Page, req.PerPage);
         var result = await module.Send(query, ct);
 

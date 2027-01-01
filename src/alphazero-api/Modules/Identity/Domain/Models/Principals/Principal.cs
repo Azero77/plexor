@@ -55,6 +55,19 @@ public class Principal : AggregateRoot, IDomainTenantOwned
 
     public void MarkDeleted() => IsDeleted = true;
 
+    public ErrorOr<Success> ResetPassword(string newPasswordHash)
+    {
+        if (PrincipalType != PrincipalType.User || IsManaged)
+        {
+            return Error.Conflict(
+                "Principal.ManagedOrRole",
+                "Password reset is only allowed for local non-managed User principals.");
+        }
+
+        PasswordHash = newPasswordHash;
+        return Result.Success;
+    }
+
     public void AddPolicy(IPolicy policy)
     {
         if (!_policies.Any(p => p is Entity e && policy is Entity pe && e.Id == pe.Id))

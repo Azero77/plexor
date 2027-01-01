@@ -20,7 +20,7 @@ public static class UpdateVideoInfo
         {
             app.MapPatch("api/video-uploading/debug/videos/{id:guid}", Handler)
                .WithTags("Video Uploading Debug")
-               .AccessControl("video:Edit", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())))
+               .AccessControlWithContext("video:Edit", (ctx, tenantId) => ResourceArn.ForVideo(tenantId, Guid.Parse(ctx.Request.RouteValues["id"]?.ToString() ?? Guid.Empty.ToString())), isMutating: true)
                .WithSummary("Updates video title and description")
                .WithDescription("Updates metadata of an uploaded video.")
                .Produces(StatusCodes.Status204NoContent)

@@ -8,7 +8,7 @@ namespace Library.UnitTests.Domain;
 public class AccessCodeTests
 {
     private static readonly Guid TenantId = Guid.NewGuid();
-    private static readonly ResourceArn TargetResource = ResourceArn.Create("az:course:tenant:course/101").Value;
+    private static readonly ResourceArn TargetResource = ResourceArn.Create("az:course:tenant:courses/course/101").Value;
     private static readonly JsonDocument Metadata = JsonDocument.Parse("{}");
 
     private static AccessCode CreateMintedCode(DateTime? expiresAt = null)
@@ -427,6 +427,27 @@ public class AccessCodeTests
         result.FirstError.Code.Should().Be("AccessCode.InvalidStatus");
         code.Status.Should().Be(AccessCodeStatus.Sold);
         code.DomainEvents.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Redeemed_Can_RecordLateSale_AndKeepRedeemedStatus()
+    {
+        var libraryId = Guid.NewGuid();
+        var sellerId = Guid.NewGuid();
+        var code = CreateRedeemedCode(Guid.NewGuid());
+
+        var result = code.Sell(libraryId, sellerId, 49.99m, "USD");
+
+        result.IsError.Should().BeFalse();
+        code.Status.Should().Be(AccessCodeStatus.Redeemed);
+        code.ExpectedPreviousStatus.Should().Be(AccessCodeStatus.Redeemed);
+        var soldEvent = code.DomainEvents.Should().ContainSingle(e => e is AccessCodeSoldDomainEvent)
+            .Subject as AccessCodeSoldDomainEvent;
+        soldEvent.Should().NotBeNull();
+        soldEvent!.LibraryId.Should().Be(libraryId);
+        soldEvent.SoldByUserId.Should().Be(sellerId);
+        soldEvent.Price.Should().Be(49.99m);
+        soldEvent.Currency.Should().Be("USD");
     }
 
     [Fact]

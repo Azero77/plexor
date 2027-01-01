@@ -59,7 +59,7 @@ public class PolicyEvaluationEngine(ConditionEvaluatorService conditionEvaluator
             if (matchResult.Value)
             {
                 if (!statement.Effect) 
-                    return Error.Forbidden("Access.Denied", "Explicit deny.");
+                    return Error.Forbidden("Access.ExplicitDeny", "Explicit deny.");
                 
                 isAllowed = true;
             }
@@ -84,20 +84,26 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
 {
     private readonly ITenantUserPrincipalAssignmentRepository _assignmentRepository;
     private readonly IPolicyEvaluationEngine _evaluationEngine;
+    private readonly IClock _clock;
 
     public TenantUserAuthorizationStrategy(
         ITenantUserPrincipalAssignmentRepository assignmentRepository,
-        IPolicyEvaluationEngine evaluationEngine)
+        IPolicyEvaluationEngine evaluationEngine,
+        IClock? clock = null)
     {
         _assignmentRepository = assignmentRepository;
         _evaluationEngine = evaluationEngine;
+        _clock = clock ?? new Clock();
     }
 
     public AuthenticationMethod Method => AuthenticationMethod.TenantUser;
 
     public async Task<ErrorOr<Success>> Authorize(AuthorizationContext context)
     {
-        var targetArnResult = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
+        var targetArnResult = ResourceArn.Create(
+            context.ResourceType,
+            PolicyTargetArnHelper.ResolveTenantSegment(context),
+            context.ResourcePath);
         if (targetArnResult.IsError) return Error.Forbidden("Resource.Invalid");
         var targetArn = targetArnResult.Value;
 
@@ -107,8 +113,19 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
         if (assignment is null)
             return Error.Forbidden("Access.Denied", "No matching assignments found.");
 
+        var nowUtc = new DateTimeOffset(DateTime.SpecifyKind(_clock.Now, DateTimeKind.Utc));
+        if (assignment.ExpiresAt is { } expiresAt && nowUtc >= expiresAt)
+            return Error.Forbidden("Access.Expired", "The principal assignment has expired.");
+
         var statements = new List<PolicyStatement>();
-        string scope = $"az:*:{assignment.TenantId}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
+        var assignmentTenantSegment = assignment.TenantId == Guid.Empty
+            ? ResourceArn.GlobalTenant
+            : assignment.TenantId.ToString();
+        string scope = assignment.Resource.Service == "tenant"
+            && assignment.TenantId != Guid.Empty
+            && string.Equals(assignment.Resource.ResourcePath, $"tenants/tenant/{assignmentTenantSegment}", StringComparison.OrdinalIgnoreCase)
+            ? $"az:*:{assignmentTenantSegment}:*"
+            : $"az:*:{assignmentTenantSegment}:{assignment.Resource.ResourcePath}/*"; //resource path is arn not a pattern so we must include /* in the end 
         
         foreach (var policy in assignment.Policies)
         {
@@ -117,7 +134,7 @@ public class TenantUserAuthorizationStrategy : IAuthorizationStrategy
             statements.AddRange(statementsResult.Value);
         }
 
-        return await _evaluationEngine.Evaluate(statements, context, targetArn);
+        return await _evaluationEngine.Evaluate(statements, context with { AssignmentExpiresAt = assignment.ExpiresAt }, targetArn);
     }
 }
 
@@ -142,13 +159,16 @@ public class PrincipalUserAuthorizationStrategy : IAuthorizationStrategy
         if (principal is null) return Error.Forbidden("Principal.NotFound");
         if (principal.IsDeleted) return Error.Forbidden("Principal.Deleted", "This principal has been deleted.");
 
-        var targetArnResult = ResourceArn.Create(context.ResourceType, context.TenantId?.ToString() ?? ResourceArn.GlobalTenant, context.ResourcePath);
+        var targetArnResult = ResourceArn.Create(
+            context.ResourceType,
+            PolicyTargetArnHelper.ResolveTenantSegment(context),
+            context.ResourcePath);
         if (targetArnResult.IsError) return Error.Forbidden("Resource.Invalid");
         var targetArn = targetArnResult.Value;
 
         if (context.TenantId is null) return Error.Forbidden("Access.Denied", "TenantId is required.");
 
-        var activeScope = principal.PrincipalScope?.Value ?? "az:*";
+        var activeScope = principal.PrincipalScope?.Value ?? ResourcePattern.All.Value;
         var statements = new List<PolicyStatement>();
 
         foreach (var policy in principal.Policies)

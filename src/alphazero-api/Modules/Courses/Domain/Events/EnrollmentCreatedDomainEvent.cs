@@ -16,13 +16,15 @@ public class EnrollmentCreatedDomainEvent : DomainEvent
     public Guid CourseId { get; }
     public Guid TenantId { get; }
     public Guid? CoursePlanPrincipalId { get; }
+    public DateTimeOffset? ExpiresAt { get; }
 
-    public EnrollmentCreatedDomainEvent(Guid enrollmentId, Guid studentId, Guid courseId, Guid tenantId = default, Guid? coursePlanPrincipalId = null)
+    public EnrollmentCreatedDomainEvent(Guid enrollmentId, Guid studentId, Guid courseId, Guid tenantId = default, Guid? coursePlanPrincipalId = null, DateTimeOffset? expiresAt = null)
     {
         EnrollmentId = enrollmentId;
         StudentId = studentId;
         CourseId = courseId;
         TenantId = tenantId;
         CoursePlanPrincipalId = coursePlanPrincipalId;
+        ExpiresAt = expiresAt;
     }
 }

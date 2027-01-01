@@ -1,5 +1,6 @@
 using AlphaZero.Modules.Identity.Application.Auth.Extensions;
 using AlphaZero.Modules.Identity.Domain.Models;
+using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Shared.Authorization;
 using AlphaZero.Shared.Infrastructure.Repositores;
 using AlphaZero.Shared.Application;
@@ -29,6 +30,10 @@ public class LoginAsTenantUserValidator : AbstractValidator<LoginAsTenantUserCom
 {
     public LoginAsTenantUserValidator()
     {
+        RuleFor(x => x.PublicKey)
+            .NotEmpty()
+            .WithMessage("PublicKey is required.");
+
         RuleFor(x => x.Platform)
             .IsEnumName(typeof(DevicePlatform), caseSensitive: false);
     }
@@ -36,25 +41,40 @@ public class LoginAsTenantUserValidator : AbstractValidator<LoginAsTenantUserCom
 
 public sealed class LoginAsTenantUserCommandHandler : IRequestHandler<LoginAsTenantUserCommand, ErrorOr<TokenResponse>>
 {
+    public static readonly Guid StudentRolePrincipalId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
     private readonly IRepository<TenantUser> _userRepository;
+    private readonly IPrincipalRepository _principalRepository;
+    private readonly ITenantUserPrincipalAssignmentRepository _assignmentRepository;
     private readonly ILogger<LoginAsTenantUserCommandHandler> _logger;
     private readonly IJwtProvider _jwtProvider; 
     private readonly IClock _clock;
+    private readonly ITenantLifecycleGuard _tenantLifecycleGuard;
 
     public LoginAsTenantUserCommandHandler(
-        IRepository<TenantUser> userRepository, 
+        IRepository<TenantUser> userRepository,
+        IPrincipalRepository principalRepository,
+        ITenantUserPrincipalAssignmentRepository assignmentRepository,
         ILogger<LoginAsTenantUserCommandHandler> logger,
         IJwtProvider jwtProvider,
-        IClock clock)
+        IClock clock,
+        ITenantLifecycleGuard tenantLifecycleGuard)
     {
         _userRepository = userRepository;
+        _principalRepository = principalRepository;
+        _assignmentRepository = assignmentRepository;
         _logger = logger;
         _jwtProvider = jwtProvider;
         _clock = clock;
+        _tenantLifecycleGuard = tenantLifecycleGuard;
     }
 
     public async Task<ErrorOr<TokenResponse>> Handle(LoginAsTenantUserCommand request, CancellationToken cancellationToken)
     {
+        var tenantCheck = await _tenantLifecycleGuard.EnsureActiveAsync(request.TenantId, cancellationToken);
+        if (tenantCheck.IsError)
+            return tenantCheck.Errors;
+
         var now = _clock.Now;
         bool isNewUser = false;
         
@@ -91,6 +111,31 @@ public sealed class LoginAsTenantUserCommandHandler : IRequestHandler<LoginAsTen
         if (!isNewUser)
         {
             _userRepository.Update(user);
+        }
+
+        // 2.5. Idempotently assign baseline StudentAccess role at ForTenant(tid)
+        var tenantArn = ResourceArn.ForTenant(request.TenantId).Value;
+        var existingAssignment = await _assignmentRepository.GetAssignmentAsync(
+            user.Id,
+            tenantArn,
+            StudentRolePrincipalId,
+            cancellationToken);
+
+        if (existingAssignment is null)
+        {
+            var studentPrincipal = await _principalRepository.GetById(StudentRolePrincipalId, cancellationToken);
+            if (studentPrincipal is null)
+                return Error.NotFound("Principal.NotFound", "Baseline Student role principal not found.");
+
+            var assignmentResult = TenantUserPrincipalAssignment.Create(
+                request.TenantId,
+                user,
+                studentPrincipal,
+                tenantArn,
+                now);
+            if (assignmentResult.IsError) return assignmentResult.Errors;
+
+            _assignmentRepository.Add(assignmentResult.Value);
         }
 
         var additionalClaims = user.ToClaims(device, _clock);

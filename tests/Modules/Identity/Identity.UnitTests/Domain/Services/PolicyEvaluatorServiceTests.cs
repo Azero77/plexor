@@ -57,7 +57,7 @@ public class PolicyEvaluatorServiceTests
         
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
@@ -69,7 +69,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
         // Assert
@@ -93,7 +93,7 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         };
         // Act
@@ -117,7 +117,7 @@ public class PolicyEvaluatorServiceTests
         });
         principal.AddPolicy(managedPolicy);
 
-        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:course/101", DateTime.UtcNow).Value;
+        var assignment = TenantUserPrincipalAssignment.Create(TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", DateTime.UtcNow).Value;
         _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
             .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
 
@@ -128,7 +128,7 @@ public class PolicyEvaluatorServiceTests
             Id = user.Id,
             TenantId = TenantId,
             RequiredPermission = "courses:View",
-            ResourcePath = "course/101",
+            ResourcePath = "courses/course/101",
             ResourceType = "course"
         });
 
@@ -152,12 +152,241 @@ public class PolicyEvaluatorServiceTests
             Id = principal.Id,
             TenantId = TenantId,
             RequiredPermission = "video:Stream",
-            ResourcePath = "video/123",
+            ResourcePath = "videos/video/123",
             ResourceType = "video"
         });
 
         result.IsError.Should().BeTrue();
         result.FirstError.Code.Should().Be("Principal.Deleted");
+    }
+
+    [Fact]
+    public async Task Authorize_Principal_Should_AllowAppUrn_ForGlobalPrincipal()
+    {
+        var globalPrincipal = Principal.Create(
+            Guid.NewGuid(), "super-admin", "hash", "SuperAdmin", PrincipalType.User, "az:*:*:*", Guid.Empty).Value;
+        var policy = new ManagedPolicy(Guid.NewGuid(), "SuperAdminAccess", new()
+        {
+            ManagedPolicyStatement.Create("All", new() { "*" }, true).Value
+        });
+        globalPrincipal.AddPolicy(policy);
+        _principalRepository.GetById(globalPrincipal.Id).Returns(Task.FromResult<Principal?>(globalPrincipal));
+
+        var baseContext = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = globalPrincipal.Id,
+            TenantId = Guid.Empty
+        };
+        var context = baseContext.ForResource("tenants:Manage", ResourceArn.AppUrn);
+
+        var result = await _evaluator.Authorize(context);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_Principal_Should_DenyAppUrn_ForTenantScopedPrincipal()
+    {
+        // Tenant-scoped principal MUST NOT match az:platform:global:platform/root even though caller TenantId is T.
+        var tenantPrincipal = Principal.Create(
+            Guid.NewGuid(), "tenant-admin", "hash", "TenantAdmin", PrincipalType.User, $"az:*:{TenantId}:*", TenantId).Value;
+        var policy = new ManagedPolicy(Guid.NewGuid(), "WildcardTenant", new()
+        {
+            ManagedPolicyStatement.Create("All", new() { "*" }, true).Value
+        });
+        tenantPrincipal.AddPolicy(policy);
+        _principalRepository.GetById(tenantPrincipal.Id).Returns(Task.FromResult<Principal?>(tenantPrincipal));
+
+        var baseContext = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = tenantPrincipal.Id,
+            TenantId = TenantId
+        };
+        var context = baseContext.ForResource("tenants:Manage", ResourceArn.AppUrn);
+
+        var result = await _evaluator.Authorize(context);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Access.Denied");
+    }
+
+    [Fact]
+    public async Task Authorize_Principal_Should_EvaluateForUser_WithGlobalSegment()
+    {
+        var userId = Guid.NewGuid();
+        var globalPrincipal = Principal.Create(
+            Guid.NewGuid(), "support-admin", "hash", "Support", PrincipalType.User, "az:user:global:identity/user/*", Guid.Empty).Value;
+        var policy = new ManagedPolicy(Guid.NewGuid(), "UserSupport", new()
+        {
+            ManagedPolicyStatement.Create("AllowUser", new() { "users:View" }, true).Value
+        });
+        globalPrincipal.AddPolicy(policy);
+        _principalRepository.GetById(globalPrincipal.Id).Returns(Task.FromResult<Principal?>(globalPrincipal));
+
+        var baseContext = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = globalPrincipal.Id,
+            TenantId = TenantId // even when caller has a tenant context, ForUser stays global
+        };
+        var context = baseContext.ForResource("users:View", ResourceArn.ForUser(userId));
+
+        var result = await _evaluator.Authorize(context);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_Principal_Should_AllowForTenant_ForGlobalPrincipal()
+    {
+        var routeTenantId = Guid.NewGuid();
+        var globalPrincipal = Principal.Create(
+            Guid.NewGuid(), "tenants-mgr", "hash", "TenantsManager", PrincipalType.User, "az:tenant:*:*", Guid.Empty).Value;
+        var policy = new ManagedPolicy(Guid.NewGuid(), "TenantsManagerAccess", new()
+        {
+            ManagedPolicyStatement.Create("ManageTenants", new() { "tenants:Manage" }, true).Value
+        });
+        globalPrincipal.AddPolicy(policy);
+        _principalRepository.GetById(globalPrincipal.Id).Returns(Task.FromResult<Principal?>(globalPrincipal));
+
+        var baseContext = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = globalPrincipal.Id,
+            TenantId = Guid.Empty
+        };
+        var context = baseContext.ForResource("tenants:Manage", ResourceArn.ForTenant(routeTenantId));
+
+        var result = await _evaluator.Authorize(context);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_TenantUser_Should_EvaluateGlobalAssignment_WithoutDroppingIt()
+    {
+        var user = TenantUser.Create(TenantId, "sub-global", "GlobalAli").Value;
+        var role = Principal.Create(Guid.NewGuid(), "global-role", "hash", "GlobalRole", PrincipalType.Role, null, Guid.Empty).Value;
+        var managedPolicy = new ManagedPolicy(Guid.NewGuid(), "PlatformRead", new()
+        {
+            ManagedPolicyStatement.Create("S1", new() { "users:View" }, true).Value
+        });
+        role.AddPolicy(managedPolicy);
+
+        var targetUserArn = ResourceArn.ForUser(user.Id);
+        var assignment = TenantUserPrincipalAssignment.Create(
+            Guid.Empty, user, role, targetUserArn.Value, DateTime.UtcNow).Value;
+
+        _assignmentRepository.GetActiveAssignment(user.Id, targetUserArn.Value)
+            .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
+
+        var baseContext = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),
+            Id = user.Id,
+            TenantId = Guid.Empty
+        };
+        var context = baseContext.ForResource("users:View", targetUserArn);
+
+        var result = await _evaluator.Authorize(context);
+
+        result.IsError.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Authorize_TenantUser_Should_Deny_WhenAssignmentIsExpired_EvenWhenPolicyOmitsExpiryCondition()
+    {
+        // Arrange
+        var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var clock = Substitute.For<IClock>();
+        clock.Now.Returns(now);
+
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var evaluationEngine = new PolicyEvaluationEngine(conditionEvaluator);
+        var strategy = new TenantUserAuthorizationStrategy(_assignmentRepository, evaluationEngine, clock);
+        var evaluator = new PolicyEvaluatorService([strategy]);
+
+        var user = TenantUser.Create(TenantId, "sub-exp", "ExpiredAli").Value;
+        var principal = Principal.Create(Guid.NewGuid(), "student-role", "hash", "Student", PrincipalType.Role, null, TenantId).Value;
+        principal.AddPolicy(new ManagedPolicy(Guid.NewGuid(), "View",
+        [
+            ManagedPolicyStatement.Create("S1", ["courses:View"], true).Value
+        ]));
+
+        var expiredAt = new DateTimeOffset(now.AddMinutes(-1), TimeSpan.Zero);
+        var assignment = TenantUserPrincipalAssignment.Create(
+            TenantId, user, principal, $"az:course:{TenantId}:courses/course/101", now.AddDays(-1), expiredAt).Value;
+
+        _assignmentRepository.GetActiveAssignment(user.Id, Arg.Any<string>())
+            .Returns(Task.FromResult<TenantUserPrincipalAssignment?>(assignment));
+
+        // Act
+        var result = await evaluator.Authorize(new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.TenantUser.ToString(),
+            Id = user.Id,
+            TenantId = TenantId,
+            RequiredPermission = "courses:View",
+            ResourcePath = "courses/course/101",
+            ResourceType = "course"
+        });
+
+        // Assert
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("Access.Expired");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnExplicitDeny_WhenDenyStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var statements = new[]
+        {
+            PolicyStatement.Create("AllowAll", ["video:View"], true, [ResourcePattern.All]).Value,
+            PolicyStatement.Create("DenyThis", ["video:View"], false, [ResourcePattern.Create(targetArn.Value).Value]).Value
+        };
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate(statements, context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.ExplicitDeny");
+    }
+
+    [Fact]
+    public async Task Evaluate_Should_ReturnDenied_WhenNoStatementMatches()
+    {
+        var conditionEvaluator = new ConditionEvaluatorService(
+            Substitute.For<IConditionRepository>(),
+            Enumerable.Empty<IOperationEvaluator>());
+        var engine = new PolicyEvaluationEngine(conditionEvaluator);
+        var targetArn = ResourceArn.ForVideo(TenantId, Guid.NewGuid());
+        var context = new AuthorizationContext
+        {
+            AuthenticationMethod = AuthenticationMethod.Principal.ToString(),
+            Id = Guid.NewGuid(),
+            TenantId = TenantId
+        }.ForResource("video:View", targetArn);
+
+        var result = await engine.Evaluate([], context, targetArn);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Type.Should().Be(ErrorType.Forbidden);
+        result.FirstError.Code.Should().Be("Access.Denied");
     }
 }
 

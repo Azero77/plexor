@@ -29,7 +29,7 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     {
     }
 
-    private async Task<(Guid CourseId, Guid SectionId, Guid ResourceId, Guid VideoId)> CreatePublishedCourseWithVideoItem(Guid tenantId)
+    private async Task<(Guid CourseId, Guid SectionId, Guid ItemId, Guid ResourceId, Guid VideoId)> CreatePublishedCourseWithVideoItem(Guid tenantId)
     {
         SetTenant(tenantId);
 
@@ -59,14 +59,14 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         await Client.PostAsJsonAsync($"/courses/{courseId}/plans", new AddPlanRequest { Name = "Standard", PrincipalId = await SeedActivePrincipalAsync(tenantId) });
         await Client.PatchAsJsonAsync($"/courses/{courseId}/publish", new { });
 
-        // The playback-ticket endpoint keys on the curriculum *resource* id (route ItemId is
-        // accepted by the route but the request body must carry ResourceId).
+        // The playback-ticket endpoint keys on the curriculum *resource* id and validates
+        // route SectionId/ItemId match it.
         var resourceId = await DbContext.Set<CurriculumResource>()
             .Where(r => r.CourseAssetId == videoId)
             .Select(r => r.Id)
             .SingleAsync();
 
-        return (courseId, sectionId, resourceId, videoId);
+        return (courseId, sectionId, itemId, resourceId, videoId);
     }
 
     private async Task<Guid> SeedAvailableVideoAsset(Guid courseId, Guid tenantId, string title)
@@ -108,14 +108,17 @@ public class PlaybackJourneyTests : BaseIntegrationTest
         // Arrange
         var tenantId = Guid.NewGuid();
         var userId = Guid.NewGuid();
-        var (courseId, sectionId, resourceId, videoId) = await CreatePublishedCourseWithVideoItem(tenantId);
+        var (courseId, sectionId, itemId, resourceId, videoId) = await CreatePublishedCourseWithVideoItem(tenantId);
         await SeedPublishedVideo(tenantId, videoId, "Lesson");
+        DbContext.Enrollments.Add(AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments.Enrollment
+            .Create(Guid.NewGuid(), tenantId, userId, courseId, DateTime.UtcNow.AddDays(30)).Value);
+        await DbContext.SaveChangesAsync();
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.ToString());
 
-        // Act 1: issue the policy-based playback ticket (Courses module)
-        var ticketResp = await Client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{sectionId}/items/{Guid.NewGuid()}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = resourceId });
+        // Act 1: issue the playback ticket (Courses module /learn route)
+        var ticketResp = await Client.PostAsync(
+            $"/learn/courses/{courseId}/resources/{resourceId}/playback-ticket",
+            content: null);
 
         // Assert 1
         // Assert
@@ -143,35 +146,41 @@ public class PlaybackJourneyTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task IssueTicket_Should_Return404_WhenCurriculumItemDoesNotExist()
+    public async Task LegacyFlatPlaybackTicketRoute_Should_Return404()
     {
-        // Arrange
         var tenantId = Guid.NewGuid();
-        var (courseId, _, _, _) = await CreatePublishedCourseWithVideoItem(tenantId);
+        var (courseId, sectionId, itemId, resourceId, _) = await CreatePublishedCourseWithVideoItem(tenantId);
         Client.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
 
-        // Act
         var response = await Client.PostAsJsonAsync(
-            $"/courses/{courseId}/sections/{Guid.NewGuid()}/items/{Guid.NewGuid()}/playback-ticket",
-            new IssuePlaybackTicketRequest { CourseId = courseId, ResourceId = Guid.NewGuid() });
+            $"/courses/{courseId}/sections/{sectionId}/items/{itemId}/playback-ticket",
+            new { CourseId = courseId, ResourceId = resourceId });
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound, $"body: {await response.Content.ReadAsStringAsync()}");
-        var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("CurriculumResource.NotFound");
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("CurriculumResource.NotFound");
     }
 
     [Fact]
     public async Task CreateSession_Should_Return404_WhenVideoDoesNotExist()
     {
         // Arrange
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
         var unknownVideoId = Guid.NewGuid();
-        Client.DefaultRequestHeaders.Add("X-Test-User-Id", Guid.NewGuid().ToString());
+        SetTenant(tenantId);
+        Client.DefaultRequestHeaders.Add("X-Test-User-Id", userId.ToString());
+
+        string ticket;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var signer = scope.ServiceProvider.GetRequiredService<AlphaZero.Shared.Security.IPlaybackTicketSigner>();
+            ticket = signer.GenerateTicket(tenantId, userId, unknownVideoId, TimeSpan.FromSeconds(120));
+        }
 
         // Act
         var response = await Client.PostAsJsonAsync(
             $"/api/videos/{unknownVideoId}/playback-session",
-            new { });
+            new { Ticket = ticket });
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);

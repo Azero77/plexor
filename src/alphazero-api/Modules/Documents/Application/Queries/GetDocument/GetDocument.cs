@@ -19,6 +19,7 @@ public record DocumentDetailsResponse(
     string Type,
     string Status,
     bool IsPublic,
+    string? PublicUrl,
     Dictionary<string, object> Metadata);
 
 public class GetDocumentQueryValidator : AbstractValidator<GetDocumentQuery>
@@ -32,10 +33,14 @@ public class GetDocumentQueryValidator : AbstractValidator<GetDocumentQuery>
 public sealed class GetDocumentQueryHandler : IRequestHandler<GetDocumentQuery, ErrorOr<DocumentDetailsResponse>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly Aspire.Shared.AWSResources _awsResources;
 
-    public GetDocumentQueryHandler(IDocumentRepository documentRepository)
+    public GetDocumentQueryHandler(
+        IDocumentRepository documentRepository,
+        Aspire.Shared.AWSResources awsResources)
     {
         _documentRepository = documentRepository;
+        _awsResources = awsResources;
     }
 
     public async Task<ErrorOr<DocumentDetailsResponse>> Handle(GetDocumentQuery request, CancellationToken cancellationToken)
@@ -55,6 +60,7 @@ public sealed class GetDocumentQueryHandler : IRequestHandler<GetDocumentQuery, 
             document.Type.ToString(),
             document.Status.ToString(),
             document.IsPublic,
+            document.GetPublicCdnUrl(_awsResources.DocumentPublicCdnDomain),
             document.Metadata);
     }
 }

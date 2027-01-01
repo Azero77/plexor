@@ -10,22 +10,23 @@ namespace AlphaZero.Modules.Assessments.Presentation.Endpoints.Submissions.Submi
 
 public record SubmitAssessmentRequest
 {
+    [RouteParam]
     public Guid SubmissionId { get; init; }
-    public AssessmentSubmissionResponses Responses { get; init; } = default!;
+    public AssessmentSubmissionResponses? Responses { get; init; }
 }
 
-public record SubmitAssessmentResponse(decimal? Score, string Status);
+public record SubmitAssessmentResponse(decimal? Score, bool? Passed, string Status);
 
 public class SubmitAssessmentSummary : Summary<SubmitAssessmentEndpoint>
 {
     public SubmitAssessmentSummary()
     {
         Summary = "Submits responses for an assessment";
-        Description = "Submits a student's responses, triggers automated grading, and marks for manual review if subjective questions are present.";
+        Description = "Submits the owning student's responses, triggers automated MCQ grading, and returns score, pass/fail status, and submission status.";
         Response<SubmitAssessmentResponse>(200, "Assessment submitted successfully");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (Submission.Empty)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(400, "Validation failure (missing responses/answers or Submission.Empty)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(401, "Unauthorized");
-        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing assessments:Submit permission)");
+        Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(403, "Forbidden (Missing assessments:Submit permission or not submission owner)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(404, "Not found (Submission.NotFound, Assessment.NotFound)");
         Response<Microsoft.AspNetCore.Mvc.ProblemDetails>(409, "Conflict (Submission.Status - only in-progress submissions can be submitted)");
     }
@@ -42,25 +43,37 @@ public class SubmitAssessmentEndpoint : Endpoint<SubmitAssessmentRequest, Submit
 
     public override void Configure()
     {
-        Post("/assessments/submissions/{SubmissionId}/submit");
+        Post("/assessments/submissions/{SubmissionId:guid}/submit");
         this.AccessControl("assessments:Submit", (req, tenantId) => ResourceArn.ForAssessmentSubmission(tenantId, req.SubmissionId));
-        Description(d => d.WithTags("Assessments"));
+        Description(d => d.WithTags("Submissions"));
         Summary(new SubmitAssessmentSummary());
     }
 
     public override async Task HandleAsync(SubmitAssessmentRequest req, CancellationToken ct)
     {
-        var command = new SubmitAssessmentCommand(req.SubmissionId, req.Responses);
+        var tenantUser = User.ToTenantUserDTO();
+        if (tenantUser is null || tenantUser.UserId == Guid.Empty)
+        {
+            await Send.ForbiddenAsync(ct);
+            return;
+        }
+
+        var authMethod = User.FindFirst(CustomClaimTypes.AuthMethod)?.Value ?? "TenantUser";
+        var command = new SubmitAssessmentCommand(req.SubmissionId, tenantUser.UserId, req.Responses!, authMethod);
         var result = await _module.Send(command, ct);
 
         if (result.IsError)
         {
-            await this.SendErrorResponseAsync(result.Errors, ct);
+            int? statusOverride = result.FirstError.NumericType == StatusCodes.Status503ServiceUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : null;
+            await this.SendErrorResponseAsync(result.Errors, statusOverride, ct);
             return;
         }
 
-        // We could fetch the submission again to get the status, 
-        // or just return the score if it was finalized immediately.
-        await Send.OkAsync(new SubmitAssessmentResponse(result.Value, result.Value.HasValue ? "Graded" : "UnderReview"), ct);
+        await Send.OkAsync(new SubmitAssessmentResponse(
+            result.Value.Score,
+            result.Value.Passed,
+            result.Value.Status), ct);
     }
 }

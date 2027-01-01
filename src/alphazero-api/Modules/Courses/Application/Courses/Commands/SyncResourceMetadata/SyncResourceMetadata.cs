@@ -10,13 +10,14 @@ using System.Text.Json;
 
 namespace AlphaZero.Modules.Courses.Application.Courses.Commands.SyncResourceMetadata;
 
-public record SyncResourceMetadataCommand(Guid ResourceId, JsonElement Metadata) : ICommand<Success>;
+public record SyncResourceMetadataCommand(Guid TenantId, ResourceArn ResourceArn, JsonElement Metadata) : ICommand<Success>;
 
 public class SyncResourceMetadataCommandValidator : AbstractValidator<SyncResourceMetadataCommand>
 {
     public SyncResourceMetadataCommandValidator()
     {
-        RuleFor(x => x.ResourceId).NotEmpty();
+        RuleFor(x => x.TenantId).NotEmpty();
+        RuleFor(x => x.ResourceArn).NotNull();
         RuleFor(x => x.Metadata)
             .Must(m => m.ValueKind == JsonValueKind.Object)
             .WithMessage("Metadata must be a JSON object.");
@@ -41,31 +42,38 @@ public sealed class SyncResourceMetadataCommandHandler : IRequestHandler<SyncRes
 
     public async Task<ErrorOr<Success>> Handle(SyncResourceMetadataCommand request, CancellationToken ct)
     {
-        var asset = await _assetRepository.GetById(request.ResourceId, ct);
-        if (asset is null)
+        var assets = await _assetRepository.Get(
+            a => a.TenantId == request.TenantId && a.ResourceArn.Equals(request.ResourceArn),
+            ct);
+        if (assets.Count == 0)
         {
-            _logger.LogDebug("No course asset found for resource {ResourceId}", request.ResourceId);
+            _logger.LogDebug("No course asset found for resource {ResourceArn}", request.ResourceArn);
             return Result.Success;
         }
 
-        if ((request.Metadata.TryGetProperty("Title", out var titleProp) || request.Metadata.TryGetProperty("title", out titleProp))
-            && titleProp.GetString() is string title && !string.IsNullOrWhiteSpace(title))
+        var hasTitle = (request.Metadata.TryGetProperty("Title", out var titleProp) || request.Metadata.TryGetProperty("title", out titleProp))
+            && titleProp.GetString() is string t && !string.IsNullOrWhiteSpace(t);
+        var title = hasTitle ? titleProp.GetString() : null;
+
+        foreach (var asset in assets)
         {
-            asset.UpdateTitle(title);
+            if (title is not null)
+                asset.UpdateTitle(title);
+
+            var handler = _syncHandlers.FirstOrDefault(h => h.SupportedType == asset.CourseAssetType);
+            if (handler is not null)
+            {
+                await handler.Sync(asset, asset.ResourceArn, request.Metadata);
+            }
+            else
+            {
+                _logger.LogWarning("No metadata sync handler found for asset type {AssetType}", asset.CourseAssetType);
+            }
+
+            _assetRepository.Update(asset);
         }
 
-        var handler = _syncHandlers.FirstOrDefault(h => h.SupportedType == asset.CourseAssetType);
-        if (handler is not null)
-        {
-            await handler.Sync(asset, asset.ResourceArn, request.Metadata);
-        }
-        else
-        {
-            _logger.LogWarning("No metadata sync handler found for asset type {AssetType}", asset.CourseAssetType);
-        }
-
-        _assetRepository.Update(asset);
-        _logger.LogInformation("Synchronized metadata for Resource {ResourceId}.", request.ResourceId);
+        _logger.LogInformation("Synchronized metadata for {Count} course asset(s) matching {ResourceArn}.", assets.Count, request.ResourceArn);
 
         return Result.Success;
     }

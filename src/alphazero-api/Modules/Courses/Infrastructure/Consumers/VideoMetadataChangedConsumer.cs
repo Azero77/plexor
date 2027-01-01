@@ -1,4 +1,5 @@
 using AlphaZero.Modules.VideoUploading.IntegrationEvents;
+using AlphaZero.Shared.Domain;
 
 namespace AlphaZero.Modules.Courses.Infrastructure.Consumers;
 
@@ -11,8 +12,11 @@ public class VideoMetadataChangedConsumer : MetadataChangedConsumerBase<VideoMet
     public VideoMetadataChangedConsumer(ICoursesModule coursesModule)
         : base(coursesModule) { }
 
-    protected override Guid ExtractResourceId(VideoMetadataChangedIntegrationEvent message)
-        => message.VideoId;
+    protected override Guid ExtractTenantId(VideoMetadataChangedIntegrationEvent message)
+        => message.TenantId;
+
+    protected override ResourceArn ExtractResourceArn(VideoMetadataChangedIntegrationEvent message)
+        => ResourceArn.ForVideo(message.TenantId, message.VideoId);
 
     protected override object BuildMetadataPayload(VideoMetadataChangedIntegrationEvent message)
         => new { message.Title, message.Description };

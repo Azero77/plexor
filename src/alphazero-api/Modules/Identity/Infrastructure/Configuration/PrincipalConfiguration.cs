@@ -12,7 +12,7 @@ internal class PrincipalDataModelConfiguration : IEntityTypeConfiguration<Princi
 {
     private static readonly JsonSerializerOptions _jsonOptions = new()
     {
-        Converters = { new ConditionNodeJsonConverter(), new ResourcePatternJsonConverter() },
+        Converters = { new ConditionNodeJsonConverter(), new ResourcePatternJsonConverter() , new ResourceArnJsonConverter()},
         PropertyNameCaseInsensitive = true
     };
 

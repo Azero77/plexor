@@ -10,4 +10,5 @@ public record EnrollmentCreatedIntegrationEvent(
     Guid StudentId,
     Guid CourseId,
     Guid TenantId = default,
-    Guid? CoursePlanPrincipalId = null);
+    Guid? CoursePlanPrincipalId = null,
+    DateTimeOffset? ExpiresAt = null);

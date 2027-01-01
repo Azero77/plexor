@@ -38,9 +38,8 @@ public class MetadataConsumerTests
         var consumer = new VideoUploadedEventHandler(_coursesModuleMock.Object, _videoUploadedLoggerMock.Object);
         var contextMock = new Mock<ConsumeContext<VideoPublishedIntegrationEvent>>();
         var tenantId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var courseArn = ResourceArn.ForCourse(tenantId, courseId).Value;
+        var expectedArn = ResourceArn.ForVideo(tenantId, videoId);
         var msg = new VideoPublishedIntegrationEvent(videoId, tenantId, "master.m3u8");
         contextMock.Setup(x => x.Message).Returns(msg);
 
@@ -52,7 +51,7 @@ public class MetadataConsumerTests
 
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
-            It.Is<MarkCourseAssetAvailableCommand>(cmd => cmd.AssetId == videoId),
+            It.Is<MarkCourseAssetAvailableCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn.Equals(expectedArn)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -63,9 +62,8 @@ public class MetadataConsumerTests
         var consumer = new VideoUploadingFailedEventHandler(_coursesModuleMock.Object, new Mock<ILogger<VideoUploadingFailedEventHandler>>().Object);
         var contextMock = new Mock<ConsumeContext<VideoProcessingFailedEvent>>();
         var tenantId = Guid.NewGuid();
-        var courseId = Guid.NewGuid();
         var videoId = Guid.NewGuid();
-        var courseArn = ResourceArn.ForCourse(tenantId, courseId).Value;
+        var expectedArn = ResourceArn.ForVideo(tenantId, videoId);
         var msg = new VideoProcessingFailedEvent(videoId, tenantId, "failed");
         contextMock.Setup(x => x.Message).Returns(msg);
 
@@ -77,7 +75,7 @@ public class MetadataConsumerTests
 
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
-            It.Is<MarkCourseAssetFailedCommand>(cmd => cmd.AssetId == videoId),
+            It.Is<MarkCourseAssetFailedCommand>(cmd => cmd.TenantId == tenantId && cmd.ResourceArn.Equals(expectedArn)),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -85,12 +83,13 @@ public class MetadataConsumerTests
     public async Task MarkCourseAssetFailedCommandHandler_Should_ReturnSuccess_WhenAssetNotFound()
     {
         // Arrange (D6 verification)
+        var tenantId = Guid.NewGuid();
         var repoMock = new Mock<IRepository<CourseAsset>>();
-        repoMock.Setup(r => r.GetById(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((CourseAsset?)null);
+        repoMock.Setup(r => r.Get(It.IsAny<System.Linq.Expressions.Expression<Func<CourseAsset, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<CourseAsset>());
 
         var handler = new MarkCourseAssetFailedCommandHandler(repoMock.Object, _failedHandlerLoggerMock.Object);
-        var command = new MarkCourseAssetFailedCommand(Guid.NewGuid(), "Transcoding failed");
+        var command = new MarkCourseAssetFailedCommand(tenantId, ResourceArn.ForVideo(tenantId, Guid.NewGuid()), "Transcoding failed");
 
         // Act
         var result = await handler.Handle(command, CancellationToken.None);
@@ -108,6 +107,7 @@ public class MetadataConsumerTests
         var contextMock = new Mock<ConsumeContext<VideoMetadataChangedIntegrationEvent>>();
         var videoId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
+        var expectedArn = ResourceArn.ForVideo(tenantId, videoId);
         var msg = new VideoMetadataChangedIntegrationEvent(videoId, tenantId, "Updated Video", "New Description");
         contextMock.Setup(x => x.Message).Returns(msg);
 
@@ -120,7 +120,8 @@ public class MetadataConsumerTests
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
-                cmd.ResourceId == videoId &&
+                cmd.TenantId == tenantId &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Video" &&
                 cmd.Metadata.GetProperty("Description").GetString() == "New Description"),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -133,7 +134,9 @@ public class MetadataConsumerTests
         var consumer = new DocumentMetadataChangedConsumer(_coursesModuleMock.Object);
         var contextMock = new Mock<ConsumeContext<DocumentMetadataChangedIntegrationEvent>>();
         var documentId = Guid.NewGuid();
-        var msg = new DocumentMetadataChangedIntegrationEvent(documentId, "Updated Document", "Doc Description", "pdf", 2048);
+        var tenantId = Guid.NewGuid();
+        var expectedArn = ResourceArn.ForDocument(tenantId, documentId);
+        var msg = new DocumentMetadataChangedIntegrationEvent(documentId, tenantId, "Updated Document", "Doc Description", "pdf", 2048);
         contextMock.Setup(x => x.Message).Returns(msg);
 
         _coursesModuleMock.Setup(x => x.Send(It.IsAny<SyncResourceMetadataCommand>(), It.IsAny<CancellationToken>()))
@@ -145,7 +148,8 @@ public class MetadataConsumerTests
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
-                cmd.ResourceId == documentId &&
+                cmd.TenantId == tenantId &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Document" &&
                 cmd.Metadata.GetProperty("Description").GetString() == "Doc Description" &&
                 cmd.Metadata.GetProperty("FileSize").GetInt64() == 2048 &&
@@ -160,7 +164,9 @@ public class MetadataConsumerTests
         var consumer = new AssessmentMetadataChangedConsumer(_coursesModuleMock.Object);
         var contextMock = new Mock<ConsumeContext<AssessmentMetadataChangedIntegrationEvent>>();
         var assessmentId = Guid.NewGuid();
-        var msg = new AssessmentMetadataChangedIntegrationEvent(assessmentId, "Updated Assessment", "Practice", 80, "Published");
+        var tenantId = Guid.NewGuid();
+        var expectedArn = ResourceArn.ForAssessment(tenantId, assessmentId);
+        var msg = new AssessmentMetadataChangedIntegrationEvent(assessmentId, tenantId, "Updated Assessment", "Practice", 80, "Published");
         contextMock.Setup(x => x.Message).Returns(msg);
 
         _coursesModuleMock.Setup(x => x.Send(It.IsAny<SyncResourceMetadataCommand>(), It.IsAny<CancellationToken>()))
@@ -172,7 +178,8 @@ public class MetadataConsumerTests
         // Assert
         _coursesModuleMock.Verify(x => x.Send(
             It.Is<SyncResourceMetadataCommand>(cmd =>
-                cmd.ResourceId == assessmentId &&
+                cmd.TenantId == tenantId &&
+                cmd.ResourceArn.Equals(expectedArn) &&
                 cmd.Metadata.GetProperty("Title").GetString() == "Updated Assessment" &&
                 cmd.Metadata.GetProperty("Type").GetString() == "Practice" &&
                 cmd.Metadata.GetProperty("PassingScore").GetDecimal() == 80 &&

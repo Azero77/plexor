@@ -4,7 +4,10 @@ using AlphaZero.Modules.Identity.Domain.Repositories;
 using AlphaZero.Modules.Identity.Infrastructure.Auth;
 using AlphaZero.Modules.Identity.Infrastructure.Models;
 using AlphaZero.Modules.Identity.Infrastructure.Persistance;
+using AlphaZero.Modules.Identity.Infrastructure.Serialization;
+using AlphaZero.Shared.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 using System.Text.Json;
@@ -12,8 +15,60 @@ using System.Text.Json.Nodes;
 
 namespace AlphaZero.Modules.Identity.Infrastructure.Persistance.Seeding;
 
+public sealed record PlatformOperatorBootstrapOptions(
+    string Username,
+    string Password,
+    string Name = "Platform Operator",
+    string PolicyName = "SuperAdminAccess")
+{
+    public const string SectionName = "Identity:BootstrapOperator";
+
+    private static readonly HashSet<string> AllowedPolicies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SuperAdminAccess",
+        "TenantsManagerAccess"
+    };
+
+    public static PlatformOperatorBootstrapOptions? FromConfiguration(IConfiguration configuration)
+    {
+        var section = configuration.GetSection(SectionName);
+        var username = section["Username"];
+        var password = section["Password"];
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+            return null;
+
+        var name = section["Name"];
+        var policyName = section["PolicyName"];
+        return new PlatformOperatorBootstrapOptions(
+            username.Trim(),
+            password,
+            string.IsNullOrWhiteSpace(name) ? "Platform Operator" : name.Trim(),
+            string.IsNullOrWhiteSpace(policyName) ? "SuperAdminAccess" : policyName.Trim());
+    }
+
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Username))
+            throw new InvalidOperationException($"{SectionName}:Username is required.");
+        if (string.IsNullOrWhiteSpace(Password) || Password.Length < 8)
+            throw new InvalidOperationException($"{SectionName}:Password must be at least 8 characters.");
+        if (!AllowedPolicies.Contains(PolicyName))
+            throw new InvalidOperationException($"{SectionName}:PolicyName must be 'SuperAdminAccess' or 'TenantsManagerAccess'.");
+    }
+}
+
 public static class IdentitySeedReader
 {
+    public static readonly JsonSerializerOptions ManagedPolicyJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters =
+        {
+            new System.Text.Json.Serialization.JsonStringEnumConverter(),
+            new ConditionNodeJsonConverter()
+        }
+    };
+
     public static (List<Principal> principals, List<ManagedPolicy> managedPolicies) GetData()
     {
         var domainAssembly = typeof(Principal).Assembly;
@@ -40,7 +95,7 @@ public static class IdentitySeedReader
         }
 
         var managedPoliciesJson = File.ReadAllText(managedPoliciesPath);
-        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
+        var managedPolicies = JsonSerializer.Deserialize<List<ManagedPolicy>>(managedPoliciesJson, ManagedPolicyJsonOptions) ?? new();
 
         var principalTemplateJson = File.ReadAllText(principalTemplatesPath);
         JsonNode? princpalTemplatesNode = JsonNode.Parse(principalTemplateJson);
@@ -63,7 +118,7 @@ public static class IdentitySeedReader
                 using var sha256 = System.Security.Cryptography.SHA256.Create();
                 var bytes = sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes("admin"));
                 passwordHash = Convert.ToBase64String(bytes);
-                scope = "az:*"; // Not managed
+                scope = ResourcePattern.All.Value; // Not managed
             }
 
             // Seeding global principals for now with global tenant (Guid.Empty)
@@ -87,23 +142,42 @@ public static class IdentitySeedReader
         return (principals, managedPolicies);
     }
 
-    public static async Task SeedAsync(AppDbContext context, bool includeDevUsers = false)
+    public static async Task SeedAsync(
+        AppDbContext context,
+        bool includeDevUsers = false,
+        PlatformOperatorBootstrapOptions? bootstrapOperator = null,
+        IPasswordHasher? passwordHasher = null)
     {
         var (principals, managedPolicies) = GetData();
+        var requiredPolicyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (bootstrapOperator is not null)
+        {
+            bootstrapOperator.Validate();
+            requiredPolicyNames.Add(bootstrapOperator.PolicyName);
+        }
 
         if (!includeDevUsers)
         {
-            principals = principals
-                .Where(p => p.PrincipalType != PrincipalType.User)
-                .ToList();
-
-            var referencedPolicyIds = principals
+            var devOnlyPolicyIds = principals
+                .Where(p => p.PrincipalType == PrincipalType.User)
                 .SelectMany(p => p.Policies.OfType<ManagedPolicy>())
                 .Select(mp => mp.Id)
                 .ToHashSet();
 
+            principals = principals
+                .Where(p => p.PrincipalType != PrincipalType.User)
+                .ToList();
+
+            var nonDevReferencedPolicyIds = principals
+                .SelectMany(p => p.Policies.OfType<ManagedPolicy>())
+                .Select(mp => mp.Id)
+                .ToHashSet();
+
+            devOnlyPolicyIds.ExceptWith(nonDevReferencedPolicyIds);
+
             managedPolicies = managedPolicies
-                .Where(mp => referencedPolicyIds.Contains(mp.Id))
+                .Where(mp => !devOnlyPolicyIds.Contains(mp.Id) || requiredPolicyNames.Contains(mp.Name))
                 .ToList();
         }
 
@@ -116,9 +190,10 @@ public static class IdentitySeedReader
                 context.ManagedPolicies.Add(policy);
             }
             else if (existingPolicy.Name != policy.Name ||
+                     existingPolicy.Classification != policy.Classification ||
                      !StatementsEqual(existingPolicy.Statements, policy.Statements))
             {
-                existingPolicy.Update(policy.Name, policy.Statements.ToList());
+                existingPolicy.Update(policy.Name, policy.Statements.ToList(), policy.Classification);
             }
         }
         await context.SaveChangesAsync();
@@ -177,6 +252,53 @@ public static class IdentitySeedReader
                 }
             }
         }
+
+        if (bootstrapOperator is not null)
+        {
+            var normalizedUsername = bootstrapOperator.Username.ToLowerInvariant();
+            var targetPolicy = dbManagedPolicies.FirstOrDefault(mp =>
+                string.Equals(mp.Name, bootstrapOperator.PolicyName, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException(
+                    $"Bootstrap operator policy '{bootstrapOperator.PolicyName}' was not found in seeded managed policies.");
+
+            var hasher = passwordHasher ?? new PasswordHasher();
+            var passwordHash = hasher.HashPassword(bootstrapOperator.Password);
+
+            var existingOperator = await context.Principals
+                .Include(p => p.ManagedPolicies)
+                .FirstOrDefaultAsync(p => p.TenantId == Guid.Empty && p.Username == normalizedUsername);
+
+            if (existingOperator is null)
+            {
+                context.Principals.Add(new PrincipalDataModel
+                {
+                    Id = Guid.NewGuid(),
+                    Username = normalizedUsername,
+                    PasswordHash = passwordHash,
+                    Name = bootstrapOperator.Name,
+                    PrincipalType = PrincipalType.User,
+                    PrincipalScopePattern = ResourcePattern.All.Value,
+                    TenantId = Guid.Empty,
+                    IsDeleted = false,
+                    InlinePolicies = new List<InlinePolicy>(),
+                    ManagedPolicies = new List<ManagedPolicy> { targetPolicy }
+                });
+            }
+            else
+            {
+                existingOperator.PasswordHash = passwordHash;
+                existingOperator.Name = bootstrapOperator.Name;
+                existingOperator.PrincipalType = PrincipalType.User;
+                existingOperator.PrincipalScopePattern = ResourcePattern.All.Value;
+                existingOperator.IsDeleted = false;
+
+                if (!existingOperator.ManagedPolicies.Any(mp => mp.Id == targetPolicy.Id))
+                {
+                    existingOperator.ManagedPolicies.Add(targetPolicy);
+                }
+            }
+        }
+
         await context.SaveChangesAsync();
     }
 

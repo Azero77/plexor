@@ -1,5 +1,8 @@
 using AlphaZero.Modules.Courses.Application.Analytics.Queries.GetCourseAnalytics;
+using AlphaZero.Modules.Courses.Application.Analytics.Queries.GetTenantAnalytics;
 using AlphaZero.Modules.Courses.Application.Queries;
+using AlphaZero.Modules.Courses.Domain.Aggregates.Courses;
+using AlphaZero.Modules.Courses.Domain.Aggregates.Enrollments;
 using AlphaZero.Modules.Courses.Infrastructure.Persistance;
 using Microsoft.EntityFrameworkCore;
 
@@ -46,5 +49,34 @@ public class CourseAnalyticsQueryService : ICourseAnalyticsQueryService
             avgCompletion,
             itemRates.OrderBy(x => x.BitIndex).ToList()
         );
+    }
+
+    public async Task<TenantAnalyticsDto> GetTenantAnalyticsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    {
+        var courseCounts = await _context.Courses
+            .AsNoTracking()
+            .Where(c => c.TenantId == tenantId)
+            .GroupBy(c => c.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
+
+        var enrollmentCounts = await _context.Enrollments
+            .AsNoTracking()
+            .Where(e => e.TenantId == tenantId)
+            .GroupBy(e => e.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
+
+        return new TenantAnalyticsDto(
+            TenantId: tenantId,
+            TotalCourses: courseCounts.Values.Sum(),
+            PublishedCourses: courseCounts.GetValueOrDefault(CourseStatus.Published),
+            DraftCourses: courseCounts.GetValueOrDefault(CourseStatus.Draft),
+            UnderReviewCourses: courseCounts.GetValueOrDefault(CourseStatus.UnderReview),
+            TotalEnrollments: enrollmentCounts.Values.Sum(),
+            ActiveEnrollments: enrollmentCounts.GetValueOrDefault(EnrollmentStatus.Active),
+            SuspendedEnrollments: enrollmentCounts.GetValueOrDefault(EnrollmentStatus.Suspended),
+            ExpiredEnrollments: enrollmentCounts.GetValueOrDefault(EnrollmentStatus.Expired),
+            InactiveEnrollments: enrollmentCounts.GetValueOrDefault(EnrollmentStatus.Inactive));
     }
 }

@@ -47,6 +47,7 @@
     <ProjectReference Include="..\Modules\Library\Presentation\Presentation.csproj" />
     <ProjectReference Include="..\Modules\Documents\Presentation\Presentation.csproj" />
     <ProjectReference Include="..\Modules\Payments\Presentation\Presentation.csproj" />
+    <ProjectReference Include="..\Modules\Notifications\Notifications.csproj" />
   </ItemGroup>
 
 </Project>

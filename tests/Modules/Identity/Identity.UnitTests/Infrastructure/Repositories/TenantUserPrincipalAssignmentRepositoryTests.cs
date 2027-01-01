@@ -3,6 +3,8 @@ using AlphaZero.Modules.Identity.Domain.Models.Principals;
 using AlphaZero.Modules.Identity.Domain.Models.Principals.Policies;
 using AlphaZero.Modules.Identity.Infrastructure.Persistance;
 using AlphaZero.Modules.Identity.Infrastructure.Repositories;
+using AlphaZero.Shared.Domain;
+using AlphaZero.Shared.Infrastructure.Caching;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -44,7 +46,7 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         _principalRepository.Add(p1);
         _principalRepository.Add(p2);
 
-        var courseArn = $"az:course:{_tenantId}:course/{Guid.NewGuid()}";
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
         var a1 = TenantUserPrincipalAssignment.Create(_tenantId, user, p1, courseArn, DateTime.UtcNow.AddMinutes(-5)).Value;
         var a2 = TenantUserPrincipalAssignment.Create(_tenantId, user, p2, courseArn, DateTime.UtcNow).Value;
         _assignmentRepository.Add(a1);
@@ -70,7 +72,7 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         _dbContext.TenantUsers.Add(user);
         _principalRepository.Add(retired);
 
-        var courseArn = $"az:course:{_tenantId}:course/{Guid.NewGuid()}";
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
         var assignment = TenantUserPrincipalAssignment.Create(_tenantId, user, retired, courseArn, DateTime.UtcNow).Value;
         _assignmentRepository.Add(assignment);
         await _dbContext.SaveChangesAsync();
@@ -79,6 +81,83 @@ public class TenantUserPrincipalAssignmentRepositoryTests : IDisposable
         active.Should().NotBeNull();
         active!.Principal.Should().NotBeNull();
         active.Principal.IsDeleted.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CachingRepository_Should_DenyExpiredAssignment_WhenClockAdvancesInsideCacheTtl()
+    {
+        var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var clock = Substitute.For<IClock>();
+        clock.Now.Returns(_ => now);
+
+        var user = TenantUser.Create(_tenantId, "sub-cache", "CachedStudent").Value;
+        var role = Principal.Create(Guid.NewGuid(), "cached-role", "hash", "CachedRole", PrincipalType.Role, null, _tenantId).Value;
+        _dbContext.TenantUsers.Add(user);
+        _principalRepository.Add(role);
+
+        var courseArn = $"az:course:{_tenantId}:courses/course/{Guid.NewGuid()}";
+        var expiresAt = new DateTimeOffset(now.AddMinutes(5), TimeSpan.Zero);
+        var assignment = TenantUserPrincipalAssignment.Create(_tenantId, user, role, courseArn, now, expiresAt).Value;
+        _assignmentRepository.Add(assignment);
+        await _dbContext.SaveChangesAsync();
+
+        var cache = new InMemoryCachingService();
+        var cachingRepo = new CachingTenantUserPrincipalAssignmentRepository(
+            _dbContext, _principalRepository, _assignmentRepository, cache, clock);
+
+        // Warm cache while active
+        var beforeExpiry = await cachingRepo.GetActiveAssignment(user.Id, courseArn);
+        beforeExpiry.Should().NotBeNull();
+        beforeExpiry!.ExpiresAt.Should().Be(expiresAt);
+
+        // Advance clock past expiry but still inside 30-min cache TTL
+        now = now.AddMinutes(6);
+
+        var afterExpiry = await cachingRepo.GetActiveAssignment(user.Id, courseArn);
+        afterExpiry.Should().BeNull();
+    }
+
+    private sealed class InMemoryCachingService : ICachingService
+    {
+        private readonly Dictionary<string, object?> _store = new();
+
+        public async Task<T> GetOrCreateAsync<T>(
+            CacheKey key,
+            CachePolicy policy,
+            IReadOnlyCollection<CacheTag> tags,
+            Func<CancellationToken, Task<T>> factory,
+            CancellationToken cancellationToken = default)
+        {
+            if (_store.TryGetValue(key.Value, out var existing))
+                return (T)existing!;
+
+            var value = await factory(cancellationToken);
+            _store[key.Value] = value;
+            return value;
+        }
+
+        public Task SetAsync<T>(CacheKey key, T value, CachePolicy policy, IReadOnlyCollection<CacheTag> tags, CancellationToken cancellationToken = default)
+        {
+            _store[key.Value] = value;
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAsync(CacheKey key, CancellationToken cancellationToken = default)
+        {
+            _store.Remove(key.Value);
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveByTagAsync(CacheTag tag, CancellationToken cancellationToken = default)
+        {
+            _store.Clear();
+            return Task.CompletedTask;
+        }
+
+        public void Evict(CacheKey key) => _store.Remove(key.Value);
+        public void Evict(IEnumerable<CacheKey> keys) { foreach (var k in keys) _store.Remove(k.Value); }
+        public void Evict(CacheTag tag) => _store.Clear();
+        public void Evict(IEnumerable<CacheTag> tags) => _store.Clear();
     }
 
     private sealed class TestIdentityDbContext(DbContextOptions<AppDbContext> options, ITenantProvider tenantProvider)

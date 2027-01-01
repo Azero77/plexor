@@ -36,14 +36,15 @@ public class DocumentUploadInitiatedEventHandler : IConsumer<DocumentUploadIniti
         if (courseId is null)
             return;
 
-        var command = new CreateDocumentCourseAssetCommand(
-            msg.DocumentId,
+        var command = new EnsureCourseAssetCommand(
             msg.TenantId,
             courseId.Value,
+            ResourceArn.ForDocument(msg.TenantId, msg.DocumentId),
             string.IsNullOrWhiteSpace(msg.Title) ? $"Document {msg.DocumentId:N}" : msg.Title,
-            string.IsNullOrWhiteSpace(msg.FileName) ? $"{msg.DocumentId:N}.bin" : msg.FileName,
-            msg.ContentType,
-            msg.FileSizeBytes);
+            MarkAvailable: false,
+            FileName: string.IsNullOrWhiteSpace(msg.FileName) ? $"{msg.DocumentId:N}.bin" : msg.FileName,
+            ContentType: msg.ContentType,
+            FileSizeBytes: msg.FileSizeBytes);
 
         var result = await _coursesModule.Send(command, context.CancellationToken);
 

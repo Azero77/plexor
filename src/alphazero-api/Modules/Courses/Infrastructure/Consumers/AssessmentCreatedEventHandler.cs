@@ -36,11 +36,12 @@ public class AssessmentCreatedEventHandler : IConsumer<AssessmentCreatedIntegrat
         if (courseId is null)
             return;
 
-        var command = new CreateAssessmentCourseAssetCommand(
-            msg.AssessmentId,
+        var command = new EnsureCourseAssetCommand(
             msg.TenantId,
             courseId.Value,
-            string.IsNullOrWhiteSpace(msg.Title) ? $"Assessment {msg.AssessmentId:N}" : msg.Title);
+            ResourceArn.ForAssessment(msg.TenantId, msg.AssessmentId),
+            string.IsNullOrWhiteSpace(msg.Title) ? $"Assessment {msg.AssessmentId:N}" : msg.Title,
+            MarkAvailable: false);
 
         var result = await _coursesModule.Send(command, context.CancellationToken);
 

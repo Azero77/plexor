@@ -26,7 +26,7 @@ public class CourseAssetRegistrationTests
     private readonly Guid _courseB = Guid.NewGuid();
 
     [Fact]
-    public async Task CreateVideoCourseAsset_AllocatesFreshGuid_AndAllowsMultiCourseReuse()
+    public async Task EnsureCourseAsset_AllocatesFreshGuid_AndAllowsMultiCourseReuse()
     {
         var added = new List<CourseAsset>();
         var repo = Substitute.For<IRepository<CourseAsset>>();
@@ -38,21 +38,42 @@ public class CourseAssetRegistrationTests
             });
         repo.When(r => r.Add(Arg.Any<CourseAsset>())).Do(ci => added.Add(ci.Arg<CourseAsset>()));
 
-        var handler = new CreateVideoCourseAssetCommandHandler(repo);
+        var handler = new EnsureCourseAssetCommandHandler(repo);
         var videoId = Guid.NewGuid();
+        var videoArn = ResourceArn.ForVideo(_tenantId, videoId);
 
-        var first = await handler.Handle(new CreateVideoCourseAssetCommand(videoId, _tenantId, _courseA, "Intro"), CancellationToken.None);
-        var duplicate = await handler.Handle(new CreateVideoCourseAssetCommand(videoId, _tenantId, _courseA, "Intro"), CancellationToken.None);
-        var secondCourse = await handler.Handle(new CreateVideoCourseAssetCommand(videoId, _tenantId, _courseB, "Intro"), CancellationToken.None);
+        var first = await handler.Handle(new EnsureCourseAssetCommand(_tenantId, _courseA, videoArn, "Intro"), CancellationToken.None);
+        var duplicate = await handler.Handle(new EnsureCourseAssetCommand(_tenantId, _courseA, videoArn, "Intro"), CancellationToken.None);
+        var secondCourse = await handler.Handle(new EnsureCourseAssetCommand(_tenantId, _courseB, videoArn, "Intro"), CancellationToken.None);
 
         first.IsError.Should().BeFalse();
         duplicate.IsError.Should().BeFalse();
         secondCourse.IsError.Should().BeFalse();
+        duplicate.Value.Should().Be(first.Value);
+        secondCourse.Value.Should().NotBe(first.Value);
         added.Should().HaveCount(2);
         added[0].Id.Should().NotBe(videoId);
         added[1].Id.Should().NotBe(videoId);
         added[0].Id.Should().NotBe(added[1].Id);
         added[0].ResourceArn.Should().Be(added[1].ResourceArn);
+        added[0].State.Should().Be(CourseAssetState.Pending);
+        added[1].State.Should().Be(CourseAssetState.Pending);
+    }
+
+    [Fact]
+    public async Task EnsureCourseAsset_RejectsUnsupportedService()
+    {
+        var repo = Substitute.For<IRepository<CourseAsset>>();
+        var handler = new EnsureCourseAssetCommandHandler(repo);
+        var unsupportedArn = ResourceArn.ForPrincipal(_tenantId, Guid.NewGuid());
+
+        var result = await handler.Handle(
+            new EnsureCourseAssetCommand(_tenantId, _courseA, unsupportedArn, "Unsupported"),
+            CancellationToken.None);
+
+        result.IsError.Should().BeTrue();
+        result.FirstError.Code.Should().Be("CourseAsset.UnsupportedService");
+        repo.DidNotReceive().Add(Arg.Any<CourseAsset>());
     }
 
     [Fact]
@@ -99,14 +120,14 @@ public class CourseAssetRegistrationTests
         await consumer.Consume(wrongTenantCtx);
         await consumer.Consume(nonCourseCtx);
 
-        await module.DidNotReceive().Send(Arg.Any<CreateDocumentCourseAssetCommand>(), Arg.Any<CancellationToken>());
+        await module.DidNotReceive().Send(Arg.Any<EnsureCourseAssetCommand>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task AssessmentCreatedEventHandler_DispatchesCommand_ForValidCourseArn()
     {
         var module = Substitute.For<ICoursesModule>();
-        module.Send(Arg.Any<CreateAssessmentCourseAssetCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success);
+        module.Send(Arg.Any<EnsureCourseAssetCommand>(), Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
         var consumer = new AssessmentCreatedEventHandler(module, NullLogger<AssessmentCreatedEventHandler>.Instance);
 
         var assessmentId = Guid.NewGuid();
@@ -117,11 +138,12 @@ public class CourseAssetRegistrationTests
         await consumer.Consume(ctx);
 
         await module.Received(1).Send(
-            Arg.Is<CreateAssessmentCourseAssetCommand>(c =>
-                c.AssessmentId == assessmentId &&
+            Arg.Is<EnsureCourseAssetCommand>(c =>
                 c.TenantId == _tenantId &&
                 c.CourseId == _courseA &&
-                c.Title == "Quiz 1"),
+                c.ResourceArn.Equals(ResourceArn.ForAssessment(_tenantId, assessmentId)) &&
+                c.Title == "Quiz 1" &&
+                !c.MarkAvailable),
             Arg.Any<CancellationToken>());
     }
 

@@ -83,7 +83,7 @@ public sealed class RegisterCoursePoolAssetCommandHandler
         if (existing is not null)
             return existing.Id;
 
-        CourseAsset asset;
+        EnsureCourseAssetCommand ensureCommand;
         switch (arn.Service.ToLowerInvariant())
         {
             case "video":
@@ -97,16 +97,15 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     ? $"Video {resourceId.Value:N}"
                     : videoResult.Value.Title;
 
-                var createResult = VideoCourseAsset.Create(Guid.NewGuid(), tenantId, arn, title, request.CourseId);
-                if (createResult.IsError) return createResult.Errors;
-
-                var videoAsset = createResult.Value;
                 TimeSpan.TryParse(videoResult.Value.Duration, out var duration);
-                videoAsset.UpdateStreamingInfo(duration, videoResult.Value.RelativeUrl, thumbnailUrl: null);
-                if (string.Equals(videoResult.Value.Status, "Published", StringComparison.OrdinalIgnoreCase))
-                    videoAsset.MarkAvailable();
-
-                asset = videoAsset;
+                ensureCommand = new EnsureCourseAssetCommand(
+                    tenantId,
+                    request.CourseId,
+                    arn,
+                    title,
+                    MarkAvailable: string.Equals(videoResult.Value.Status, "Published", StringComparison.OrdinalIgnoreCase),
+                    Duration: duration,
+                    RelativeUrl: videoResult.Value.RelativeUrl);
                 break;
             }
             case "document":
@@ -120,22 +119,16 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     ? $"Document {resourceId.Value:N}"
                     : docResult.Value.Title;
                 var ext = string.IsNullOrWhiteSpace(docResult.Value.FileType) ? "bin" : docResult.Value.FileType;
-                var fileName = $"{title}.{ext}";
 
-                var createResult = DocumentCourseAsset.Create(
-                    Guid.NewGuid(),
+                ensureCommand = new EnsureCourseAssetCommand(
                     tenantId,
+                    request.CourseId,
                     arn,
                     title,
-                    request.CourseId,
-                    fileName,
-                    docResult.Value.FileSizeBytes,
-                    ext);
-                if (createResult.IsError) return createResult.Errors;
-
-                var docAsset = createResult.Value;
-                docAsset.MarkAvailable();
-                asset = docAsset;
+                    MarkAvailable: true,
+                    FileName: $"{title}.{ext}",
+                    ContentType: ext,
+                    FileSizeBytes: docResult.Value.FileSizeBytes);
                 break;
             }
             case "assessment":
@@ -153,13 +146,14 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     ? parsed
                     : AssessmentType.Practice;
 
-                var createResult = AssessmentCourseAsset.Create(
-                    Guid.NewGuid(), tenantId, arn, title, request.CourseId, 0, assessmentType);
-                if (createResult.IsError) return createResult.Errors;
-
-                var assessmentAsset = createResult.Value;
-                assessmentAsset.MarkAvailable();
-                asset = assessmentAsset;
+                ensureCommand = new EnsureCourseAssetCommand(
+                    tenantId,
+                    request.CourseId,
+                    arn,
+                    title,
+                    MarkAvailable: true,
+                    QuestionsNumber: 0,
+                    AssessmentType: assessmentType);
                 break;
             }
             default:
@@ -168,7 +162,6 @@ public sealed class RegisterCoursePoolAssetCommandHandler
                     $"Resource ARN service '{arn.Service}' is not supported for course pool registration.");
         }
 
-        _assetRepository.Add(asset);
-        return asset.Id;
+        return await EnsureCourseAssetCommandHandler.EnsureAsync(_assetRepository, ensureCommand, ct);
     }
 }

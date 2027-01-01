@@ -41,9 +41,12 @@ public class VideoUploadingStartedEventHandler : IConsumer<UploadVideoRequestedE
         var courseId = arn.ExtractCourseId();
         if (courseId is null) return;
 
-        var command = new CreateVideoCourseAssetCommand(
-            msg.VideoId, msg.TenantId, courseId.Value, 
-            $"Video {msg.VideoId:N}");
+        var command = new EnsureCourseAssetCommand(
+            msg.TenantId,
+            courseId.Value,
+            ResourceArn.ForVideo(msg.TenantId, msg.VideoId),
+            $"Video {msg.VideoId:N}",
+            MarkAvailable: false);
 
         var result = await _coursesModule.Send(command, context.CancellationToken);
 

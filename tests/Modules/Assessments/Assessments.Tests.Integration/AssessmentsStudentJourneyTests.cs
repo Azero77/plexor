@@ -505,7 +505,7 @@ public sealed class AssessmentsStudentJourneyTests : IAsyncLifetime
                 scopedTeacherId,
                 $"st-{scopedTeacherId:N}"[..16],
                 "ScopedTeacher",
-                $"az:assessment:{_tenantId:D}:assessment/{assessmentId:D}",
+                ResourceArn.ForAssessment(_tenantId, assessmentId).Value,
                 TeacherAccessPolicyId);
 
             var policy = await identityDb.ManagedPolicies.FirstAsync(p => p.Id == TeacherAccessPolicyId);

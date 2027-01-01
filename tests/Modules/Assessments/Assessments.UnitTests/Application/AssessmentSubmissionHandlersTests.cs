@@ -14,6 +14,7 @@ using AlphaZero.Modules.Assessments.Domain.Events;
 using AlphaZero.Modules.Assessments.Domain.Models.Content;
 using AlphaZero.Modules.Assessments.Domain.Models.Submissions;
 using AlphaZero.Modules.Assessments.IntegrationEvents;
+using AlphaZero.Shared.Domain;
 using AlphaZero.Shared.Infrastructure.Tenats;
 using ErrorOr;
 using MassTransit;
@@ -56,7 +57,7 @@ public class AssessmentSubmissionHandlersTests
                 ErrorCode: null,
                 CourseAssetId: Guid.NewGuid(),
                 ExternalResourceId: assessmentId,
-                CanonicalResourceArn: $"az:assessment:{_tenantId:D}:assessment/{assessmentId:D}",
+                CanonicalResourceArn: ResourceArn.ForAssessment(_tenantId, assessmentId).Value,
                 SectionId: _sectionId,
                 CurriculumItemId: _itemId));
     }

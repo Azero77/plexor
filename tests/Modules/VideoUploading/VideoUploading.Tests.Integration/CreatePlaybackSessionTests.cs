@@ -117,7 +117,7 @@ public class CreatePlaybackSessionIntegrationTests : BaseIntegrationTest
 
         // Act: POST /api/videos/{videoId}/playback-session with valid signature headers
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-        var path = $"video/{videoId}";
+        var path = $"videos/video/{videoId}";
         var signature = GenerateSignature(path, timestamp);
 
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/videos/{videoId}/playback-session")

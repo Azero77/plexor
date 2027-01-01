@@ -104,7 +104,7 @@ public class OfflineVideoKeyTests : BaseIntegrationTest
 
         // Act - Valid headers
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
-        var path = $"video/{videoId}";
+        var path = $"videos/video/{videoId}";
         var signature = GenerateSignature(path, timestamp);
 
         var request = new HttpRequestMessage(HttpMethod.Get, $"/api/video/keys/{videoId}");

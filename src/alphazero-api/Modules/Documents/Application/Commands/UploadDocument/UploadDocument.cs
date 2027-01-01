@@ -41,6 +41,7 @@ public class UploadDocumentCommandValidator : AbstractValidator<UploadDocumentCo
         RuleFor(x => x.ContentType).NotEmpty().MaximumLength(100);
         RuleFor(x => x.FileSizeBytes).GreaterThan(0).LessThanOrEqualTo(5L * 1024 * 1024 * 1024) // 5GB limit
             .WithMessage("File size cannot exceed 5GB.");
+        RuleFor(x => x.TargetResourceArn).ValidTargetResourceArn();
     }
 }
 
@@ -81,15 +82,11 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
         string? normalizedTargetArn = null;
         if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
         {
-            if (!ResourceArn.TryParse(request.TargetResourceArn, out var targetArn))
+            if (!ResourceArn.TryParse(request.TargetResourceArn.Trim(), out var targetArn))
                 return Error.Validation("Document.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
 
             if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
                 return Error.Forbidden("Document.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
-
-            var segments = targetArn.ResourcePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (segments.Length != 3 || !Guid.TryParse(segments[2], out _))
-                return Error.Validation("Document.InvalidTargetContainer", "TargetResourceArn must reference a valid container resource.");
 
             normalizedTargetArn = targetArn.Value;
         }

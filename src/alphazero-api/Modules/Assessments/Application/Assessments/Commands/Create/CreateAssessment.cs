@@ -33,6 +33,7 @@ public class CreateAssessmentCommandValidator : AbstractValidator<CreateAssessme
             .NotEmpty()
             .IsEnumName(typeof(AssessmentType), caseSensitive: false)
             .WithMessage("Invalid assessment type.");
+        RuleFor(x => x.TargetResourceArn).ValidTargetResourceArn();
     }
 }
 
@@ -66,15 +67,11 @@ public sealed class CreateAssessmentCommandHandler : IRequestHandler<CreateAsses
         string? normalizedTargetArn = null;
         if (!string.IsNullOrWhiteSpace(request.TargetResourceArn))
         {
-            if (!ResourceArn.TryParse(request.TargetResourceArn, out var targetArn))
+            if (!ResourceArn.TryParse(request.TargetResourceArn.Trim(), out var targetArn))
                 return Error.Validation("Assessment.InvalidTargetResourceArn", "TargetResourceArn is not a valid resource ARN.");
 
             if (!string.Equals(targetArn.TenantIdString, tenantId.Value.ToString("D"), StringComparison.OrdinalIgnoreCase))
                 return Error.Forbidden("Assessment.InvalidTargetTenant", "TargetResourceArn does not belong to the current tenant.");
-
-            var segments = targetArn.ResourcePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            if (segments.Length != 3 || !Guid.TryParse(segments[2], out _))
-                return Error.Validation("Assessment.InvalidTargetContainer", "TargetResourceArn must reference a valid container resource.");
 
             normalizedTargetArn = targetArn.Value;
         }

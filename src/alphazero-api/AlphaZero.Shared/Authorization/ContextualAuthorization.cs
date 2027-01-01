@@ -171,7 +171,7 @@ public static class ContextualAuthorizationHelper
         return null;
     }
 
-    private static bool TryValidateContainerHint(ResourceArn contextArn, out bool isTenantRootHint)
+    internal static bool TryValidateContainerHint(ResourceArn contextArn, out bool isTenantRootHint)
     {
         isTenantRootHint = false;
         var segments = contextArn.ResourcePath.Split('/', StringSplitOptions.RemoveEmptyEntries);

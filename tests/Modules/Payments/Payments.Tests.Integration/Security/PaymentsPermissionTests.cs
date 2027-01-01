@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using Payments.Tests.Integration.Abstractions;
 using Xunit;
 
@@ -60,17 +61,32 @@ public sealed class FakePolicyEvaluatorService : IPolicyEvaluatorService
 }
 
 [Collection("PaymentsApi")]
-public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiFactory>, IDisposable
+public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiFactory>, IAsyncLifetime, IDisposable
 {
     private readonly PaymentsSecurityApiFactory _factory;
     private readonly HttpClient _client;
+    private readonly string _connectionString;
 
     public PaymentsPermissionTests(PaymentsSecurityApiFactory factory, PaymentsApiFactory primaryFactory)
     {
         _factory = factory;
         _factory.UseSharedDatabase(primaryFactory);
+        _connectionString = primaryFactory.DbConnectionString;
         _client = factory.CreateClient();
     }
+
+    public async Task InitializeAsync()
+    {
+        // Enable sham-cash explicitly so this class does not depend on another test class running first.
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            """UPDATE "Payments"."PaymentProviders" SET "IsEnabled" = true WHERE "Name" = 'sham-cash';""",
+            conn);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     public void Dispose()
     {
@@ -449,7 +465,7 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
 
         // ManageProviders succeeds and includes secret names
         _factory.Evaluator.AllowedPermissions = ["payments:ManageProviders"];
-        await _client.PostAsJsonAsync("/payments/provider-accounts", new
+        var createResp = await _client.PostAsJsonAsync("/payments/provider-accounts", new
         {
             id = Guid.NewGuid(),
             providerName = "sham-cash",
@@ -459,6 +475,7 @@ public sealed class PaymentsPermissionTests : IClassFixture<PaymentsSecurityApiF
             credentialSecretName = "shamcash/dir/cred",
             webhookSecretName = "shamcash/dir/hook"
         });
+        createResp.StatusCode.Should().Be(HttpStatusCode.Created);
         var managerResp = await _client.GetAsync("/payments/provider-accounts/directory");
         managerResp.StatusCode.Should().Be(HttpStatusCode.OK);
         var managerBody = await managerResp.Content.ReadAsStringAsync();

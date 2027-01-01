@@ -335,7 +335,7 @@ public class VideoSecurityUnitTests
         attr.Should().NotBeNull();
         attr!.Action.Should().Be("video:View");
         attr.Service.Should().Be("video");
-        attr.ResourceTemplate.Should().Be("video/{videoId}");
+        attr.ResourceTemplate.Should().Be("videos/video/{videoId}");
     }
 
     [Fact]
